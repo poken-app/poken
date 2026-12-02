@@ -314,6 +314,8 @@ let sileroState = null;              // recurrent state tensor, carried frame to
 let sileroSr = null;
 let sileroLoading = null;
 let speechGate = null;
+let inputAgc = null;                 // lifts quiet voices for Silero (and, capped, for Gemini)
+const GEMINI_MAX_GAIN_DB = 12;
 let vadChain = Promise.resolve();    // Silero inference is async; frames are judged strictly in order
 let vadGeneration = 0;               // bumped on reset so in-flight frames from before are ignored
 let sileroActive = false;            // Silero has taken over from the energy detector this mic session
@@ -1854,6 +1856,13 @@ function processEnergyBuffer(input) {
   // speech (not echo) triggers VAD. This prevents false interruptions
   // AND hallucinated teacher turns from echo being sent to Gemini.
   const studentIsPlaying = activeSources.length > 0 || (Date.now() - lastAudioChunkAt < 500);
+  // While Silero is still loading, loudness alone may open a turn but never cut the student
+  // off: that is exactly how claps and desk slams used to interrupt it.
+  if (studentIsPlaying && !vadInSpeech && VAD_ENGINE === "silero" && sileroLoading && !sileroSession) {
+    vadPendingCount = 0;
+    vadPendingFrames = [];
+    return;
+  }
   const effectiveThreshold = studentIsPlaying
     ? SPEECH_ENERGY_THRESHOLD * ECHO_GUARD_MULTIPLIER
     : SPEECH_ENERGY_THRESHOLD;
@@ -1917,11 +1926,17 @@ function loadSilero() {
   return sileroLoading;
 }
 
+// Load the detector with the page, so it is ready long before the first lesson starts.
+window.addEventListener("load", () => { loadSilero(); });
+
 /** Forget any half-judged sound: new gate, fresh Silero state, student un-paused. */
 function resetSpeechDetection() {
   vadGeneration++;
   vadChain = Promise.resolve();
-  if (typeof SpeechGate === "function") speechGate = new SpeechGate();
+  if (typeof SpeechGate === "function") {
+    speechGate = new SpeechGate();
+    inputAgc = new SpeechGate.InputAgc();
+  }
   if (window.ort && sileroSession) sileroState = new ort.Tensor("float32", new Float32Array(2 * 128), [2, 1, 128]);
   resumeStudent();
   duckStudent(false);
@@ -1942,12 +1957,16 @@ async function processSileroChunk(chunk, gen) {
   for (let off = 0; off + SILERO_FRAME <= chunk.length; off += SILERO_FRAME) {
     if (gen !== vadGeneration || !sileroSession || micMuted) return;
     const frame = chunk.slice(off, off + SILERO_FRAME);
-    const prob = await sileroProbability(frame);
+    // Silero hears quiet, far-from-the-mic voices badly, so it gets a level-normalised copy; the
+    // gate keeps judging loudness and pitch on the real signal.
+    const gainDb = inputAgc.update(frame);
+    frame.geminiGainDb = Math.min(gainDb, GEMINI_MAX_GAIN_DB);
+    const prob = await sileroProbability(gainDb > 0 ? SpeechGate.InputAgc.apply(frame, gainDb) : frame);
     if (gen !== vadGeneration) return;
     const studentAudible = activeSources.length > 0 || (Date.now() - lastAudioChunkAt < 500);
     const { events, send } = speechGate.push(frame, prob, studentAudible);
     for (const ev of events) onSpeechGateEvent(ev);
-    for (const f of send) wsSend(float32ToPcm16(f));
+    for (const f of send) wsSend(float32ToPcm16(f.geminiGainDb > 0 ? SpeechGate.InputAgc.apply(f, f.geminiGainDb) : f));
     if (speechGate.inTurn && prob >= speechGate.o.positive) {
       resetIdleTimer();
       lastSpeechFrameTime = Date.now();

@@ -4,6 +4,7 @@ import { getRequestListener } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
+import { compress } from 'hono/compress';
 import { GoogleGenAI, Modality } from '@google/genai';
 import * as types from '@google/genai';
 import { WebSocketServer, WebSocket } from 'ws';
@@ -886,6 +887,7 @@ function buildServer(): http.Server {
   // installed package so the 15 MB runtime is neither committed nor fetched from a CDN.
   const ORT_FILES = new Set(['ort.wasm.min.js', 'ort-wasm-simd-threaded.mjs', 'ort-wasm-simd-threaded.wasm']);
   app.use('/vendor/ort/:file', async (c, next) => (ORT_FILES.has(c.req.param('file')) ? next() : c.notFound()));
+  app.use('/vendor/ort/*', compress()); // the 15 MB .wasm gzips to under 4 MB
   app.use('/vendor/ort/*', serveStatic({
     root: './node_modules/onnxruntime-web/dist',
     rewriteRequestPath: (p) => p.replace(/^\/vendor\/ort/, ''),

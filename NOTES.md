@@ -266,24 +266,31 @@ buffers), which fired on desk slams, taps, whispers and coughs and then *destroy
 reply. Now:
 
 - `public/speech-gate.js` (`SpeechGate`, pure logic) takes Silero VAD scores per 32 ms frame.
-  Student silent: 256 ms of speech opens a turn (whispers still work). Student talking: the
-  sound must also be voiced (pitch 70-400 Hz) and louder than -30.5 dBFS (the old echo-guard
-  level) to **pause** the student (`AudioContext.suspend()`), and needs ~0.6 s of speech (or
-  ~0.2 s of loud voiced speech) to **commit**. Shorter bursts resume the student where it
-  stopped and never reach Gemini. Thresholds are in `DEFAULTS` at the top of the file.
-- `public/app.js`: `loadSilero()` / `processSileroChunk()` / `onSpeechGateEvent()`. Silero runs
-  through onnxruntime-web; the model is `public/vendor/silero_vad_v5.onnx` (MIT, from
-  `@ricky0123/vad-web` 0.0.31) and the runtime is served from `node_modules/onnxruntime-web`
-  at `/vendor/ort/` (three allow-listed files, see `api/server.ts`). `ort.env.wasm.wasmPaths`
-  must be an absolute URL or the dynamic import fails and Poken falls back to energy.
-- The energy detector is still there: it runs until Silero has loaded, if Silero fails, and
-  with `?vad=energy` in the URL for A/B tests. Debug panel lines say which is active and log
-  each pause / false alarm.
+  Student silent: 192 ms of speech opens a turn (whispers and a short "yes" still work).
+  Student talking: the sound must also be voiced (pitch 70-400 Hz) and louder than the
+  student's own echo in the mic (80th percentile of the last ~3 s + 10 dB, clamped to
+  -45..-24 dBFS; -30.5 until there is history) to **pause** the student
+  (`AudioContext.suspend()`), and needs ~0.6 s of speech (or ~0.2 s of loud voiced speech) to
+  **commit**. Shorter bursts, or 1.5 s without a verdict, resume the student where it stopped,
+  and that audio never reaches Gemini. Thresholds are in `DEFAULTS` at the top of the file.
+- `SpeechGate.InputAgc`: Silero scores quiet voices low (at -50 dBFS it found almost nothing),
+  so it gets a copy lifted towards -24 dBFS (90th percentile of ~3 s, max +18 dB, never above
+  -12 dBFS per frame). Gemini gets the same gain capped at +12 dB. Claps, slams and typing
+  still score low after the gain (checked on ESC-50).
+- `public/app.js`: `loadSilero()` (runs on page load) / `processSileroChunk()` /
+  `onSpeechGateEvent()`. Silero runs through onnxruntime-web; the model is
+  `public/vendor/silero_vad_v5.onnx` (MIT, from `@ricky0123/vad-web` 0.0.31) and the runtime
+  is served gzipped from `node_modules/onnxruntime-web` at `/vendor/ort/` (three allow-listed
+  files, see `api/server.ts`). `ort.env.wasm.wasmPaths` must be an absolute URL or the dynamic
+  import fails and Poken falls back to energy.
+- The energy detector is still there for `?vad=energy` (A/B tests) and if Silero fails to load.
+  While Silero is still loading it may open a turn but never cuts an audible student off.
+  Debug panel lines log Silero readiness and each pause / false alarm.
 - Tests: `node scripts/test-speech-gate.mjs` (scripted scores). The offline benchmark against
   real Silero on ESC-50 noises lives in the project files (`barge-in-research/`).
-- Known gaps: coughs and laughs longer than ~0.6 s still interrupt; a one-word "wait" under
-  ~0.4 s can be treated as a false alarm; speaker echo without headphones is only guarded by
-  the loudness bar plus Chrome's echo cancellation and needs real-laptop testing.
+- Known gaps: coughs, sneezes and laughs longer than ~0.6 s can still interrupt; a one-word
+  "wait" under ~0.4 s can be treated as a false alarm; speaker echo without headphones needs
+  real-laptop testing.
 
 ## Live-model flakiness (known Google bug)
 

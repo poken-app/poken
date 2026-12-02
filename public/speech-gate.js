@@ -9,9 +9,10 @@
  * cheap checks on top (pitch present, loud enough) stop whispers from cutting the student off.
  *
  * Two modes, fixed at the onset of each sound:
- *  - student silent: 256 ms of speech-like frames opens the teacher's turn (whispers and soft
+ *  - student silent: 192 ms of speech-like frames opens the teacher's turn (whispers and soft
  *    voices still work).
- *  - student talking ("barge"): 256 ms of speech, 128 ms of it voiced and loud, before the
+ *  - student talking ("barge"): 256 ms of speech, 128 ms of it voiced and louder than the
+ *    student's own echo in the mic (+10 dB, between -45 and -24 dBFS), before the
  *    student is even paused; ~600 ms of speech in total before it is a real interruption.
  *    A shorter burst (cough, laugh, "mm") resumes the student where it paused, and its audio
  *    is never sent to Gemini.
@@ -28,13 +29,18 @@
     positive: 0.5,             // Silero probability that counts as a speech frame
     negative: 0.35,            // below this a frame counts as silence (between = neither)
     prerollFrames: 10,         // 320 ms kept from before the onset so the first syllable is not clipped
-    confirmFrames: 8,          // student silent: 256 ms of speech frames opens a turn
+    confirmFrames: 6,          // student silent: 192 ms of speech frames opens a turn (a short "yes" counts)
     bargeSpeechFrames: 8,      // student talking: 256 ms of speech frames...
     bargeVoicedFrames: 4,      // ...of which 128 ms voiced (pitch present) and loud
-    bargeMinDbfs: -30.5,       // = the old echo guard (RMS 0.006 x 5) on the pre-gained signal
+    bargeMinDbfs: -30.5,       // loudness bar to cut the student off until the echo level is known (= old echo guard)
+    echoMarginDb: 10,          // once known: this far above what the mic hears of the student...
+    bargeFloorDbfs: -45,       // ...but never below this (quiet room, good echo cancellation)
+    bargeCeilDbfs: -24,        // ...nor above this (loud speakers, weak echo cancellation)
+    echoHistoryFrames: 94,     // ~3 s of mic level while the student is audible
     voicingMin: 0.5,           // normalised autocorrelation peak in the 70-400 Hz pitch range
     onsetQuietFrames: 12,      // 384 ms of silence ends an unconfirmed sound (or a pause before commit)
     onsetMaxFrames: 47,        // ~1.5 s without confirming: give up on this sound
+    verdictMaxFrames: 47,      // a paused student resumes after ~1.5 s without a verdict, whatever the noise
     commitSpeechFrames: 19,    // student talking: ~600 ms of speech in total makes it a real interruption,
     commitVoicedFrames: 6,     // or 192 ms of loud voiced speech (a short, clear "wait!")
     endQuietFrames: 72,        // 2.3 s of silence ends the teacher's turn (same as before)
@@ -71,6 +77,43 @@
     return best;
   }
 
+  function percentile(xs, q) {
+    const s = xs.slice().sort((a, b) => a - b);
+    return s[Math.min(s.length - 1, Math.floor(s.length * q))];
+  }
+
+  /**
+   * Input gain for Silero only (and, capped, for what Gemini hears). Silero scores quiet speech
+   * low: at -38 dBFS it found half the test sentences, at -50 almost none. This lifts the input so
+   * the recent loud frames (90th percentile over ~3 s, i.e. speech when there is speech) sit near
+   * -24 dBFS, by at most +18 dB. One gain for all frames keeps the signal-to-noise ratio, so room
+   * noise is not turned into "speech", and claps, slams and typing still score low.
+   */
+  class InputAgc {
+    constructor(opts) {
+      this.o = Object.assign({ targetDbfs: -24, maxGainDb: 18, ceilingDbfs: -12, historyFrames: 94 }, opts || {});
+      this.hist = [];
+      this.gainDb = 0;
+    }
+    reset() { this.hist = []; this.gainDb = 0; }
+    /** Update with this frame's level and return the gain (dB) to apply to it. */
+    update(frame) {
+      const db = rmsDbfs(frame);
+      this.hist.push(db);
+      if (this.hist.length > this.o.historyFrames) this.hist.shift();
+      const p90 = percentile(this.hist, 0.9);
+      // Instant ceiling: the first loud words after a quiet spell must not be driven into clipping
+      // before the history catches up.
+      this.gainDb = Math.max(0, Math.min(this.o.maxGainDb, this.o.targetDbfs - p90, this.o.ceilingDbfs - db));
+      return this.gainDb;
+    }
+    static apply(frame, gainDb) {
+      const g = Math.pow(10, gainDb / 20), out = new Float32Array(frame.length);
+      for (let i = 0; i < frame.length; i++) out[i] = Math.max(-1, Math.min(1, frame[i] * g));
+      return out;
+    }
+  }
+
   class SpeechGate {
     constructor(opts) {
       this.o = Object.assign({}, DEFAULTS, opts || {});
@@ -84,11 +127,22 @@
       this.preroll = [];        // last few idle frames, prepended at onset
       this.held = [];           // frames not yet forwarded
       this.onsetFrames = 0;
+      this.verdictFrames = 0;
       this.speechFrames = 0;
       this.voicedLoudFrames = 0;
       this.quiet = 0;
       this.prev = null;
       this.last = { prob: 0, dbfs: -120, voiced: 0 };
+      this.echo = [];           // mic level (dBFS) while only the student is talking
+      this.levelBar = this.o.bargeMinDbfs;
+    }
+
+    /** Loudness a voice needs to cut the student off: above the student's own echo in the mic. */
+    bargeLevel() {
+      const o = this.o;
+      if (this.echo.length < 16) return o.bargeMinDbfs;
+      const p80 = percentile(this.echo, 0.8);
+      return Math.min(o.bargeCeilDbfs, Math.max(o.bargeFloorDbfs, p80 + o.echoMarginDb));
     }
 
     /**
@@ -105,7 +159,14 @@
       const isSpeech = prob >= o.positive;
       const isQuiet = prob < o.negative;
       const dbfs = rmsDbfs(frame);
-      const loud = dbfs >= o.bargeMinDbfs;
+      // The student's own voice leaks into the mic and scores as speech, so every frame heard
+      // while it plays (and is not paused) counts towards the echo level, speech-like or not.
+      if (studentAudible && (this.state === "idle" || this.state === "onset")) {
+        this.echo.push(dbfs);
+        if (this.echo.length > o.echoHistoryFrames) this.echo.shift();
+      }
+      if (this.state === "idle") this.levelBar = this.bargeLevel(); // frozen while a sound is judged
+      const loud = dbfs >= this.levelBar;
       const voiced = isSpeech && loud ? voicing(this.prev, frame, o.sampleRate) : 0;
       this.prev = frame;
       this.last = { prob, dbfs, voiced };
@@ -127,7 +188,10 @@
         this.quiet = 0;
         events.push("maybe");
       } else {
-        this.quiet = isQuiet ? this.quiet + 1 : 0;
+        // Only a speech frame resets the silence count: frames in the 0.35-0.5 grey zone (a hum,
+        // a fan) must not keep a turn, or a paused student, open forever.
+        if (isSpeech) this.quiet = 0; else if (isQuiet) this.quiet++;
+        if (this.state === "speech") this.verdictFrames++;
         if (this.state === "speech" && this.committed) send.push(frame);
         else this.held.push(frame);
       }
@@ -141,6 +205,7 @@
           : this.speechFrames >= o.confirmFrames;
         if (ok) {
           this.state = "speech";
+          this.verdictFrames = 0;
           if (this.barge) events.push("pause");
         } else if (this.quiet >= o.onsetQuietFrames || this.onsetFrames >= o.onsetMaxFrames) {
           this._toIdle();
@@ -159,7 +224,7 @@
           send.push(...this.held);
           this.held = [];
           this.quiet = 0;
-        } else if (this.quiet >= o.onsetQuietFrames) {
+        } else if (this.quiet >= o.onsetQuietFrames || this.verdictFrames >= o.verdictMaxFrames) {
           this._toIdle();
           events.push("false_alarm");
         }
@@ -186,6 +251,7 @@
   }
 
   SpeechGate.DEFAULTS = DEFAULTS;
+  SpeechGate.InputAgc = InputAgc;
   SpeechGate.voicing = voicing;
   SpeechGate.rmsDbfs = rmsDbfs;
 

@@ -55,7 +55,7 @@ test('a desk slam (high energy, low Silero score) never starts anything', () => 
   assert.equal(r.sent, 0);
 });
 
-test('student silent: 256 ms of speech opens a turn and forwards the pre-roll too', () => {
+test('student silent: a short burst of speech opens a turn and forwards the pre-roll too', () => {
   const g = new SpeechGate();
   const r = run(g, [...rep(10, silence, 0.02), ...rep(8, () => voiced(-25), 0.9)], false);
   assert.deepEqual(r.events, ['maybe', 'commit']);
@@ -113,6 +113,49 @@ test('the turn ends after 2.3 s of silence, and frames flow until then', () => {
   assert.deepEqual(r.events, ['maybe', 'commit', 'end']);
   assert.equal(r.sent, 30 + 72);
   assert.equal(g.state, 'idle');
+});
+
+test('student talking: a clap train (loud, unpitched, low Silero score) never pauses the student', () => {
+  const g = new SpeechGate();
+  const clap = () => [...rep(2, () => noise(-6), 0.3), ...rep(4, silence, 0.05)];
+  const r = run(g, [...rep(40, () => noise(-50), 0.02), ...clap(), ...clap(), ...clap(), ...clap()], true);
+  assert.ok(!r.events.includes('pause'), r.events.join(','));
+  assert.equal(r.sent, 0);
+});
+
+test('the loudness bar follows the student\'s echo: quiet room lets a quiet voice in', () => {
+  const g = new SpeechGate();
+  run(g, rep(60, () => voiced(-60), 0.1), true);          // faint echo while the student talks
+  assert.equal(g.bargeLevel(), -45, 'floor applies');
+  const r = run(g, rep(20, () => voiced(-40), 0.9), true); // a voice at -40 dBFS now interrupts
+  assert.ok(r.events.includes('commit'), r.events.join(','));
+});
+
+test('the loudness bar follows the student\'s echo: loud echo needs a louder voice', () => {
+  const g = new SpeechGate();
+  run(g, rep(60, () => voiced(-34), 0.7), true);          // loud echo, Silero calls it speech
+  assert.ok(g.bargeLevel() >= -25, String(g.bargeLevel()));
+  g.reset(); run(g, rep(60, () => voiced(-34), 0.2), true);
+  const r = run(g, rep(20, () => voiced(-34), 0.9), true); // the echo itself cannot cut in
+  assert.ok(!r.events.includes('pause'), r.events.join(','));
+});
+
+test('a paused student resumes after 1.5 s even if a hum keeps Silero undecided', () => {
+  const g = new SpeechGate();
+  const r = run(g, [...rep(4, () => voiced(-20), 0.9), ...rep(4, () => noise(-20), 0.8), ...rep(60, () => noise(-40), 0.4)], true);
+  assert.deepEqual(r.events, ['maybe', 'pause', 'false_alarm']);
+});
+
+test('input AGC lifts a quiet voice towards -24 dBFS, by at most 18 dB, without clipping a loud one', () => {
+  const agc = new SpeechGate.InputAgc();
+  let gdb = 0;
+  for (let i = 0; i < 94; i++) gdb = agc.update(voiced(-40));
+  assert.ok(Math.abs(gdb - 16) < 0.5, String(gdb));
+  const loud = voiced(-10);
+  assert.equal(agc.update(loud), 0, 'a sudden loud frame gets no gain');
+  agc.reset();
+  for (let i = 0; i < 94; i++) gdb = agc.update(voiced(-70));
+  assert.equal(gdb, 18);
 });
 
 console.log(`\n${passed} passed`);
