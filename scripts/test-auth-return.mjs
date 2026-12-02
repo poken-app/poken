@@ -19,7 +19,7 @@ function load({ search = '', hash = '', store = {} } = {}) {
   };
   sandbox.globalThis = sandbox;
   vm.createContext(sandbox);
-  vm.runInContext(readFileSync('public/auth.js', 'utf8'), sandbox);
+  vm.runInContext(readFileSync(new URL('../public/auth.js', import.meta.url), 'utf8'), sandbox);
   return { auth: window.pokenAuth, store };
 }
 

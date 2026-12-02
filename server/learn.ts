@@ -16,18 +16,17 @@ import { extractFromBuffer } from './materials-extract.js';
 import { readPdf, analyzeImageWithVision, formatForContext } from './materials-vision.js';
 
 const LEARN_MODEL = 'gemini-2.5-flash';
-// Nano Banana 2. Compared on the same Calvin-cycle prompt (2026-09-19): 2.5-flash-image garbled
-// labels ("ATP = + H+"); this one got every label and count right in ~9s; 3.1-flash-lite-image
-// was ~3s but misplaced arrows. Diagrams teach, so accuracy wins.
+// Nano Banana 2. On the same Calvin-cycle prompt, 2.5-flash-image garbled labels ("ATP = + H+")
+// and 3.1-flash-lite-image (~3 s) misplaced arrows; this one got every label right in ~9 s.
+// Diagrams teach, so accuracy wins.
 const IMAGE_MODEL = 'gemini-3.1-flash-image';
 const MAX_SELECTION_CHARS = 2_000;   // a highlight can span a few paragraphs
 const MAX_LABEL_CHARS = 300;         // breadcrumb entries and questions
 const MAX_CHAIN = 12;
 const MAX_CONTEXT_CHARS = 6_000;
-// Upload limits, both chosen for latency rather than capability. 8 MB is a long slide deck or a
-// phone photo at full resolution; past that, vision analysis starts costing tens of seconds and
-// the learner is left staring at a spinner before they have read a word. MAX_MATERIAL_CHARS then
-// bounds what rides along on EVERY later explain call, so a big deck cannot slow the whole session.
+// Upload limits, chosen for latency rather than capability. 8 MB is a long slide deck or a full-size
+// phone photo; past that, vision analysis costs tens of seconds before the learner reads a word.
+// MAX_MATERIAL_CHARS bounds what rides along on every later explain call.
 const MAX_MATERIAL_BYTES = 8 * 1024 * 1024;
 const MAX_MATERIAL_CHARS = 24_000;
 
@@ -200,12 +199,18 @@ They found that span hard to follow. Re-explain what it means in much simpler wo
 They want to go deeper on exactly that span. Explain the selected idea one level further: its mechanism, why it is the case, and where it breaks or is commonly misunderstood. Stay on that exact idea, at the level of the text they were reading or above; do not drift into neighbouring topics, and do not open with an analogy from everyday life. Do not re-summarize the parent paragraph or the broader topic. Assume everything on the trail is already understood. 2–4 paragraphs.`;
 }
 
+/** A single-line string field: whitespace collapsed, trimmed, capped. */
 function clean(s: unknown, max: number): string {
   return typeof s === 'string' ? s.replace(/\s+/g, ' ').trim().slice(0, max) : '';
 }
 
+/** A multi-line string field: trimmed and capped, line breaks kept. */
+function block(s: unknown, max: number): string {
+  return typeof s === 'string' ? s.trim().slice(0, max) : '';
+}
+
 export function registerLearnRoutes(app: Hono, ai: GoogleGenAI, normalizeLanguage: (raw: string | null) => string): void {
-  // POST { topic, language, chain?: [{selection}], selection?, parentText?, question?, mode? }
+  // POST { topic, language, chain?: [{selection}], selection?, parentText?, question?, mode?, material? }
   // question: "Ask" on a highlight — answers it instead of a generic deep-dive. With an empty
   // chain it is a follow-up about the whole topic, and parentText carries what was covered.
   // mode: 'simplify' re-explains the highlight in plain words.
@@ -222,14 +227,13 @@ export function registerLearnRoutes(app: Hono, ai: GoogleGenAI, normalizeLanguag
       .map((l: any) => ({ selection: clean(l?.selection, MAX_LABEL_CHARS) }))
       .filter((l: ChainLink) => l.selection);
     const selection = clean(body?.selection, MAX_SELECTION_CHARS);
-    const parentText = typeof body?.parentText === 'string' ? body.parentText.trim().slice(0, MAX_CONTEXT_CHARS) : '';
+    const parentText = block(body?.parentText, MAX_CONTEXT_CHARS);
     const question = clean(body?.question, MAX_LABEL_CHARS * 2);
     const simplify = body?.mode === 'simplify';
-    // Text pulled out of an uploaded slide deck, PDF or photo by /api/learn/material. The
-    // client holds it and sends it back, so the server stays stateless like the rest of Learn.
-    const material = typeof body?.material === 'string' ? body.material.trim().slice(0, MAX_MATERIAL_CHARS) : '';
+    // Text from /api/learn/material: the client holds it and sends it back, so the server stays stateless.
+    const material = block(body?.material, MAX_MATERIAL_CHARS);
     if (chain.length && !selection) return c.json({ error: 'selection required when chain is non-empty' }, 400);
-    // A question with no chain is a follow-up about the whole topic; simplify always needs a span.
+    // Simplify always needs a span (a question with no chain is a topic-wide follow-up).
     if (simplify && !chain.length) return c.json({ error: 'simplify requires a selection' }, 400);
 
     return streamSSE(c, async (stream) => {
@@ -268,7 +272,7 @@ export function registerLearnRoutes(app: Hono, ai: GoogleGenAI, normalizeLanguag
     try { body = await c.req.json(); } catch { return c.json({ error: 'Invalid JSON' }, 400); }
     const topic = clean(body?.topic, 200);
     const selection = clean(body?.selection, 600);   // an image prompt needs the idea, not paragraphs
-    const parentText = typeof body?.parentText === 'string' ? body.parentText.trim().slice(0, 2_000) : '';
+    const parentText = block(body?.parentText, 2_000);
     if (!topic || !selection) return c.json({ error: 'topic and selection required' }, 400);
     const prompt = `Draw a clear, accurate educational diagram that explains "${selection}" (topic: ${topic}).
 Context it appeared in: ${parentText}
@@ -288,10 +292,9 @@ Style: clean flat-vector textbook illustration on a white background, simple sha
     }
   });
 
-  // Key terms (hover glosses) + suggested rabbit holes for a finished explanation.
-  // POST { topic, text, language } → { keyTerms: [{term, gloss}], suggestions: [string] }
   // Upload a slide deck, PDF or photo and get its content back as text. One call per file; the
   // client keeps the text and passes it to /explain, so Learn Mode stays stateless.
+  // POST { name, mimeType, base64 } → { name, chars, truncated, text }
   app.post('/api/learn/material', async (c) => {
     let body: any;
     try { body = await c.req.json(); } catch { return c.json({ error: 'Invalid JSON' }, 400); }
@@ -301,8 +304,7 @@ Style: clean flat-vector textbook illustration on a white background, simple sha
     const base64 = typeof body?.base64 === 'string' ? body.base64 : '';
     if (!base64) return c.json({ error: 'file required' }, 400);
 
-    // Check the size before decoding: base64 is ~4/3 of the bytes it encodes, so this rejects an
-    // oversized upload without ever materialising it in memory.
+    // base64 is ~4/3 of the bytes it encodes, so this rejects an oversized upload before decoding it.
     const approxBytes = Math.floor(base64.length * 3 / 4);
     if (approxBytes > MAX_MATERIAL_BYTES) {
       return c.json({ error: `That file is ${(approxBytes / 1024 / 1024).toFixed(1)} MB. The limit is ${MAX_MATERIAL_BYTES / 1024 / 1024} MB, so reading it doesn't hold up your first explanation.` }, 413);
@@ -316,7 +318,7 @@ Style: clean flat-vector textbook illustration on a white background, simple sha
     const isImage = mimeType.startsWith('image/');
     const started = Date.now();
     try {
-      let text = '';
+      let text: string;
       if (isPdf) {
         text = formatForContext(await readPdf(ai, buf, name));
       } else if (isImage) {
@@ -327,21 +329,24 @@ Style: clean flat-vector textbook illustration on a white background, simple sha
         if (!extracted.trim() && error) return c.json({ error }, 422);
         text = extracted;
       }
-      const trimmed = text.trim().slice(0, MAX_MATERIAL_CHARS);
+      text = text.trim();
+      const trimmed = text.slice(0, MAX_MATERIAL_CHARS);
       if (!trimmed) return c.json({ error: 'Nothing readable in that file' }, 422);
       console.log(`[Poken][Learn] material ${name} (${(approxBytes / 1024).toFixed(0)}KB) -> ${trimmed.length} chars in ${Date.now() - started}ms`);
-      return c.json({ name, chars: trimmed.length, truncated: text.trim().length > MAX_MATERIAL_CHARS, text: trimmed });
+      return c.json({ name, chars: trimmed.length, truncated: text.length > MAX_MATERIAL_CHARS, text: trimmed });
     } catch (e: any) {
       console.error(`[Poken][Learn] material ${name} failed:`, e?.message);
       return c.json({ error: 'Could not read that file' }, 422);
     }
   });
 
+  // Key terms (hover glosses), suggested rabbit holes and a title for a finished explanation.
+  // POST { topic, text, language } → { keyTerms: [{term, gloss}], suggestions: [string], title }
   app.post('/api/learn/extras', async (c) => {
     let body: any;
     try { body = await c.req.json(); } catch { return c.json({ error: 'Invalid JSON' }, 400); }
     const topic = clean(body?.topic, 200);
-    const text = typeof body?.text === 'string' ? body.text.trim().slice(0, MAX_CONTEXT_CHARS) : '';
+    const text = block(body?.text, MAX_CONTEXT_CHARS);
     const language = normalizeLanguage(body?.language ?? null);
     if (!topic || !text) return c.json({ error: 'topic and text required' }, 400);
     try {

@@ -153,7 +153,7 @@ let selectedPersona  = "eager";
 const sessionPersonaEl = document.getElementById("sessionPersona");
 if (sessionPersonaEl) {
   sessionPersonaEl.addEventListener("change", () => {
-    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "set_persona", persona: sessionPersonaEl.value }));
+    if (wsOpen()) ws.send(JSON.stringify({ type: "set_persona", persona: sessionPersonaEl.value }));
     else sessionPersonaEl.value = selectedPersona;
   });
 }
@@ -199,9 +199,13 @@ const RESUME_MAX_FAILURES = 3;
 const STORED_SESSION_KEY  = "poken_session";
 const STORED_SESSION_TTL_MS = 15 * 60 * 1000;
 
+function wsOpen() {
+  return !!ws && ws.readyState === WebSocket.OPEN;
+}
+
 /** Send to the live socket, or queue it during a handover. */
 function wsSend(payload) {
-  if (ws && ws.readyState === WebSocket.OPEN) { try { ws.send(payload); } catch (_) {} return; }
+  if (wsOpen()) { try { ws.send(payload); } catch (_) {} return; }
   if (handoverInProgress) {
     handoverQueue.push(payload);
     if (handoverQueue.length > HANDOVER_QUEUE_MAX) handoverQueue.shift();
@@ -238,15 +242,13 @@ function clearStoredSession() {
 const debugEvents = [];
 function debugLog(level, message) {
   debugEvents.push({ ts: Date.now(), level, message });
-  // Cap at 200 entries
   if (debugEvents.length > 200) debugEvents.splice(0, debugEvents.length - 200);
 }
 function renderDebugPanel() {
   const panel = document.getElementById("debugPanel");
   const body = document.getElementById("debugPanelBody");
   if (!panel || !body) return;
-  const hasErrors = debugEvents.some(e => e.level === "error");
-  if (!hasErrors || debugEvents.length === 0) {
+  if (!debugEvents.some(e => e.level === "error")) {
     panel.style.display = "none";
     return;
   }
@@ -393,8 +395,7 @@ function playStartupTone() {
   if (_startupPlayed) return;
   const ctx = getAudioCtx();
   const run = () => {
-    if (_startupPlayed) return;
-    if (ctx.state !== "running") return;
+    if (_startupPlayed || ctx.state !== "running") return;
     _startupPlayed = true;
     const dur = 1.7, freq = 196, t = ctx.currentTime;
     const g = ctx.createGain();
@@ -451,7 +452,7 @@ function playButtonSound(type) {
 }
 
 ["click", "touchstart", "keydown"].forEach(ev => {
-  document.addEventListener(ev, () => { if (!_startupPlayed) playStartupTone(); }, { once: true, capture: true });
+  document.addEventListener(ev, playStartupTone, { once: true, capture: true });
 });
 
 // ── Setup hardware (camera preview + mic level) ───────────────────────────────
@@ -459,6 +460,10 @@ let setupPreviewStream = null;
 let setupMicContext = null;
 let setupMicAnimationId = null;
 let proTipInterval = null;
+
+function setSetupPreviewPlaceholder(previewEl, text) {
+  previewEl.innerHTML = `<span style="font-size:0.75rem;color:var(--poken-text-secondary);">${text}</span>`;
+}
 
 function stopSetupHardware() {
   if (setupMicAnimationId) {
@@ -474,9 +479,7 @@ function stopSetupHardware() {
     setupPreviewStream = null;
   }
   const previewEl = document.getElementById("setupPreviewVideo");
-  if (previewEl) {
-    previewEl.innerHTML = '<span style="font-size:0.75rem;color:var(--poken-text-secondary);">Camera preview</span>';
-  }
+  if (previewEl) setSetupPreviewPlaceholder(previewEl, "Camera preview");
   const barEl = document.getElementById("setupMicBar");
   if (barEl) {
     barEl.style.width = "";
@@ -502,10 +505,7 @@ async function startSetupHardware() {
       video.muted = true;
       video.playsInline = true;
       video.srcObject = stream;
-      video.style.width = "100%";
-      video.style.height = "100%";
-      video.style.objectFit = "cover";
-      video.style.transform = "scaleX(-1)";
+      video.style.cssText = "width:100%;height:100%;object-fit:cover;transform:scaleX(-1);";
       previewEl.appendChild(video);
     }
     const ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -531,7 +531,7 @@ async function startSetupHardware() {
     tick();
   } catch (e) {
     console.warn("[Poken] Setup hardware:", e);
-    if (previewEl) previewEl.innerHTML = '<span style="font-size:0.75rem;color:var(--poken-text-secondary);">Camera unavailable</span>';
+    if (previewEl) setSetupPreviewPlaceholder(previewEl, "Camera unavailable");
   }
 }
 
@@ -556,10 +556,10 @@ getStartedBtn.addEventListener("click", () => {
 });
 
 // ── Persona selection ────────────────────────────────────────────────────────
-document.querySelectorAll(".persona-card").forEach(card => {
+const personaCards = document.querySelectorAll(".persona-card");
+personaCards.forEach(card => {
   card.addEventListener("click", () => {
-    document.querySelectorAll(".persona-card").forEach(c => c.classList.remove("selected"));
-    card.classList.add("selected");
+    personaCards.forEach(c => c.classList.toggle("selected", c === card));
     selectedPersona = card.dataset.persona;
   });
 });
@@ -570,24 +570,17 @@ if (customTopic) {
 }
 
 function updateStartButton() {
-  const hasTopic = customTopic && customTopic.value.trim().length > 0;
-  if (!hasTopic) {
-    startBtn.disabled = true;
-    startBtn.textContent = "Enter a topic";
-    return;
-  }
-  startBtn.disabled = false;
-  startBtn.textContent = "Start teaching";
+  const hasTopic = !!customTopic?.value.trim();
+  startBtn.disabled = !hasTopic;
+  startBtn.textContent = hasTopic ? "Start teaching" : "Enter a topic";
 }
-
 
 function getSelectedTopic() {
   return customTopic.value.trim() || "the topic";
 }
 
 function getSessionLanguage() {
-  const value = sessionLanguageEl?.value?.trim();
-  return value || "English";
+  return sessionLanguageEl?.value?.trim() || "English";
 }
 
 // ── File upload handling ──────────────────────────────────────────────────────
@@ -597,7 +590,23 @@ const ACCEPTED_TYPES = new Set([
   "text/plain", "text/markdown", "text/csv",
   "video/mp4", "video/quicktime", "video/webm", "video/x-msvideo", "video/mpeg",
 ]);
-const MAX_FILE_SIZE = 100 * 1024 * 1024; // 100 MB (increased for video support)
+const MAX_FILE_SIZE = 100 * 1024 * 1024;
+// Fallbacks for files the browser reports with an empty MIME type.
+const EXT_MIME_TYPES = {
+  md: "text/markdown", txt: "text/plain", csv: "text/csv", pdf: "application/pdf",
+  jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif", webp: "image/webp",
+  mp4: "video/mp4", mov: "video/quicktime", webm: "video/webm", avi: "video/x-msvideo",
+};
+const fileExt = (name) => name.split(".").pop().toLowerCase();
+
+/** Base64 payload of a File (the data URL with its prefix stripped). */
+function readFileBase64(file) {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result.split(",")[1]);
+    reader.readAsDataURL(file);
+  });
+}
 
 function getFileIcon(mimeType) {
   if (mimeType === "application/pdf") return "\u{1F4C4}";
@@ -614,23 +623,16 @@ function formatFileSize(bytes) {
 
 function renderFileList() {
   const zone = fileDropZone;
-  const existing = zone.querySelector(".file-list");
-  if (existing) existing.remove();
-  const existingIcon  = zone.querySelector(".file-drop-icon");
-  const existingLabel = zone.querySelector(".file-drop-label");
-  const existingAdd   = zone.querySelector(".file-drop-add-more");
-  if (existingAdd) existingAdd.remove();
+  zone.querySelector(".file-list")?.remove();
+  zone.querySelector(".file-drop-add-more")?.remove();
 
-  if (uploadedFiles.length === 0) {
-    zone.classList.remove("has-files");
-    if (existingIcon)  existingIcon.style.display = "";
-    if (existingLabel) existingLabel.style.display = "";
-    return;
+  const hasFiles = uploadedFiles.length > 0;
+  zone.classList.toggle("has-files", hasFiles);
+  for (const sel of [".file-drop-icon", ".file-drop-label"]) {
+    const el = zone.querySelector(sel);
+    if (el) el.style.display = hasFiles ? "none" : "";
   }
-
-  zone.classList.add("has-files");
-  if (existingIcon)  existingIcon.style.display = "none";
-  if (existingLabel) existingLabel.style.display = "none";
+  if (!hasFiles) return;
 
   const list = document.createElement("div");
   list.className = "file-list";
@@ -666,59 +668,32 @@ function renderFileList() {
 
 async function processFiles(files) {
   for (const file of files) {
-    // Determine mime type (handle common extensions for unknown types)
-    let mimeType = file.type;
-    if (!mimeType) {
-      const ext = file.name.split(".").pop().toLowerCase();
-      if (ext === "md") mimeType = "text/markdown";
-      else if (ext === "txt") mimeType = "text/plain";
-      else if (ext === "csv") mimeType = "text/csv";
-      else if (ext === "pdf") mimeType = "application/pdf";
-      else if (ext === "jpg" || ext === "jpeg") mimeType = "image/jpeg";
-      else if (ext === "png") mimeType = "image/png";
-      else if (ext === "gif") mimeType = "image/gif";
-      else if (ext === "webp") mimeType = "image/webp";
-      else if (ext === "mp4") mimeType = "video/mp4";
-      else if (ext === "mov") mimeType = "video/quicktime";
-      else if (ext === "webm") mimeType = "video/webm";
-      else if (ext === "avi") mimeType = "video/x-msvideo";
-    }
+    const mimeType = file.type || EXT_MIME_TYPES[fileExt(file.name)];
 
     if (!ACCEPTED_TYPES.has(mimeType)) {
-      // Try to handle docx/doc as text extraction
-      if (file.name.match(/\.(doc|docx)$/i)) {
-        // Read as text best-effort
+      // Word files: best-effort read as plain text; anything else unsupported is skipped.
+      if (/\.(doc|docx)$/i.test(file.name)) {
         try {
           const text = await file.text();
           uploadedFiles.push({ name: file.name, mimeType: "text/plain", base64: btoa(unescape(encodeURIComponent(text))), size: file.size });
         } catch (_) {}
-        continue;
       }
-      continue; // Skip unsupported types
+      continue;
     }
 
     if (file.size > MAX_FILE_SIZE) continue;
-
-    // Prevent duplicates
     if (uploadedFiles.some(f => f.name === file.name && f.size === file.size)) continue;
 
-    const base64 = await new Promise((resolve) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result.split(",")[1]);
-      reader.readAsDataURL(file);
-    });
-
-    uploadedFiles.push({ name: file.name, mimeType, base64, size: file.size });
+    uploadedFiles.push({ name: file.name, mimeType, base64: await readFileBase64(file), size: file.size });
   }
   renderFileList();
 }
 
-// Drop zone events
 fileDropZone.addEventListener("click", () => fileInput.click());
 
 fileInput.addEventListener("change", () => {
   if (fileInput.files.length) processFiles(Array.from(fileInput.files));
-  fileInput.value = ""; // Reset so same file can be re-added
+  fileInput.value = ""; // so the same file can be re-added
 });
 
 fileDropZone.addEventListener("dragover", (e) => {
@@ -901,27 +876,35 @@ function scheduleLiveCleanup(entry) {
   liveCleanupTimers.set(entry.id, timer);
 }
 
+async function requestTranscriptCleanup(entry, text, mode, extra) {
+  const res = await fetch("/api/cleanup-transcript", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      text,
+      topic: sessionTopic,
+      language: sessionLanguage,
+      mode,
+      speaker: entry.speaker || "Speaker",
+      ...extra,
+    }),
+  });
+  return (await res.json()).cleaned;
+}
+
+// Rejects empty results and runaway output (a model echoing its prompt).
+function isSaneCleanup(cleaned, source) {
+  return !!(cleaned && cleaned.trim() && cleaned.length <= Math.max(source.length * 3, source.length + 80));
+}
+
 async function refineLiveTranscript(entry) {
   if (!entry || !entry.rawText.trim()) return;
   if (liveCleanupInFlight.get(entry.id)) return;
   liveCleanupInFlight.set(entry.id, true);
   const sourceText = entry.rawText;
   try {
-    const res = await fetch("/api/cleanup-transcript", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        text: sourceText,
-        topic: sessionTopic,
-        language: sessionLanguage,
-        mode: "live",
-        speaker: entry.speaker || "Speaker",
-        context: buildTranscriptContext(),
-      }),
-    });
-    const { cleaned } = await res.json();
-    if (!cleaned || !cleaned.trim()) return;
-    if (cleaned.length > Math.max(sourceText.length * 3, sourceText.length + 80)) return; // runaway/prompt echo
+    const cleaned = await requestTranscriptCleanup(entry, sourceText, "live", { context: buildTranscriptContext() });
+    if (!isSaneCleanup(cleaned, sourceText)) return;
     // If newer chunks arrived, preserve the newer suffix while applying corrected prefix.
     if (entry.rawText !== sourceText) {
       const latest = entry.rawText;
@@ -934,7 +917,7 @@ async function refineLiveTranscript(entry) {
     entry.rawText = cleaned;
     entry.textEl.textContent = cleaned;
   } catch (_) {
-    // Ignore transient cleanup failures during streaming.
+    // transient failures during streaming are fine to drop
   } finally {
     liveCleanupInFlight.delete(entry.id);
   }
@@ -949,22 +932,11 @@ async function cleanupEntry(entry, showCleaningState = true) {
   }
   if (showCleaningState) entry.textEl.classList.add("cleaning");
   try {
-    const res = await fetch("/api/cleanup-transcript", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        text: entry.rawText,
-        topic: sessionTopic,
-        language: sessionLanguage,
-        mode: "final",
-        speaker: entry.speaker || "Speaker",
-        context: buildTranscriptContext(entry),
-        materials: (sessionMaterials || "").substring(0, 2000),
-      }),
+    const cleaned = await requestTranscriptCleanup(entry, entry.rawText, "final", {
+      context: buildTranscriptContext(entry),
+      materials: (sessionMaterials || "").substring(0, 2000),
     });
-    const { cleaned } = await res.json();
-    const sane = cleaned && cleaned.trim() && cleaned.length <= Math.max(entry.rawText.length * 3, entry.rawText.length + 80);
-    const text = sane ? cleaned : entry.rawText;
+    const text = isSaneCleanup(cleaned, entry.rawText) ? cleaned : entry.rawText;
     entry.rawText = text;
     entry.textEl.textContent = text;
     rememberTranscriptContext(entry.speaker, text);
@@ -979,38 +951,32 @@ async function cleanupEntry(entry, showCleaningState = true) {
 // ── Coaching tips ────────────────────────────────────────────────────────────
 let coachingFadeTimer = null;
 const MAX_COACHING_TIPS = 6;
+const COACHING_EMPTY_HTML = '<div class="coaching-empty">Tips will appear as you teach…</div>';
+
+function markTipPast(el) {
+  el.classList.remove("active");
+  el.classList.add("past");
+}
 
 function addCoachingTip(tipText) {
-  // Remove empty placeholder
-  const empty = coachingBody.querySelector(".coaching-empty");
-  if (empty) empty.remove();
+  coachingBody.querySelector(".coaching-empty")?.remove();
 
-  // Fade all existing tips to "old" state
   if (coachingFadeTimer) { clearTimeout(coachingFadeTimer); coachingFadeTimer = null; }
-  coachingBody.querySelectorAll(".coaching-tip.active").forEach(el => {
-    el.classList.remove("active");
-    el.classList.add("past");
-  });
+  coachingBody.querySelectorAll(".coaching-tip.active").forEach(markTipPast);
 
-  // Add new tip as active
   const div = document.createElement("div");
   div.className = "coaching-tip active";
   div.innerHTML = tipText.replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>");
   coachingBody.appendChild(div);
   coachingBody.scrollTop = coachingBody.scrollHeight;
 
-  // After 15s, fade the current tip to past
   coachingFadeTimer = setTimeout(() => {
-    div.classList.remove("active");
-    div.classList.add("past");
+    markTipPast(div);
     coachingFadeTimer = null;
   }, 15_000);
 
-  // Remove oldest tips if over limit
-  while (coachingBody.querySelectorAll(".coaching-tip").length > MAX_COACHING_TIPS) {
-    const oldest = coachingBody.querySelector(".coaching-tip");
-    if (oldest) oldest.remove();
-  }
+  const tips = coachingBody.querySelectorAll(".coaching-tip");
+  for (let i = 0; i < tips.length - MAX_COACHING_TIPS; i++) tips[i].remove();
 }
 
 // ── Whiteboard ───────────────────────────────────────────────────────────────
@@ -1182,86 +1148,61 @@ function clearWhiteboard() {
   canvasDirty = true;
 }
 
-// Whiteboard toolbar events
+// ── Whiteboard toolbar ───────────────────────────────────────────────────────
+const wbToolBtns   = document.querySelectorAll(".wb-btn");
+const wbSwatches   = document.querySelectorAll(".wb-color");
+const wbCustomWrap = document.querySelector(".wb-color-custom");
+
 function updateWbSizeSliders() {
   const isPen = currentTool === "pen";
   const isEraser = currentTool === "eraser";
-  const penWrap = document.getElementById("wbPenSizeWrap");
-  const eraserWrap = document.getElementById("wbEraserSizeWrap");
+  document.getElementById("wbPenSizeWrap")?.classList.toggle("visible", isPen);
+  document.getElementById("wbEraserSizeWrap")?.classList.toggle("visible", isEraser);
   const sep = document.getElementById("wbSizeSep");
-  if (penWrap) penWrap.classList.toggle("visible", isPen);
-  if (eraserWrap) eraserWrap.classList.toggle("visible", isEraser);
   if (sep) sep.style.display = (isPen || isEraser) ? "" : "none";
-  // Update cursor for pan tool
-  if (whiteboardCanvas) {
-    whiteboardCanvas.style.cursor = currentTool === "pan" ? "grab" : "crosshair";
-  }
+  if (whiteboardCanvas) whiteboardCanvas.style.cursor = currentTool === "pan" ? "grab" : "crosshair";
 }
 
-document.querySelectorAll(".wb-btn").forEach(btn => {
+function selectWbTool(tool) {
+  currentTool = tool;
+  wbToolBtns.forEach(b => b.classList.toggle("active", b.dataset.tool === tool));
+  updateWbSizeSliders();
+}
+
+// Picking a colour while erasing or panning means the user wants to draw.
+function selectWbColor(color, swatch, customBorder) {
+  currentColor = color;
+  wbSwatches.forEach(s => s.classList.toggle("active", s === swatch));
+  if (wbCustomWrap) wbCustomWrap.style.borderColor = customBorder;
+  if (currentTool === "eraser" || currentTool === "pan") selectWbTool("pen");
+}
+
+wbToolBtns.forEach(btn => {
   btn.addEventListener("click", () => {
     const tool = btn.dataset.tool;
     if (!tool) return;
-    if (tool === "clear") { clearWhiteboard(); return; }
-    currentTool = tool;
-    document.querySelectorAll(".wb-btn").forEach(b => b.classList.toggle("active", b.dataset.tool === tool));
-    updateWbSizeSliders();
+    if (tool === "clear") clearWhiteboard();
+    else selectWbTool(tool);
   });
 });
 
-document.querySelectorAll(".wb-color").forEach(swatch => {
-  swatch.addEventListener("click", () => {
-    currentColor = swatch.dataset.color;
-    document.querySelectorAll(".wb-color").forEach(s => s.classList.toggle("active", s === swatch));
-    // Deactivate custom color picker border
-    const customWrap = document.querySelector(".wb-color-custom");
-    if (customWrap) customWrap.style.borderColor = "transparent";
-    if (currentTool === "eraser" || currentTool === "pan") {
-      currentTool = "pen";
-      document.querySelectorAll(".wb-btn").forEach(b => b.classList.toggle("active", b.dataset.tool === "pen"));
-      updateWbSizeSliders();
-    }
-  });
+wbSwatches.forEach(swatch => {
+  swatch.addEventListener("click", () => selectWbColor(swatch.dataset.color, swatch, "transparent"));
 });
 
-// Custom color picker (null-guarded)
-(function() {
-  const picker = document.getElementById("wbColorPicker");
-  if (!picker) return;
-  picker.addEventListener("input", (e) => {
-    currentColor = e.target.value;
-    document.querySelectorAll(".wb-color").forEach(s => s.classList.remove("active"));
-    const customWrap = document.querySelector(".wb-color-custom");
-    if (customWrap) customWrap.style.borderColor = "#111827";
-    if (currentTool === "eraser" || currentTool === "pan") {
-      currentTool = "pen";
-      document.querySelectorAll(".wb-btn").forEach(b => b.classList.toggle("active", b.dataset.tool === "pen"));
-      updateWbSizeSliders();
-    }
-  });
-})();
+document.getElementById("wbColorPicker")?.addEventListener("input", (e) => selectWbColor(e.target.value, null, "#111827"));
 
-// Pen size slider (null-guarded)
-(function() {
-  const slider = document.getElementById("wbPenSize");
-  const label = document.getElementById("wbPenSizeLabel");
-  if (!slider) return;
-  slider.addEventListener("input", (e) => {
-    wbPenSize = Number(e.target.value);
-    if (label) label.textContent = wbPenSize;
+function bindWbSizeSlider(sliderId, labelId, apply) {
+  const slider = document.getElementById(sliderId);
+  const label = document.getElementById(labelId);
+  slider?.addEventListener("input", () => {
+    const size = Number(slider.value);
+    apply(size);
+    if (label) label.textContent = size;
   });
-})();
-
-// Eraser size slider (null-guarded)
-(function() {
-  const slider = document.getElementById("wbEraserSize");
-  const label = document.getElementById("wbEraserSizeLabel");
-  if (!slider) return;
-  slider.addEventListener("input", (e) => {
-    wbEraserSize = Number(e.target.value);
-    if (label) label.textContent = wbEraserSize;
-  });
-})();
+}
+bindWbSizeSlider("wbPenSize", "wbPenSizeLabel", (size) => { wbPenSize = size; });
+bindWbSizeSlider("wbEraserSize", "wbEraserSizeLabel", (size) => { wbEraserSize = size; });
 
 function isWbFullscreenActive() {
   return !!(document.fullscreenElement === sessionScreen || wbCssFullscreen);
@@ -1303,18 +1244,10 @@ async function setWbFullscreen(enabled) {
   syncWbFullscreenUi();
 }
 
-if (wbFullscreenBtn) {
-  wbFullscreenBtn.addEventListener("click", () => {
-    setWbFullscreen(!isWbFullscreenActive());
-  });
-}
-if (wbResetViewBtn) {
-  wbResetViewBtn.addEventListener("click", resetWhiteboardView);
-}
+wbFullscreenBtn?.addEventListener("click", () => setWbFullscreen(!isWbFullscreenActive()));
+wbResetViewBtn?.addEventListener("click", resetWhiteboardView);
 document.addEventListener("fullscreenchange", syncWbFullscreenUi);
-window.addEventListener("resize", () => {
-  applyCameraPosition();
-});
+window.addEventListener("resize", () => applyCameraPosition());
 
 // ── Camera management ────────────────────────────────────────────────────────
 async function startCamera(withAudio = false) {
@@ -1342,17 +1275,19 @@ async function startScreenShare() {
   screenFeed.srcObject = screenStream;
   await screenFeed.play().catch(() => {});
 
-  // Handle browser's "Stop sharing" button
-  screenStream.getVideoTracks()[0].onended = () => {
-    screenEnabled = false;
-    stopScreenShare();
-    updateMediaLayout();
-  };
+  // The browser's own "Stop sharing" button ends the track.
+  screenStream.getVideoTracks()[0].onended = turnOffScreenShare;
 }
 
 function stopScreenShare() {
   if (screenStream) { screenStream.getTracks().forEach(t => t.stop()); screenStream = null; }
   screenFeed.srcObject = null;
+}
+
+function turnOffScreenShare() {
+  screenEnabled = false;
+  stopScreenShare();
+  updateMediaLayout();
 }
 
 function getCameraBounds() {
@@ -1560,33 +1495,23 @@ function setupDocViewer() {
 const sessionCenter = document.querySelector(".session-center");
 
 function updateMediaLayout() {
-  const activeSources = [cameraEnabled, whiteboardEnabled, screenEnabled].filter(Boolean).length;
-  const dualMedia   = activeSources === 2;
-  const tripleMedia = activeSources === 3;
+  const mediaCount = [cameraEnabled, whiteboardEnabled, screenEnabled].filter(Boolean).length;
 
-  // Whiteboard in media container (only show after session is ready)
+  // Media boxes stay hidden until the session is ready, so no empty frames show while loading.
   mediaContainer.classList.toggle("hidden", !sessionReady || !whiteboardEnabled);
   whiteboardCanvas.style.display = whiteboardEnabled ? "block" : "none";
-  cameraFeed.style.display = "none"; // Hidden — only used internally
+  cameraFeed.style.display = "none"; // only used as a frame source
   wbToolbar.classList.toggle("visible", whiteboardEnabled);
   orbPill.classList.toggle("visible", whiteboardEnabled);
-
-  // Screen share container (only show after session is ready to avoid empty box during loading)
   screenContainer.classList.toggle("visible", sessionReady && screenEnabled);
-
-  // Camera self-view in center column (only show after session is ready)
   cameraContainer.classList.toggle("visible", sessionReady && cameraEnabled);
   const shouldFloatCamera = sessionReady && cameraEnabled && (whiteboardEnabled || screenEnabled || isWbFullscreenActive());
   if (shouldFloatCamera) enableCameraFloating();
   else disableCameraFloating();
 
-  // Layout modes: dual-media when 2 sources, triple-media when all 3
-  sessionCenter.classList.toggle("dual-media", dualMedia);
-  sessionCenter.classList.toggle("triple-media", tripleMedia);
-
-  // Orb: hide when any media is active
-  const hasMedia = cameraEnabled || whiteboardEnabled || screenEnabled;
-  orbArea.classList.toggle("hidden", hasMedia);
+  sessionCenter.classList.toggle("dual-media", mediaCount === 2);
+  sessionCenter.classList.toggle("triple-media", mediaCount === 3);
+  orbArea.classList.toggle("hidden", mediaCount > 0);
 
   camToggleBtn.classList.toggle("active", cameraEnabled);
   wbToggleBtn.classList.toggle("active", whiteboardEnabled);
@@ -1594,18 +1519,17 @@ function updateMediaLayout() {
 }
 
 // ── Panel resizers and toggles ──────────────────────────────────────────────
-function applyPanelWidths() {
-  transcriptPanel.style.width = transcriptCollapsed ? "0" : `${transcriptPanelWidth}px`;
-  transcriptPanel.style.minWidth = transcriptCollapsed ? "0" : `${MIN_PANEL_WIDTH}px`;
-  transcriptPanel.classList.toggle("collapsed", transcriptCollapsed);
-  if (resizerLeft) resizerLeft.classList.toggle("hidden", transcriptCollapsed);
-  if (toggleTranscriptBtn) toggleTranscriptBtn.textContent = transcriptCollapsed ? "[>]" : "[<]";
+function applyPanelWidth(panel, resizer, toggleBtn, collapsed, width, collapsedLabel, openLabel) {
+  panel.style.width = collapsed ? "0" : `${width}px`;
+  panel.style.minWidth = collapsed ? "0" : `${MIN_PANEL_WIDTH}px`;
+  panel.classList.toggle("collapsed", collapsed);
+  if (resizer) resizer.classList.toggle("hidden", collapsed);
+  if (toggleBtn) toggleBtn.textContent = collapsed ? collapsedLabel : openLabel;
+}
 
-  coachingPanel.style.width = coachingCollapsed ? "0" : `${coachingPanelWidth}px`;
-  coachingPanel.style.minWidth = coachingCollapsed ? "0" : `${MIN_PANEL_WIDTH}px`;
-  coachingPanel.classList.toggle("collapsed", coachingCollapsed);
-  if (resizerRight) resizerRight.classList.toggle("hidden", coachingCollapsed);
-  if (toggleCoachingBtn) toggleCoachingBtn.textContent = coachingCollapsed ? "[<]" : "[>]";
+function applyPanelWidths() {
+  applyPanelWidth(transcriptPanel, resizerLeft, toggleTranscriptBtn, transcriptCollapsed, transcriptPanelWidth, "[>]", "[<]");
+  applyPanelWidth(coachingPanel, resizerRight, toggleCoachingBtn, coachingCollapsed, coachingPanelWidth, "[<]", "[>]");
 }
 
 function setupPanelResizers() {
@@ -1616,17 +1540,15 @@ function setupPanelResizers() {
 
   document.addEventListener("mousemove", (e) => {
     if (!resizingLeft && !resizingRight) return;
-    const x = e.clientX;
+    const clampWidth = (w) => Math.min(MAX_PANEL_WIDTH, Math.max(MIN_PANEL_WIDTH, w));
     if (resizingLeft) {
-      const w = Math.min(MAX_PANEL_WIDTH, Math.max(MIN_PANEL_WIDTH, x));
-      transcriptPanelWidth = w;
-      transcriptPanel.style.width = `${w}px`;
+      transcriptPanelWidth = clampWidth(e.clientX);
+      transcriptPanel.style.width = `${transcriptPanelWidth}px`;
       transcriptPanel.style.minWidth = `${MIN_PANEL_WIDTH}px`;
     }
     if (resizingRight) {
-      const w = Math.min(MAX_PANEL_WIDTH, Math.max(MIN_PANEL_WIDTH, document.documentElement.clientWidth - x));
-      coachingPanelWidth = w;
-      coachingPanel.style.width = `${w}px`;
+      coachingPanelWidth = clampWidth(document.documentElement.clientWidth - e.clientX);
+      coachingPanel.style.width = `${coachingPanelWidth}px`;
       coachingPanel.style.minWidth = `${MIN_PANEL_WIDTH}px`;
     }
   });
@@ -1662,8 +1584,7 @@ function showSessionToast(message, style, withProgress = false) {
   sessionToast.className = "session-toast visible" + (style ? " toast-" + style : "");
 }
 function hideSessionToast() {
-  if (!sessionToast) return;
-  sessionToast.classList.remove("visible");
+  sessionToast?.classList.remove("visible");
 }
 
 // In-session material analyses still awaiting the server's material_processed ack.
@@ -1676,28 +1597,21 @@ function resetMaterialAnalyses() {
   hideSessionToast();
 }
 
-async function sendSessionMaterialFile(file) {
-  let mimeType = file.type || "";
-  if (!mimeType) {
-    const ext = file.name.split(".").pop().toLowerCase();
-    if (ext === "md") mimeType = "text/markdown";
-    else if (ext === "txt") mimeType = "text/plain";
-    else if (ext === "csv") mimeType = "text/csv";
-    else if (ext === "pdf") mimeType = "application/pdf";
-  }
-  if (!ACCEPTED_TYPES.has(mimeType) && !file.name.match(/\.(doc|docx)$/i)) return;
+// In-session uploads only infer text/PDF types from the extension; other untyped files are dropped.
+const SESSION_EXT_MIME = new Set(["md", "txt", "csv", "pdf"]);
 
-  const base64 = await new Promise((resolve) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result.split(",")[1] || "");
-    reader.readAsDataURL(file);
-  });
+async function sendSessionMaterialFile(file) {
+  const ext = fileExt(file.name);
+  const mimeType = file.type || (SESSION_EXT_MIME.has(ext) ? EXT_MIME_TYPES[ext] : "") || "application/octet-stream";
+  if (!ACCEPTED_TYPES.has(mimeType) && !/\.(doc|docx)$/i.test(file.name)) return;
+
+  const base64 = await readFileBase64(file);
   if (!base64) return;
 
-  if (ws && ws.readyState === WebSocket.OPEN) {
+  if (wsOpen()) {
     try {
-      ws.send(JSON.stringify({ type: "material_file", name: file.name, mimeType: mimeType || "application/octet-stream", base64 }));
-      sessionDocs.push({ name: file.name, mimeType: mimeType || "application/octet-stream", url: URL.createObjectURL(file) });
+      ws.send(JSON.stringify({ type: "material_file", name: file.name, mimeType, base64 }));
+      sessionDocs.push({ name: file.name, mimeType, url: URL.createObjectURL(file) });
       if (viewMaterialBtn) viewMaterialBtn.hidden = false;
       materialAnalysesInFlight++;
       showSessionToast(`Analyzing "${file.name}"…`, "processing", true);
@@ -1723,16 +1637,13 @@ function setupSessionFileDrop() {
     e.preventDefault();
     e.stopPropagation();
     sessionScreen.classList.remove("drag-over-session");
-    const files = e.dataTransfer.files;
-    if (files && files.length) {
-      for (const file of Array.from(files)) sendSessionMaterialFile(file);
-    }
+    for (const file of e.dataTransfer.files || []) sendSessionMaterialFile(file);
   });
   if (uploadMaterialBtn && sessionFileInput) {
     uploadMaterialBtn.addEventListener("click", () => sessionFileInput.click());
     sessionFileInput.addEventListener("change", () => {
-      if (sessionFileInput.files && sessionFileInput.files.length) {
-        for (const file of Array.from(sessionFileInput.files)) sendSessionMaterialFile(file);
+      if (sessionFileInput.files?.length) {
+        for (const file of sessionFileInput.files) sendSessionMaterialFile(file);
         sessionFileInput.value = "";
       }
     });
@@ -1978,7 +1889,9 @@ function stopTimer() {
   if (timerInterval) { clearInterval(timerInterval); timerInterval = null; }
 }
 
-// ── Idle timeout (60s no activity; check every 5s) ─────────────────────────────
+// ── Idle timeout ─────────────────────────────────────────────────────────────
+const timeoutModal = document.getElementById("timeoutModal");
+
 function updateActivity() {
   lastActivityTimestamp = Date.now();
 }
@@ -1987,23 +1900,18 @@ function startIdleCheck() {
   lastActivityTimestamp = Date.now();
   if (idleCheckInterval) return;
   idleCheckInterval = setInterval(() => {
-    if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    const modal = document.getElementById("timeoutModal");
-    if (modal && modal.classList.contains("visible")) return;
+    if (!wsOpen()) return;
+    if (timeoutModal?.classList.contains("visible")) return;
     if (Date.now() - lastActivityTimestamp >= IDLE_WARN_MS) showTimeoutModal();
   }, IDLE_CHECK_MS);
 }
 
 function stopIdleCheck() {
-  if (idleCheckInterval) {
-    clearInterval(idleCheckInterval);
-    idleCheckInterval = null;
-  }
+  if (idleCheckInterval) { clearInterval(idleCheckInterval); idleCheckInterval = null; }
 }
 
 function resetIdleTimer() {
-  if (!ws || ws.readyState !== WebSocket.OPEN) return;
-  updateActivity();
+  if (wsOpen()) updateActivity();
 }
 
 window.addEventListener("mousedown", updateActivity);
@@ -2011,43 +1919,37 @@ window.addEventListener("keypress", updateActivity);
 window.addEventListener("touchstart", updateActivity);
 
 function showTimeoutModal() {
-  const modal = document.getElementById("timeoutModal");
   const countEl = document.getElementById("timeoutCountdown");
-  if (!modal || !countEl) return;
+  if (!timeoutModal || !countEl) return;
   idleCountdownSec = IDLE_COUNTDOWN_SEC;
   countEl.textContent = String(idleCountdownSec);
-  modal.classList.add("visible");
+  timeoutModal.classList.add("visible");
   if (idleCountdownInterval) clearInterval(idleCountdownInterval);
   idleCountdownInterval = setInterval(() => {
     idleCountdownSec--;
-    if (countEl) countEl.textContent = String(idleCountdownSec);
+    countEl.textContent = String(idleCountdownSec);
     if (idleCountdownSec <= 0) {
-      clearInterval(idleCountdownInterval);
-      idleCountdownInterval = null;
       hideTimeoutModal();
-      if (stopBtn && ws && ws.readyState === WebSocket.OPEN) {
-        if (screenEnabled) {
-          screenEnabled = false;
-          stopScreenShare();
-          updateMediaLayout();
-        }
-        awaitingReflection = true;
-        stopPlayback();
-        try { ws.send(JSON.stringify({ type: "request_reflection" })); } catch (_) {}
-        stopBtn.disabled = true;
-        sessionScreen.style.display = "none";
-        const loading = document.getElementById("reflection-loading-screen");
-        if (loading) loading.classList.add("visible");
-      }
+      if (wsOpen()) endSessionForReflection();
     }
   }, 1000);
 }
 
 function hideTimeoutModal() {
-  const modal = document.getElementById("timeoutModal");
-  if (modal) modal.classList.remove("visible");
+  timeoutModal?.classList.remove("visible");
   if (idleCountdownInterval) { clearInterval(idleCountdownInterval); idleCountdownInterval = null; }
   resetIdleTimer();
+}
+
+/** Ask the server for the reflection and show the loading screen while it is written. */
+function endSessionForReflection() {
+  if (screenEnabled) turnOffScreenShare();
+  awaitingReflection = true;
+  stopPlayback();
+  try { ws.send(JSON.stringify({ type: "request_reflection" })); } catch (_) {}
+  stopBtn.disabled = true;
+  sessionScreen.style.display = "none";
+  reflectionLoadingScreen?.classList.add("visible");
 }
 
 // ── Session lifecycle ────────────────────────────────────────────────────────
@@ -2074,7 +1976,7 @@ function showSession(topic) {
 
   // Clear transcript & coaching
   transcriptBody.innerHTML = "";
-  coachingBody.innerHTML = '<div class="coaching-empty">Tips will appear as you teach\u2026</div>';
+  coachingBody.innerHTML = COACHING_EMPTY_HTML;
   transcriptEntryId = 0;
   currentTeacherEntry = null;
   currentStudentEntry = null;
@@ -2415,8 +2317,7 @@ function revisitConcept(label, nodeId, gapText = "") {
     return;
   }
   // Learn Mode unavailable: fall back to setting up a teaching session on that concept.
-  const custom = document.getElementById("customTopic");
-  if (custom) custom.value = label;
+  if (customTopic) customTopic.value = label;
   disconnect(true);
   reflectionScreen.style.display = "none";
   setupScreen.style.display = "block";
@@ -2453,7 +2354,6 @@ function disconnect(keepScreen = false) {
   stopTimer();
   stopPlayback();
   stopIdleCheck();
-  if (idleCountdownInterval) { clearInterval(idleCountdownInterval); idleCountdownInterval = null; }
   hideTimeoutModal();
   const setupLoading = document.getElementById("setup-loading");
   if (setupLoading) { setupLoading.classList.remove("visible"); setupLoading.style.display = "none"; }
@@ -2474,19 +2374,15 @@ function disconnect(keepScreen = false) {
   lastStudentFinalizedAt = 0;
   awaitingReflection = false;
   whiteboardInited = false;
-  coachingBody.innerHTML = '<div class="coaching-empty">Tips will appear as you teach\u2026</div>';
+  coachingBody.innerHTML = COACHING_EMPTY_HTML;
   resetWhiteboardView();
   setWbFullscreen(false);
   disableCameraFloating();
 
   if (!keepScreen) {
-    if (lastError) {
-      setStatus(lastError, "error");
-      // Give user time to read the error message before returning to setup
-      setTimeout(showSetup, 4000);
-    } else {
-      setTimeout(showSetup, 800);
-    }
+    // An error stays on screen long enough to read before returning to setup.
+    if (lastError) setStatus(lastError, "error");
+    setTimeout(showSetup, lastError ? 4000 : 800);
   }
 }
 
@@ -2532,11 +2428,9 @@ async function connect(opts = {}) {
 
   if (freshScreen) {
     lastError = null;
-    if (!resuming) debugEvents.length = 0; // clear debug log for new session
+    if (!resuming) debugEvents.length = 0;
     awaitingReflection = false;
-    // End session is disabled when a session ends and used to be re-enabled only by
-    // showSetup(). Learn Mode's "Teach this" and Open Questions' "I can answer this now"
-    // call connect() directly, so every session after the first could not be ended.
+    // Learn Mode and Open Questions call connect() directly, skipping showSetup(), so re-enable End here.
     stopBtn.disabled = false;
     stopSetupHardware();
     sessionTopic = resuming ? (resumeToken.topic || getSelectedTopic()) : getSelectedTopic();
@@ -2547,10 +2441,8 @@ async function connect(opts = {}) {
     sessionMaterials = [sessionLearnNotes, materialsEl.value.trim()].filter(Boolean).join("\n\n---\n\n");
     cameraEnabled = useCameraEl.checked;
     whiteboardEnabled = useWhiteboardEl.checked;
-    screenEnabled = false; // Screen share toggled on during session
+    screenEnabled = false; // screen share is only ever started mid-session
   }
-  // Always enable video model — screen share can be toggled mid-session
-  const useVideo = true;
 
   if (freshScreen) {
     showSession(sessionTopic);
@@ -2574,7 +2466,7 @@ async function connect(opts = {}) {
     + `?topic=${encodeURIComponent(sessionTopic)}`
     + `&persona=${encodeURIComponent(selectedPersona)}`
     + `&language=${encodeURIComponent(sessionLanguage)}`
-    + `&video=${useVideo ? "1" : "0"}`
+    + "&video=1" // always: screen share can be turned on mid-session
     + (resuming ? "&resume=1" : "");
 
   const sock = new WebSocket(url);
@@ -2599,19 +2491,12 @@ async function connect(opts = {}) {
         // Only the question travels, never the old transcript.
         const seed = window.pokenSeedQuestion;
         if (seed?.question) sock.send(JSON.stringify({ type: "seed_question", question: seed.question }));
-        // Send uploaded study material files first so the server can merge them into the system instruction before the session starts
-        for (const file of uploadedFiles) {
-          try {
-            sock.send(JSON.stringify({
-              type: "material_file",
-              name: file.name,
-              mimeType: file.mimeType,
-              base64: file.base64,
-            }));
-          } catch (_) {}
+        // Files go before ready_to_start so the server can fold them into the system instruction.
+        for (const { name, mimeType, base64 } of uploadedFiles) {
+          try { sock.send(JSON.stringify({ type: "material_file", name, mimeType, base64 })); } catch (_) {}
         }
       }
-      // Tell server we're done sending pre-session materials; it will extract text, merge with pasted notes, then create the Live session and send session_ready
+      // Server now analyzes the materials, creates the Live session and replies session_ready.
       sock.send(JSON.stringify({ type: "ready_to_start" }));
     } catch (e) {
       setStatus("Failed: " + e.message, "error");
@@ -2867,8 +2752,7 @@ async function connect(opts = {}) {
 
 // ── Controls ─────────────────────────────────────────────────────────────────
 startBtn.addEventListener("click", async () => {
-  if (!customTopic || !customTopic.value.trim()) return;
-  if (!getSelectedTopic()) return;
+  if (!customTopic?.value.trim()) return;
   playButtonSound("confirm");
   startBtn.disabled = true;
   await connect();
@@ -2877,28 +2761,14 @@ startBtn.addEventListener("click", async () => {
 
 stopBtn.addEventListener("click", () => {
   playButtonSound("end");
-  if (ws && ws.readyState === WebSocket.OPEN) {
-    if (screenEnabled) {
-      screenEnabled = false;
-      stopScreenShare();
-      updateMediaLayout();
-    }
-    awaitingReflection = true;
-    stopPlayback();
-    try { ws.send(JSON.stringify({ type: "request_reflection" })); } catch (_) {}
-    stopBtn.disabled = true;
-    sessionScreen.style.display = "none";
-    if (reflectionLoadingScreen) reflectionLoadingScreen.classList.add("visible");
-  } else {
-    disconnect();
-  }
+  if (wsOpen()) endSessionForReflection();
+  else disconnect();
 });
 
-const timeoutStayBtn = document.getElementById("timeoutStayBtn");
-if (timeoutStayBtn) {
-  timeoutStayBtn.addEventListener("click", () => {
-    hideTimeoutModal();
-  });
+document.getElementById("timeoutStayBtn")?.addEventListener("click", () => hideTimeoutModal());
+
+function sendMediaState(state) {
+  if (wsOpen()) ws.send(JSON.stringify({ type: "media_state", ...state }));
 }
 
 muteBtn.addEventListener("click", () => {
@@ -2923,18 +2793,17 @@ camToggleBtn.addEventListener("click", async () => {
     cameraEnabled = false;
     stopCamera();
     updateMediaLayout();
-    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "media_state", camera: false }));
+    sendMediaState({ camera: false });
   } else {
     try {
       cameraEnabled = true;
-      updateMediaLayout(); // Make PiP container visible BEFORE play()
+      updateMediaLayout(); // the PiP container must be visible before play()
       await startCamera();
-      if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "media_state", camera: true }));
+      sendMediaState({ camera: true });
     } catch (e) {
       cameraEnabled = false;
       updateMediaLayout();
       setStatus("Camera failed: " + e.message, "error");
-      return;
     }
   }
 });
@@ -2947,22 +2816,20 @@ wbToggleBtn.addEventListener("click", () => {
     setWbFullscreen(false);
   }
   updateMediaLayout();
-  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "media_state", whiteboard: whiteboardEnabled }));
+  sendMediaState({ whiteboard: whiteboardEnabled });
 });
 
 screenToggleBtn.addEventListener("click", async () => {
   if (screenEnabled) {
-    screenEnabled = false;
-    stopScreenShare();
-    updateMediaLayout();
-    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "media_state", screen: false }));
+    turnOffScreenShare();
+    sendMediaState({ screen: false });
   } else {
     try {
       screenEnabled = true;
-      updateMediaLayout(); // Show container before stream starts
+      updateMediaLayout(); // show the container before the stream starts
       await startScreenShare();
       startFrameSending();
-      if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "media_state", screen: true }));
+      sendMediaState({ screen: true });
     } catch (e) {
       screenEnabled = false;
       updateMediaLayout();
@@ -2976,10 +2843,9 @@ screenToggleBtn.addEventListener("click", async () => {
 function sendChatMessage() {
   const text = chatInput.value.trim();
   if (!text) return;
-  if (!handoverInProgress && (!ws || ws.readyState !== WebSocket.OPEN)) return;
+  if (!handoverInProgress && !wsOpen()) return;
   resetIdleTimer();
   wsSend(JSON.stringify({ type: "text_input", text }));
-  // Show typed message in transcript
   const entry = addTranscriptEntry("You (typed)", "teacher");
   entry.rawText = text;
   entry.textEl.textContent = text;
@@ -3010,34 +2876,20 @@ changeTopicBtn.addEventListener("click", () => {
   disconnect();  // clean up ws, mic, playback before returning to setup
 });
 
-function sessionRecapLabel() {
-  const persona = String(selectedPersona || "").trim();
-  const personaLabel = persona ? persona.charAt(0).toUpperCase() + persona.slice(1) + " student" : "Student";
-  return personaLabel + "  \u2022  " + (sessionLanguage || "English");
-}
-
-// ── Boot ─────────────────────────────────────────────────────────────────────
-if (sessionHomeBtn) {
-  sessionHomeBtn.addEventListener("click", () => {
-    window.pokenSeedQuestion = null; // leaving without a reflection: nothing settles the seed
-    disconnect(true);
-    showLanding();
-  });
-}
-
-// Same exit as the logo, but labelled. A session is a live socket and a hot mic, so leaving
-// has to be something you can find without guessing that the wordmark is a button.
-document.getElementById("sessionBackBtn")?.addEventListener("click", () => {
+// ── Leaving a session ────────────────────────────────────────────────────────
+// The logo and the labelled Back button both leave without a reflection, so nothing will
+// settle the seed question; clear it here.
+function leaveSession() {
   window.pokenSeedQuestion = null;
   disconnect(true);
   showLanding();
-});
-
+}
+sessionHomeBtn?.addEventListener("click", leaveSession);
+document.getElementById("sessionBackBtn")?.addEventListener("click", leaveSession);
 
 // ── Vision refresh ──────────────────────────────────────────────────────────
-
 function captureAndSendScreenshot() {
-  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  if (!wsOpen()) return;
   const W = 1280, H = 720;
   const shotCanvas = document.createElement("canvas");
   shotCanvas.width = W;
@@ -3046,16 +2898,13 @@ function captureAndSendScreenshot() {
   ctx.fillStyle = "#fff";
   ctx.fillRect(0, 0, W, H);
 
-  // Collect active sources
   const sources = [];
-  const camEl = document.getElementById("cameraPipFeed") || document.getElementById("cameraFeed");
-  if (camEl && camEl.srcObject)          sources.push({ type: "camera", el: camEl });
-  const screenEl = document.getElementById("screenFeed");
-  if (screenEl && screenEl.srcObject)    sources.push({ type: "screen", el: screenEl });
-  const wbCanvas = document.getElementById("whiteboardCanvas");
-  if (wbCanvas && wbCanvas.width > 0)    sources.push({ type: "whiteboard", el: wbCanvas });
+  const camEl = cameraPipFeed || cameraFeed;
+  if (camEl?.srcObject)                 sources.push({ type: "camera", el: camEl });
+  if (screenFeed?.srcObject)            sources.push({ type: "screen", el: screenFeed });
+  if (whiteboardCanvas?.width > 0)      sources.push({ type: "whiteboard", el: whiteboardCanvas });
 
-  // Smart tiling — every source gets maximum pixels
+  // Tile so every source gets as many pixels as possible (camera spans the top row of three).
   if (sources.length === 1) {
     try { ctx.drawImage(sources[0].el, 0, 0, W, H); } catch (_) {}
   } else if (sources.length === 2) {
@@ -3067,34 +2916,19 @@ function captureAndSendScreenshot() {
     try { ctx.drawImage(cam.el, 0, 0, W, H / 2); } catch (_) {}
     try { ctx.drawImage(sources[0].el, 0, H / 2, W / 2, H / 2); } catch (_) {}
     try { ctx.drawImage(sources[1].el, W / 2, H / 2, W / 2, H / 2); } catch (_) {}
-  } else if (sources.length >= 4) {
-    // 2x2 grid
-    try { ctx.drawImage(sources[0].el, 0, 0, W / 2, H / 2); } catch (_) {}
-    try { ctx.drawImage(sources[1].el, W / 2, 0, W / 2, H / 2); } catch (_) {}
-    try { ctx.drawImage(sources[2].el, 0, H / 2, W / 2, H / 2); } catch (_) {}
-    try { ctx.drawImage(sources[3].el, W / 2, H / 2, W / 2, H / 2); } catch (_) {}
   }
 
-  // Add labels so Gemini knows which source is which
-  ctx.font = "bold 16px Inter, sans-serif";
-  ctx.fillStyle = "rgba(0,0,0,0.6)";
-  ctx.strokeStyle = "#fff";
-  ctx.lineWidth = 3;
-  const positions = sources.length === 1 ? [[8, 24]]
-    : sources.length === 2 ? [[8, 24], [W / 2 + 8, 24]]
-    : sources.length === 3 ? [[8, 24], [8, H / 2 + 24], [W / 2 + 8, H / 2 + 24]]
-    : [[8, 24], [W / 2 + 8, 24], [8, H / 2 + 24], [W / 2 + 8, H / 2 + 24]];
-  // Recover full sources list for labelling (we may have spliced camera out)
-  const allSources = sources.length === 1 ? sources
-    : sources; // labels are approximate — camera always first
-  // skip labels for single source
-  if (sources.length > 1) {
-    positions.forEach((pos, i) => {
-      if (i < sources.length) {
-        const label = sources[i].type.charAt(0).toUpperCase() + sources[i].type.slice(1);
-        ctx.strokeText(label, pos[0], pos[1]);
-        ctx.fillText(label, pos[0], pos[1]);
-      }
+  // Label the tiles so the model knows which source is which. The three-source branch has
+  // spliced the camera out, so it is labelled with these two-tile positions too.
+  if (sources.length === 2) {
+    ctx.font = "bold 16px Inter, sans-serif";
+    ctx.fillStyle = "rgba(0,0,0,0.6)";
+    ctx.strokeStyle = "#fff";
+    ctx.lineWidth = 3;
+    [[8, 24], [W / 2 + 8, 24]].forEach(([x, y], i) => {
+      const label = sources[i].type.charAt(0).toUpperCase() + sources[i].type.slice(1);
+      ctx.strokeText(label, x, y);
+      ctx.fillText(label, x, y);
     });
   }
 

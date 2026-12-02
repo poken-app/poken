@@ -1,23 +1,21 @@
-// ── Learn Mode storage (Phase 4) ─────────────────────────────────────────────
+// ── Learn Mode storage ───────────────────────────────────────────────────────
 // The browser talks to Supabase directly; the Node server stays stateless.
-// Every function below is async, never throws, and returns a documented failure
-// value — persistence must never break learning. See docs/LEARN_MODE_PLAN.md §4b.
-// Saving needs a signed-in (Google) user; signed out, every data function returns
-// its failure value and nothing is persisted. No anonymous users are ever created.
+// Every function is async, never throws, and returns a documented failure value —
+// persistence must never break learning. See docs/LEARN_MODE_PLAN.md §4b.
+// Saving needs a signed-in (Google) user; no anonymous users are ever created.
 (() => {
   const DIAGRAM_BUCKET = "learn-diagrams";
   const SIGNED_URL_TTL_S = 3600;
   const TOPIC_LIST_LIMIT = 50;
 
-  const detailOf = (err) => err && (err.message || err.error_description || err.msg || String(err));
   const warn = (what, err) => {
-    const detail = detailOf(err);
+    const detail = err && (err.message || err.error_description || err.msg || String(err));
     console.warn(`[Poken][Store] ${what}${detail ? `: ${detail}` : ""}`);
   };
 
   let signedOutNoted = false;
   let readyPromise = null;
-  // The client and every identity concern live in auth.js; this module only stores things.
+  // The client and identity live in auth.js; this module only stores things.
   const auth = () => window.pokenAuth;
   const client = () => auth().client();
   auth().onAuthReset(() => { readyPromise = null; });
@@ -133,9 +131,7 @@
       const ctx = await authed();
       if (!ctx) return false;
       const payload = {};
-      for (const key of NODE_COLUMNS) {
-        if (row && row[key] !== undefined) payload[key] = row[key];
-      }
+      for (const key of NODE_COLUMNS) if (row && row[key] !== undefined) payload[key] = row[key];
       const { error } = await ctx.sb
         .from("learn_nodes")
         .upsert(payload, { onConflict: "id" });
@@ -172,10 +168,9 @@
       const ctx = await authed();
       if (!ctx) return null;
       const path = `${ctx.userId}/${nodeId}.png`;
-      const bytes = base64ToBytes(base64);
       const { error } = await ctx.sb.storage
         .from(DIAGRAM_BUCKET)
-        .upload(path, bytes, { contentType: mimeType || "image/png", upsert: true });
+        .upload(path, base64ToBytes(base64), { contentType: mimeType || "image/png", upsert: true });
       if (error) throw error;
       return path;
     } catch (err) {
@@ -214,17 +209,16 @@
     return bytes;
   }
 
-  // Explanations across every saved topic that mention any of these words. Used when an open
-  // question has no tree of its own, so the answer may be sitting in something else you studied.
-  // Filtering in Postgres rather than pulling every node down: bodies run to 20k chars each.
+  // Explanations across every saved topic that mention any of these words, for an open question
+  // whose answer may sit in another topic. Filtered in Postgres: bodies run to 20k chars each.
   const NODE_SEARCH_LIMIT = 60;
 
   async function searchNodes(words, limit = NODE_SEARCH_LIMIT) {
     try {
       const ctx = await authed();
-      // `or` takes a comma-separated filter list, so a word containing a comma, parenthesis or
-      // wildcard would change the query's shape. wordsOf upstream keeps letters and digits only;
-      // this is the belt to that braces.
+      // `or` takes a comma-separated filter list, so a comma, parenthesis or wildcard in a word
+      // would change the query's shape. The caller already keeps letters and digits only; this
+      // is belt and braces.
       const safe = (Array.isArray(words) ? words : [])
         .map(w => String(w).replace(/[^\p{L}\p{N}]/gu, ""))
         .filter(w => w.length > 2)
@@ -244,9 +238,8 @@
   }
 
   // ── Open questions ───────────────────────────────────────────────────────
-  // Questions a student asked that the teacher left hanging. Grouped per topic by
-  // topic_title, which is the one key present whether or not the session was taught off a
-  // Learn Mode tree. Closing is a timestamp, never a delete.
+  // Grouped per topic by topic_title, the one key present whether or not the session was taught
+  // off a Learn Mode tree. Closing is a timestamp, never a delete.
   const OPEN_QUESTION_REASONS = ["deferred", "skipped", "wrong", "unanswered"];
   const OPEN_QUESTION_LIST_LIMIT = 200;
 

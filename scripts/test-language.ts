@@ -64,9 +64,9 @@ const silence = Buffer.from(silencePcmBase64(800), 'base64');
 assert.equal(silence.length, 16000 * 2 * 0.8);
 assert.ok(silence.every(b => b === 0));
 assert.equal(Buffer.from(silencePcmBase64(0), 'base64').length, 0);
-console.log('language + cleanup checks OK');
 
 // Gemini returns Chinese spaced out ("光 合 作 用"); the transcript must not inherit that.
 assert.equal(transcriptChunk('光 合 作 用 需 要 阳 光 , 水 。', 'Simplified Chinese'), '光合作用需要阳光,水。');
 assert.equal(transcriptChunk('叶 绿 素 absorbs 光', 'Simplified Chinese'), '叶绿素光'); // Latin stripped, Han joined
 assert.equal(transcriptChunk(' water and carbon dioxide', 'English'), ' water and carbon dioxide');
+console.log('language + cleanup checks OK');

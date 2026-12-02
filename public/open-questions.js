@@ -2,13 +2,11 @@
 // Questions a student asked that the teacher left hanging. The reflection detects them
 // (api/server.ts, `openQuestions`); this screen is where they come back.
 //
-// The closing rule is deliberate and narrow: a question closes only when the teacher
-// TEACHES it or dismisses it with the ×. Going off to *read* about it does not close it —
-// understanding you have not yet had to explain is not understanding you have demonstrated,
-// which is the whole premise of the app.
+// A question closes only when the teacher TEACHES it or dismisses it with the ×. Reading about
+// it does not: understanding you have not yet had to explain is not understanding you have
+// demonstrated, which is the premise of the app.
 //
-// Signed out there is nothing to show, so the landing entry point stays hidden: without an
-// account no session was ever saved, so an empty page would be a dead end, not a state.
+// Signed out nothing was ever saved, so the landing entry point stays hidden.
 (() => {
   const screenEl = document.getElementById("questions-screen");
   const listEl   = document.getElementById("questionsList");
@@ -18,13 +16,9 @@
   if (!screenEl || !listEl || !linkEl) return;
 
   const store = () => (typeof window.pokenStore?.listOpenQuestions === "function" ? window.pokenStore : null);
+  const TEACH_LABEL = "I can answer this now";
   let user = null;
   let rows = [];
-
-  // The reason tag is shown bare, with no sentence explaining it. Across seven live probe
-  // sessions the model labelled the same event wrong / unanswered / skipped on different runs,
-  // so a sentence like "the answer wasn't right" asserts something we know is often false.
-  // The tag alone groups and colours the row without claiming anything about the teacher.
 
   function when(iso) {
     const t = Date.parse(iso || "");
@@ -78,25 +72,16 @@
   function render() {
     listEl.replaceChildren();
     if (!rows.length) {
-      const empty = document.createElement("div");
-      empty.className = "q-empty";
-      empty.textContent = "Nothing open. Teach something and see what your students ask.";
-      listEl.append(empty);
+      listEl.append(el("div", "q-empty", "Nothing open. Teach something and see what your students ask."));
       return;
     }
     for (const [topicTitle, items] of groupByTopic(rows)) {
-      const block = document.createElement("div");
-      block.className = "q-topic";
-
-      const head = document.createElement("div");
-      head.className = "q-topic-head";
-      const name = document.createElement("span");
-      name.className = "q-topic-name";
-      name.textContent = topicTitle;
-      const count = document.createElement("span");
-      count.className = "q-topic-count";
-      count.textContent = items.length === 1 ? "1 question" : `${items.length} questions`;
-      head.append(name, count);
+      const block = el("div", "q-topic");
+      const head = el("div", "q-topic-head");
+      head.append(
+        el("span", "q-topic-name", topicTitle),
+        el("span", "q-topic-count", items.length === 1 ? "1 question" : `${items.length} questions`),
+      );
       block.append(head);
 
       for (const q of items) block.append(itemEl(q, topicTitle));
@@ -105,53 +90,40 @@
   }
 
   function itemEl(q, topicTitle) {
-    const row = document.createElement("div");
-    row.className = "q-item";
-
-    const body = document.createElement("div");
-    body.className = "q-body";
-    const text = document.createElement("div");
-    text.className = "q-text";
-    text.textContent = q.question;
-    const meta = document.createElement("div");
-    meta.className = "q-meta";
-    const reason = document.createElement("span");
-    reason.className = `q-reason ${q.reason}`;
-    reason.textContent = q.reason;
-    const age = document.createElement("span");
     const ago = when(q.createdAt);
-    age.textContent = ago ? `· ${ago}` : "";
-    meta.append(reason, age);
-    body.append(text, meta);
+    const meta = el("div", "q-meta");
+    // The reason tag is shown bare: in live probes the model labelled the same event wrong /
+    // unanswered / skipped on different runs, so a sentence explaining it would often be false.
+    meta.append(el("span", `q-reason ${q.reason}`, q.reason), el("span", "", ago ? `· ${ago}` : ""));
+    const body = el("div", "q-body");
+    body.append(el("div", "q-text", q.question), meta);
 
-    const actions = document.createElement("div");
-    actions.className = "q-actions";
-
-    // Two ways out of a question, in the order you'd want them: go read about it, or go prove
-    // you can answer it. Learning about it deliberately does NOT close the question.
-    const learn = document.createElement("button");
-    learn.type = "button";
-    learn.className = "q-learn";
-    learn.textContent = "Learn about it";
-    learn.addEventListener("click", () => learnIt(q, learn));
-
-    const teach = document.createElement("button");
-    teach.type = "button";
-    teach.className = "q-teach";
-    teach.textContent = "I can answer this now";
-    teach.addEventListener("click", () => teachIt(q, topicTitle, teach));
-
-    const x = document.createElement("button");
-    x.type = "button";
-    x.className = "q-x";
+    // Read about it, or prove you can answer it. Only teaching it (or the ×) closes it.
+    const learn = button("q-learn", "Learn about it", () => learnIt(q, learn));
+    const teach = button("q-teach", TEACH_LABEL, () => teachIt(q, topicTitle, teach));
+    const x = button("q-x", "×", () => closeIt(q));
     x.setAttribute("aria-label", "Close this question");
     x.title = "Close this question";
-    x.textContent = "×";
-    x.addEventListener("click", () => closeIt(q));
 
+    const actions = el("div", "q-actions");
     actions.append(learn, teach, x);
+    const row = el("div", "q-item");
     row.append(body, actions);
     return row;
+  }
+
+  function el(tag, className, text) {
+    const e = document.createElement(tag);
+    if (className) e.className = className;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+
+  function button(className, label, onClick) {
+    const b = el("button", className, label);
+    b.type = "button";
+    b.addEventListener("click", onClick);
+    return b;
   }
 
   async function closeIt(q) {
@@ -161,8 +133,7 @@
     if (s) await s.closeOpenQuestion(q.id);
   }
 
-  // Read about it in Learn Mode, at the paragraph most likely to answer it. The question stays
-  // open: studying is not answering, which is the whole distinction this page is built on.
+  // Read about it in Learn Mode, at the paragraph most likely to answer it. The question stays open.
   async function learnIt(q, btn) {
     btn.disabled = true;
     const was = btn.textContent;
@@ -197,7 +168,7 @@
       await window.pokenConnect?.();
     } finally {
       btn.disabled = false;
-      btn.textContent = "I can answer this now";
+      btn.textContent = TEACH_LABEL;
     }
   }
 
@@ -218,13 +189,12 @@
     const list = Array.isArray(data?.openQuestions) ? data.openQuestions : [];
     if (!s || !user || !list.length || !topic?.title) return 0;
     const withIds = list.map(q => ({ id: crypto.randomUUID(), question: q.question, reason: q.reason }));
-    return await s.saveOpenQuestions(topic, withIds);
+    return s.saveOpenQuestions(topic, withIds);
   };
 
   linkEl.addEventListener("click", show);
   backBtn?.addEventListener("click", toLanding);
 
-  // The entry point exists only for signed-in users: signed out, nothing was ever saved.
   // Only an actual sign-out leaves the screen: the first (signed-out) auth event must not
   // undo a restore that just re-opened it after the Google redirect.
   window.pokenAuth?.onAuthChange((u) => {

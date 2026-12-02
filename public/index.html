@@ -83,8 +83,7 @@
     .pk-blob__skin {
       box-shadow: 0 0 calc(var(--size) * 34 / 104) calc(var(--size) * 3 / 104) var(--glow);
       animation: pkMorph var(--beat) ease-in-out infinite;
-      /* The state class swaps --fill and --glow at once; ease between them so the student
-         changes mood rather than blinking. The old orb did this and the mascot lost it. */
+      /* The state class swaps --fill and --glow at once; ease between them so the mood shifts rather than blinks. */
       transition: background-color 0.55s ease, box-shadow 0.55s ease;
     }
     .pk-blob__aura { opacity: 0; pointer-events: none; animation: pkMorph var(--beat) ease-in-out infinite, pkHalo 4.1s ease-in-out infinite; }
@@ -134,7 +133,7 @@
     .pk-blob.is-excited .pk-blob__arc   { opacity: 1; }
     .pk-blob.is-excited .pk-blob__blush { opacity: 0.62; }
     .pk-blob.is-curious .pk-blob__brow { opacity: 1; }   /* curious raises a brow; confused just asks */
-        .pk-blob.is-curious .pk-blob__bubble, .pk-blob.is-confused .pk-blob__bubble { display: flex; }
+    .pk-blob.is-curious .pk-blob__bubble, .pk-blob.is-confused .pk-blob__bubble { display: flex; }
     .pk-blob.is-curious .pk-blob__bubble::after, .pk-blob.is-confused .pk-blob__bubble::after { content: "?"; }
     .pk-blob.is-thinking .pk-blob__bubble { display: flex; }
     .pk-blob.is-thinking .pk-blob__bubble b { display: block; animation: pkDots 1.2s ease-in-out infinite; }
@@ -325,10 +324,9 @@
     }
     .file-item-remove:hover { background: #FEE2E2; color: #DC2626; }
     .file-drop-add-more {
-      font-size: 0.7rem; color: #FF7355; cursor: pointer; margin-top: 0.15rem;
+      font-size: 0.7rem; color: var(--poken-accent); cursor: pointer; margin-top: 0.15rem;
       background: none; border: none; font-family: inherit; font-weight: 500; padding: 0;
     }
-    .file-drop-add-more { color: var(--poken-accent); }
     .file-drop-add-more:hover { text-decoration: underline; }
     .materials-divider {
       display: flex; align-items: center; gap: 0.5rem; font-size: 0.65rem;
@@ -354,20 +352,6 @@
     .persona-card .pk-blob { --size: 44px; margin: 0 auto 0.5rem; }
     .persona-card .pname { font-size: 0.75rem; font-weight: 600; color: var(--poken-text); }
     .persona-card .pdesc { font-size: 0.65rem; color: var(--poken-text-secondary); margin-top: 0.15rem; line-height: 1.3; }
-
-    .toggle { position: relative; display: inline-block; cursor: pointer; }
-    .toggle input { opacity: 0; width: 0; height: 0; position: absolute; }
-    .toggle-track {
-      display: block; width: 40px; height: 22px; background: #E5E7EB;
-      border-radius: 999px; transition: background 0.2s; position: relative;
-    }
-    .toggle input:checked + .toggle-track { background: var(--poken-accent); }
-    .toggle-thumb {
-      position: absolute; top: 3px; left: 3px; width: 16px; height: 16px;
-      background: #fff; border-radius: 50%; transition: transform 0.2s;
-      box-shadow: 0 1px 3px rgba(0,0,0,0.15);
-    }
-    .toggle input:checked + .toggle-track .toggle-thumb { transform: translateX(18px); }
 
     #startBtn {
       width: 100%; padding: 1rem 1.5rem; background: var(--poken-accent); color: #fff; border: none;
@@ -651,8 +635,7 @@
       box-shadow: 0 1px 3px rgba(0,0,0,0.08);
     }
     .wb-toolbar.visible { display: flex; }
-    /* Text labels, not icons: the toolbar used to mix colour emoji, one hand-drawn SVG and a
-       bare letter, which read as three different design languages in one row. */
+    /* Text labels rather than icons, so the row reads as one design language. */
     .wb-btn {
       min-width: 30px; height: 30px; padding: 0 0.5rem; border: none; border-radius: 6px;
       background: transparent; color: #374151; cursor: pointer;
@@ -841,7 +824,6 @@
       min-height: 1em; transition: color 0.4s;
     }
 
-
     /* Mic indicator */
     .mic-row { display: flex; align-items: center; gap: 0.4rem; }
     #micDot { width: 6px; height: 6px; border-radius: 50%; background: #D1D5DB; transition: background 0.2s; }
@@ -880,12 +862,9 @@
       flex-shrink: 0; padding: 0.5rem 1rem; background: #fff;
       border-top: 1.5px solid #E5E7EB;
     }
-    /* The session had only the wordmark as an implicit way out, which nobody reads as
-       "leave". Same control as the learn and setup screens, just spaced off the logo. */
+    /* Same Back control as the learn and setup screens, spaced off the logo. */
     #sessionBackBtn { flex: none; margin-right: 0.5rem; }
-    /* Wrap rather than overflow: every button is nowrap, so below ~900px the unwrapped row grew
-       wider than the viewport and the first click on End session scrolled the whole screen
-       sideways, cutting off Back and End session. */
+    /* Wrap rather than overflow: the buttons are nowrap, so an unwrapped row outgrows narrow viewports. */
     .session-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0.4rem; margin-bottom: 0.4rem; min-width: 0; }
     .toolbar-btn {
       display: flex; align-items: center; gap: 0.35rem;
@@ -959,7 +938,6 @@
     }
     .timeout-modal-inner h3 { font-size: 1.1rem; margin-bottom: 0.5rem; color: #111827; }
     .timeout-modal-inner p { font-size: 0.9rem; color: #6B7280; margin-bottom: 1rem; }
-    .timeout-countdown { font-size: 1.5rem; font-weight: 700; color: #DC2626; font-variant-numeric: tabular-nums; margin-bottom: 1rem; }
     .timeout-modal-inner button {
       padding: 0.6rem 1.25rem; border-radius: 10px; font-family: inherit; font-size: 0.9rem; font-weight: 500;
       cursor: pointer; border: none; background: #111827; color: #fff;
@@ -1163,17 +1141,11 @@
 
     /* ── Responsive ──────────────────────────────── */
     @media (max-width: 1100px) {
-      .transcript-panel { width: 220px; min-width: 120px; }
-      .coaching-panel { width: 220px; min-width: 120px; }
-      #session-screen.wb-overlay-active .coaching-panel {
-        display: flex !important;
-        width: min(38vw, 340px);
-      }
+      .transcript-panel, .coaching-panel { width: 220px; }
+      #session-screen.wb-overlay-active .coaching-panel { width: min(38vw, 340px); }
     }
     @media (max-width: 800px) {
-      .transcript-panel { width: 180px; min-width: 100px; }
-      .coaching-panel { width: 180px; min-width: 100px; }
-      .reflection-grid { grid-template-columns: 1fr; }
+      .transcript-panel, .coaching-panel { width: 180px; min-width: 100px; }
       #session-screen.wb-overlay-active .transcript-panel,
       #session-screen.wb-overlay-active .coaching-panel {
         top: 62px;
@@ -1184,11 +1156,8 @@
         width: min(44vw, 210px);
       }
     }
-    @media (max-width: 600px) {
-      .session-toolbar { flex-wrap: wrap; }
-    }
 
-    /* ── LEARN (Phase 1) ─────────────────────────── */
+    /* ── Landing actions ─────────────────────────── */
     .landing-actions { display: flex; gap: 0.75rem; margin-top: 0.75rem; }
     .landing-actions .landing-cta { margin-top: 0; min-width: 8.5rem; }
     /* Deliberately not a button: a quiet text link under the two real choices. Double
@@ -1270,6 +1239,8 @@
       border: 1px solid var(--poken-border-solid); border-radius: 8px; padding: 0.3rem 0.5rem; cursor: pointer;
     }
     .session-persona:focus { outline: none; border-color: #9CA3AF; }
+
+    /* ── LEARN ───────────────────────────────────── */
     #learn-screen { display: none; min-height: 100vh; position: relative; isolation: isolate; }
     .learn-shell { grid-column: 2; min-width: 0; width: 100%; max-width: 44rem; margin: 0 auto; padding: 2rem 1.25rem 6rem; }
     /* Three tracks: contents | the page | an opened upload. The page track is centred on its own,
@@ -1636,7 +1607,7 @@
       display: inline-block; width: 12px; height: 12px; vertical-align: -1px; margin-right: 0.4rem;
       border-color: rgba(255,255,255,0.35); border-top-color: #fff;
     }
-  
+
     /* ── Desktop only ──────────────────────────────────────────────
        Phones get one screen instead of the app. A phone is touch as the main pointer AND a
        phone-sized screen in either orientation (under 600px wide, or under 500px tall when
@@ -1787,7 +1758,7 @@
     <div class="poken-account" data-poken-account="landing"></div>
   </div>
 
-  <!-- LEARN (Phase 1) -->
+  <!-- LEARN -->
   <div id="learn-screen">
     <div class="float-field" aria-hidden="true">
       <i class="fd-edge" style="--x:4.5%;--y:9vh;--d:3.32vmin;--c:#FFCB45;--beat:8.5s;--delay:-1.23s;--o:0.76"></i>
@@ -2018,7 +1989,7 @@
               <div class="materials-divider">or paste notes</div>
               <textarea id="materials" placeholder="Paste notes or a reading you'd expect your students to have studied&hellip;"></textarea>
             </div>
-            <!-- Camera/Whiteboard toggles removed — available in-session toolbar -->
+            <!-- Hidden: app.js reads these at start; camera and board are toggled in session -->
             <input type="checkbox" id="useCamera" style="display:none" />
             <input type="checkbox" id="useWhiteboard" style="display:none" />
 
@@ -2230,10 +2201,9 @@
         <input type="text" id="chatInput" placeholder="Type a message&hellip;" />
         <button id="chatSendBtn" type="button">Send</button>
       </div>
-      <input type="file" id="sessionFileInput" class="file-drop-input" multiple accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,.txt,.md,.csv,.doc,.docx" style="display:none;" />
+      <input type="file" id="sessionFileInput" class="file-drop-input" multiple accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,.txt,.md,.csv,.doc,.docx" />
     </div>
     <div class="session-toast" id="sessionToast" role="status" aria-live="polite"></div>
-
   </div>
 
   <!-- Idle timeout modal -->
@@ -2354,9 +2324,6 @@
         <button class="reflection-btn" id="changeTopicBtn" type="button">Change topic</button>
       </div>
     </div>
-  </div>
-
-
   </div>
 
   <script src="auth.js"></script>

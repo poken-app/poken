@@ -1,8 +1,5 @@
 // Reads one PDF on stdin and prints {"text", "pages"} as JSON on stdout, then exits.
-// Spawned by pdfTextLayer() in materials-extract.ts as its own plain-node process. Under tsx, the
-// server's runtime, pdfjs took ~510 MB to read an 8-page handout, which is over Cloud Run's
-// 512 MiB and killed the container mid-request. In plain node the same read takes ~75 MB, and the
-// process exiting hands all of it back. A malformed or hostile PDF can only take down this child.
+// Spawned as a plain-node child by pdfTextLayer() in materials-extract.ts, which explains why.
 import { PDFParse } from 'pdf-parse';
 
 const chunks = [];

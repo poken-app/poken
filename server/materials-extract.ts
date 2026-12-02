@@ -1,13 +1,9 @@
-/**
- * Extract plain text from PDF, PPTX, text files; optional image OCR via Gemini.
- */
+/** Extract plain text from PDF, PPTX and text files, locally (no model calls). */
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import JSZip from 'jszip';
-// pdf-parse is never imported into the server: it runs in its own process (pdf-text-worker.mjs),
-// so neither its memory nor a crash on a bad PDF can take the server down. See pdfTextLayer.
 
-const MAX_FILE_BYTES = 12 * 1024 * 1024; // 12 MB
+const MAX_FILE_BYTES = 12 * 1024 * 1024;
 const MAX_EXTRACT_CHARS = 120_000;
 
 function truncate(s: string): string {
@@ -20,9 +16,9 @@ const PDF_WORKER = fileURLToPath(new URL('./pdf-text-worker.mjs', import.meta.ur
 const PDF_WORKER_TIMEOUT_MS = 30_000;
 
 /**
- * The PDF's own embedded text and its page count, read locally. Rejects if the file won't parse.
- * Runs in a separate plain-node process (server/pdf-text-worker.mjs), never inside the server:
- * under tsx, pdfjs used ~510 MB for an 8-page handout and Cloud Run killed the container. Plain
+ * The PDF's own embedded text and its page count. Rejects if the file won't parse.
+ * pdf-parse is never imported into the server: it runs in a plain-node child (pdf-text-worker.mjs).
+ * Under tsx, pdfjs used ~510 MB for an 8-page handout and Cloud Run killed the container; plain
  * node needs ~75 MB, freed when the child exits. The heap cap and timeout mean a pathological PDF
  * kills only the child, and the caller falls back to vision.
  */
@@ -62,22 +58,10 @@ export async function extractFromBuffer(
     return { text: '', error: 'File too large (max 12 MB).' };
   }
 
-  // Plain text
-  if (
-    mime.startsWith('text/') ||
-    lower.endsWith('.txt') ||
-    lower.endsWith('.md') ||
-    lower.endsWith('.csv')
-  ) {
-    try {
-      const text = buf.toString('utf-8');
-      return { text: truncate(text) };
-    } catch {
-      return { text: '', error: 'Could not read as UTF-8 text.' };
-    }
+  if (mime.startsWith('text/') || /\.(txt|md|csv)$/.test(lower)) {
+    return { text: truncate(buf.toString('utf-8')) };
   }
 
-  // PDF
   if (mime === 'application/pdf' || lower.endsWith('.pdf')) {
     try {
       return { text: truncate((await pdfTextLayer(buf)).text) };
@@ -86,28 +70,22 @@ export async function extractFromBuffer(
     }
   }
 
-  // PPTX (zip with ppt/slides/slide*.xml)
+  // PPTX: a zip with one ppt/slides/slideN.xml per slide, text in <a:t> runs.
   if (
     mime === 'application/vnd.openxmlformats-officedocument.presentationml.presentation' ||
     lower.endsWith('.pptx')
   ) {
     try {
       const zip = await JSZip.loadAsync(buf);
+      const slideNo = (n: string) => parseInt(n.replace(/\D/g, ''), 10) || 0;
+      const names = Object.keys(zip.files)
+        .filter(n => /^ppt\/slides\/slide\d+\.xml$/i.test(n) && !zip.files[n].dir)
+        .sort((a, b) => slideNo(a) - slideNo(b));
       const parts: string[] = [];
-      const names = Object.keys(zip.files).filter(
-        n => /^ppt\/slides\/slide\d+\.xml$/i.test(n) && !zip.files[n].dir,
-      );
-      names.sort((a, b) => {
-        const na = parseInt(a.replace(/\D/g, ''), 10) || 0;
-        const nb = parseInt(b.replace(/\D/g, ''), 10) || 0;
-        return na - nb;
-      });
       for (const name of names) {
         const xml = await zip.files[name].async('string');
-        // PowerPoint stores text in <a:t>...</a:t> and similar
-        const chunks = xml.match(/<a:t[^>]*>([^<]*)<\/a:t>/g) || [];
-        for (const c of chunks) {
-          const inner = c.replace(/<[^>]+>/g, '').trim();
+        for (const [, run] of xml.matchAll(/<a:t[^>]*>([^<]*)<\/a:t>/g)) {
+          const inner = run.trim();
           if (inner) parts.push(inner);
         }
       }

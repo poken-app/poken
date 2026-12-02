@@ -37,9 +37,8 @@
   const followBtn   = document.getElementById("learnFollowupBtn");
   const topBtn      = document.getElementById("learnTopBtn");
 
-  // Persistence is optional: learn-store.js defines window.pokenStore (never throws).
-  // Saving needs a signed-in (Google) user; signed out, the tree lives in memory only.
-  // A store without the accounts API (onAuthChange etc., #25) is treated as absent.
+  // Persistence is optional: saving needs window.pokenStore and a signed-in user; otherwise the
+  // tree lives in memory only. A store without onAuthChange is treated as absent.
   const store = () => (typeof window.pokenStore?.onAuthChange === "function" ? window.pokenStore : null);
   let user = null;               // { id, email, name, avatarUrl } while signed in
   let bannerDismissed = false;   // per page load
@@ -64,6 +63,7 @@
     for (let n = node; n && n.parentId != null; n = byId(n.parentId)) out.unshift({ selection: n.label });
     return out;
   };
+  const trailOf = (node) => [topic, ...chainOf(node).map(c => c.selection)];
   // Breadcrumb label: a multi-paragraph selection or a long question would make an unreadable
   // trail. Also keeps labels inside the database's 400-char limit (a question's full text is saved separately).
   const shorten = (s) => { const f = s.replace(/\s+/g, " "); return f.length > 90 ? `${f.slice(0, 90).trimEnd()}…` : f; };
@@ -331,8 +331,7 @@
   // the saved tree: the explanations it produced are what's worth keeping, not the raw file.
   const MAX_UPLOAD_MB = 8;
   let materialText = "";
-  // Blob URL of the picked File so the side panel can show it; revoked in clearUpload().
-  let materialUrl = "";
+  let materialUrl = "";     // blob URL of the picked file, for the side panel
   let mediaMeta = null;     // { name, mimeType } of the file behind materialUrl
   const viewBtn    = document.getElementById("learnViewBtn");
   const mediaEl    = document.getElementById("learnMedia");
@@ -372,10 +371,14 @@
     fileInput.disabled = state === "busy";
   }
 
-  function clearUpload() {
-    hideMedia();
+  function revokeMaterialUrl() {
     if (materialUrl) { try { URL.revokeObjectURL(materialUrl); } catch (_) {} }
     materialUrl = "";
+  }
+
+  function clearUpload() {
+    hideMedia();
+    revokeMaterialUrl();
     mediaMeta = null;
     if (viewBtn) viewBtn.hidden = true;
     materialText = "";
@@ -383,15 +386,19 @@
     setUpload("empty", "Upload");
   }
 
+  // Show a failure on the control for a few seconds, then put the label back.
+  function failUpload(label, ms) {
+    setUpload("empty", label);
+    fileInput.value = "";
+    setTimeout(() => { if (!materialText) setUpload("empty", "Upload"); }, ms);
+  }
+
   async function onFilePicked() {
     const file = fileInput.files?.[0];
     if (!file) return;
-    // Checked here as well as on the server so an oversized file fails instantly instead of
-    // after the upload; the server check is the one that actually enforces it.
+    // Fails fast here; the server check is the one that actually enforces it.
     if (file.size > MAX_UPLOAD_MB * 1024 * 1024) {
-      setUpload("empty", `Too big (max ${MAX_UPLOAD_MB} MB)`);
-      fileInput.value = "";
-      setTimeout(() => { if (!materialText) setUpload("empty", "Upload"); }, 4000);
+      failUpload(`Too big (max ${MAX_UPLOAD_MB} MB)`, 4000);
       return;
     }
     setUpload("busy", "Reading…");
@@ -410,7 +417,7 @@
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.text) throw new Error(data.error || `HTTP ${res.status}`);
       materialText = data.text;
-      if (materialUrl) { try { URL.revokeObjectURL(materialUrl); } catch (_) {} }
+      revokeMaterialUrl();
       materialUrl = URL.createObjectURL(file);
       mediaMeta = { name: file.name, mimeType: file.type || "" };
       showMedia(mediaMeta.name, mediaMeta.mimeType);
@@ -421,9 +428,7 @@
       if (!topicEl.value.trim()) topicEl.value = file.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim();
     } catch (err) {
       console.warn("[Poken][Learn] upload failed:", err);
-      setUpload("empty", err.message?.slice(0, 40) || "Couldn't read that");
-      fileInput.value = "";
-      setTimeout(() => { if (!materialText) setUpload("empty", "Upload"); }, 5000);
+      failUpload(err.message?.slice(0, 40) || "Couldn't read that", 5000);
     }
   }
 
@@ -447,6 +452,9 @@
 
   // Per node, so the warning stays honest after a sign-out (what's already saved, stays saved).
   const hasUnsavedWork = () => nodes.some(n => (n.text.trim() || n.imageData) && !n.saved);
+
+  // The learn_nodes `extras` column: glosses and suggestion chips, or null if neither came back.
+  const extrasOf = (n) => (n.terms || n.suggestions ? { keyTerms: n.terms || [], suggestions: n.suggestions || [] } : null);
 
   // Signed in with a tree that isn't saved yet (made while signed out, or carried across the
   // Google redirect): create the topic and write every node, parents first.
@@ -484,7 +492,7 @@
       created_at: node.createdAt,
       mastery: node.mastery,
       body: node.text,
-      extras: node.terms || node.suggestions ? { keyTerms: node.terms || [], suggestions: node.suggestions || [] } : null,
+      extras: extrasOf(node),
       image_path: node.imagePath || null,
     });
     if (ok) node.saved = true;
@@ -492,8 +500,10 @@
   }
 
   // ── Render ──────────────────────────────────────────────────────────────
+  const BLOCK_TAGS = { subhead: "h4", quote: "blockquote", table: "div", math: "div", code: "pre" };
+
   function crumbHtml(node) {
-    const trail = [topic, ...chainOf(node).map(c => c.selection)];
+    const trail = trailOf(node);
     return trail.map((t, i) => i === trail.length - 1 ? `<b>${esc(t)}</b>` : esc(t)).join(" → ");
   }
   const esc = (s) => s.replace(/[&<>"]/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]));
@@ -508,15 +518,12 @@
     node.el.querySelectorAll(":scope > .learn-block, :scope > .learn-node.child").forEach(el => el.remove());
     const usedTerms = new Set();   // gloss each key term once per node, at its first occurrence
     blocksOf(node.text).forEach((block, i) => {
-      // A table is the one block that can be wider than the column, so it is wrapped in a
-      // scroller and the WRAPPER carries .learn-block — block indexing, drag-select and the
-      // collapse rules all need the indexed element to be a direct child of the node.
-      const TAGS = { subhead: "h4", quote: "blockquote", table: "div", math: "div", code: "pre" };
-      const tag = TAGS[block.kind] || (block.kind === "list" ? (block.ordered ? "ol" : "ul") : "p");
+      const tag = BLOCK_TAGS[block.kind] || (block.kind === "list" ? (block.ordered ? "ol" : "ul") : "p");
       const p = document.createElement(tag);
-      // Every block carries .learn-block whatever its tag: drag-select, block indexing and the
-      // collapse rules all key off that one class, so a new kind must never opt out of it.
-      // Assigned, not added, so anything else must come after this line or it gets wiped.
+      // Every block, whatever its kind, is a direct child of the node carrying .learn-block:
+      // drag-select, block indexing and the collapse rules all key off that. A table can be
+      // wider than the column, so its scrolling wrapper is the block. Assigned, not added, so
+      // any other class must come after this line.
       p.className = "learn-block";
       if (block.kind === "table") p.classList.add("learn-table-wrap");
       p.dataset.nodeId = node.id;
@@ -582,7 +589,6 @@
   // KaTeX loads deferred so a slow CDN never holds up the app; anything drawn before it arrived
   // (a saved topic restored at page load) is redrawn once it does.
   document.getElementById("katexJs")?.addEventListener("load", () => nodes.forEach(n => n.text && renderBlocks(n)), { once: true });
-
 
   // Append text[from, to) to el, wrapping bold ranges in <strong> and italic ranges in <em>.
   // The two sets can overlap (***both***), so cut at every boundary instead of walking one set.
@@ -658,8 +664,7 @@
           node.suggestions = node.suggestions.filter(x => x !== s);
           if (!row.querySelector("button")) { row.remove(); node.suggestEl = null; }
           persist(node);   // a used suggestion stays used after reload
-          const blocks = blocksOf(node.text);
-          spawn({ nodeId: node.id, blockIdx: blocks.length - 1, text: s }, "deeper", "", node.text);
+          spawn({ nodeId: node.id, blockIdx: blocksOf(node.text).length - 1, text: s }, "deeper", "", node.text);
         });
         row.append(b);
       }
@@ -765,10 +770,28 @@
   }
 
   // ── Streaming ───────────────────────────────────────────────────────────
-  async function explain(node, body) {
+  function startStreaming(node) {
     node.el.classList.add("streaming");
     streamingCount++;
     setGoBusy(true);
+  }
+
+  function endStreaming(node) {
+    node.streaming = false;
+    node.el.classList.remove("streaming");
+    streamingCount--;
+    setGoBusy(streamingCount > 0);
+  }
+
+  function showError(node, e, fallback) {
+    const err = document.createElement("p");
+    err.className = "learn-error";
+    err.textContent = (e instanceof TypeError ? "Couldn't reach the server — check your connection and try again." : e.message) || fallback;
+    node.el.appendChild(err);
+  }
+
+  async function explain(node, body) {
+    startStreaming(node);
     // "Thinking…" until the first words arrive; say more if it's taking long, so a slow
     // connection doesn't look like a hang.
     const thinking = node.el.querySelector(".learn-thinking");
@@ -808,16 +831,10 @@
       addExtras(node);   // not awaited: the explanation is usable now
     } catch (e) {
       node.text = "";     // a half-written explanation isn't saved
-      const err = document.createElement("p");
-      err.className = "learn-error";
-      err.textContent = (e instanceof TypeError ? "Couldn't reach the server — check your connection and try again." : e.message) || "Explanation failed.";
-      node.el.appendChild(err);
+      showError(node, e, "Explanation failed.");
     } finally {
       stopThinking();
-      node.streaming = false;
-      node.el.classList.remove("streaming");
-      streamingCount--;
-      setGoBusy(streamingCount > 0);
+      endStreaming(node);
       teachBtn.disabled = nodes.length === 0;
     }
   }
@@ -928,9 +945,7 @@
 
   // "Show me": an image node. Its text stays empty, so it is left out of the teaching notes.
   async function draw(node, body) {
-    node.el.classList.add("streaming");
-    streamingCount++;
-    setGoBusy(true);
+    startStreaming(node);
     const thinking = node.el.querySelector(".learn-thinking");
     if (thinking) thinking.lastElementChild.textContent = "Drawing… images take 10–20 seconds.";
     try {
@@ -953,16 +968,10 @@
       }
       updateBanner();
     } catch (e) {
-      const err = document.createElement("p");
-      err.className = "learn-error";
-      err.textContent = (e instanceof TypeError ? "Couldn't reach the server — check your connection and try again." : e.message) || "Image failed.";
-      node.el.appendChild(err);
+      showError(node, e, "Image failed.");
     } finally {
       thinking?.remove();
-      node.streaming = false;
-      node.el.classList.remove("streaming");
-      streamingCount--;
-      setGoBusy(streamingCount > 0);
+      endStreaming(node);
     }
   }
 
@@ -986,7 +995,7 @@
   // Clicking anywhere else abandons the question.
   document.addEventListener("mousedown", (e) => { if (askMode && !toolbar.contains(e.target)) hideToolbar(); });
 
-  // ── Handoff: tree → teaching notes (Phase 2) ────────────────────────────
+  // ── Handoff: tree → teaching notes ────────────────────────────────────
   // app.js's connect() asks for notes on the session topic; the tree belongs to its topic,
   // so Teach this, Teach Again and a setup-screen start on the same topic all get it.
   // Budget: materials_text caps at 60k shared with uploaded files (plan §3), so aim for 30k,
@@ -1000,15 +1009,20 @@
       .map(el => byId(el.dataset.nodeId))
       .filter(n => n && n.text.trim());
     if (!ordered.length) return "";
-    const section = (n) => `## ${[topic, ...chainOf(n).map(c => c.selection)].join(" → ")}\n\n${plainBlocksOf(n.text).join("\n\n")}`;
+    const section = (n) => `## ${trailOf(n).join(" → ")}\n\n${plainBlocksOf(n.text).join("\n\n")}`;
+    const sections = new Map(ordered.map(n => [n, section(n)]));
     const keep = new Set(ordered);
-    const size = () => ordered.reduce((s, n) => s + (keep.has(n) ? section(n).length + 2 : 0), 0);
+    let size = ordered.reduce((s, n) => s + sections.get(n).length + 2, 0);
     const droppable = ordered.filter(n => n.parentId != null).sort((a, b) => depth(b) - depth(a) || a.seq - b.seq);
-    while (size() > budget && droppable.length) keep.delete(droppable.shift());
+    while (size > budget && droppable.length) {
+      const n = droppable.shift();
+      keep.delete(n);
+      size -= sections.get(n).length + 2;
+    }
     const dropped = ordered.length - keep.size;
     const header = `What the teacher studied in Learn Mode about "${topic}" (${keep.size} explanation${keep.size === 1 ? "" : "s"}`
       + (dropped ? `; ${dropped} deeper one${dropped === 1 ? "" : "s"} left out for length` : "") + "):";
-    return `${header}\n\n${ordered.filter(n => keep.has(n)).map(section).join("\n\n")}`.slice(0, budget);
+    return `${header}\n\n${ordered.filter(n => keep.has(n)).map(n => sections.get(n)).join("\n\n")}`.slice(0, budget);
   }
 
   const isThisTopic = (sessionTopic) =>
@@ -1021,7 +1035,7 @@
   // is nullable and topic_title is what the page actually groups by.
   window.pokenLearnTopicId = (sessionTopic) => (isThisTopic(sessionTopic) ? topicId : null);
 
-  // ── The loop: reflection → mastery → dig back in (Phase 5) ──────────────
+  // ── The loop: reflection → mastery → dig back in ──────────────────────
   // Sent when a session starts, so the reflection can tag each gap with the explanation it
   // belongs to. Only explanations with text (a diagram can't be "taught").
   window.pokenLearnIndex = (sessionTopic) => (isThisTopic(sessionTopic)
@@ -1055,9 +1069,7 @@
     if (nodeId && byId(nodeId)) { digInto(nodeId, label, gapText); return; }
     const t = String(label || "").trim();
     if (!t) return;
-    disconnect(true);
-    document.getElementById("reflection-screen").style.display = "none";
-    document.getElementById("reflection-loading-screen")?.classList.remove("visible");
+    leaveReflection();
     show();
     topicEl.value = t;
     if (hasUnsavedWork()) { topicEl.focus(); return; }
@@ -1072,26 +1084,25 @@
   const wordsOf = (s) => String(s || "").toLowerCase().replace(/\*+/g, " ")
     .split(/[^\p{L}\p{N}]+/u).filter(w => w.length > 2 && !STOPWORDS.has(w));
 
-  // Which paragraph of this explanation is the gap about? Score each block by how many of the
-  // concept's distinct content words it contains, longer words first — "photolysis" identifies a
-  // paragraph, "process" does not. A tie goes to the earlier block, and a zero score to the whole
-  // node, because a wrong confident highlight is worse than none.
-  function bestBlockFor(node, ...phrases) {
-    // A node means that explanation's own paragraphs; no node means the whole tree, which is
-    // what an open question needs — it knows its topic but not which explanation answers it.
-    const scope = node ? node.el : treeEl;
-    return bestBlockIn(scope, !node, phrases);
+  // How many of the wanted (distinct) words the text contains, longer words weighing more —
+  // "photolysis" identifies a paragraph, "process" does not.
+  function matchScore(want, text) {
+    const have = new Set(wordsOf(text));
+    let score = 0;
+    for (const w of want) if (have.has(w)) score += Math.min(w.length, 12);
+    return score;
   }
 
-  function bestBlockIn(scope, deep, phrases) {
+  // Which paragraph is the gap about? A node searches that explanation's own paragraphs; no node
+  // searches the whole tree, which is what an open question needs. A tie goes to the earlier
+  // block, and a weak score to nothing, because a wrong confident highlight is worse than none.
+  function bestBlockFor(node, ...phrases) {
     const want = new Set(phrases.flatMap(wordsOf));
     if (!want.size) return null;
-    const blocks = [...scope.querySelectorAll(deep ? ".learn-block" : ":scope > .learn-block")];
+    const blocks = node ? node.el.querySelectorAll(":scope > .learn-block") : treeEl.querySelectorAll(".learn-block");
     let best = null, bestScore = 0;
     for (const el of blocks) {
-      const have = new Set(wordsOf(el.textContent));
-      let score = 0;
-      for (const w of want) if (have.has(w)) score += Math.min(w.length, 12);
+      const score = matchScore(want, el.textContent);
       if (score > bestScore) { best = el; bestScore = score; }
     }
     return bestScore >= 6 ? best : null;
@@ -1099,6 +1110,12 @@
 
   function clearHighlight() {
     treeEl.querySelectorAll(".learn-hl").forEach(el => el.classList.remove("learn-hl"));
+  }
+
+  function highlight(el) {
+    revealAncestors(el);
+    el.classList.add("learn-hl");
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
   }
 
   // Unfold every collapsed ancestor, or the target sits inside a hidden branch.
@@ -1125,12 +1142,7 @@
       ownTopicOpen = tid === topicId;
       if (ownTopicOpen) {
         const hit = bestBlockFor(null, q);
-        if (hit) {
-          revealAncestors(hit);
-          hit.classList.add("learn-hl");
-          hit.scrollIntoView({ behavior: "smooth", block: "center" });
-          return true;
-        }
+        if (hit) { highlight(hit); return true; }
       }
     }
     // Its own topic had nothing matching — or it has no topic at all. The answer may still be
@@ -1181,49 +1193,41 @@
     // Score the best PARAGRAPH in each body, not the body as a whole: a long, loosely related
     // explanation otherwise beats a short one that answers the question outright, just by
     // containing more words. The body is already here, so this costs nothing extra.
-    const unique = [...new Set(want)];
-    const scoreOf = (text) => {
-      const have = new Set(wordsOf(text));
-      let score = 0;
-      for (const w of unique) if (have.has(w)) score += Math.min(w.length, 12);
-      return score;
-    };
+    const unique = new Set(want);
     let best = null, bestScore = 0;
     for (const hit of hits) {
       for (const para of scorableChunks(String(hit.body))) {
-        const score = scoreOf(para);
+        const score = matchScore(unique, para);
         if (score > bestScore) { best = hit; bestScore = score; }
       }
     }
     if (!best || bestScore < 10 || !best.topicId) return false;   // a weak match is worse than none
     if (best.topicId !== topicId) await openTopic(best.topicId);
     if (best.topicId !== topicId) return false;                   // the topic was deleted meanwhile
-    const node = byId(best.id);
-    const target = bestBlockFor(node || null, question);
-    if (!target) return true;                                     // right topic open, no one paragraph stood out
-    revealAncestors(target);
-    target.classList.add("learn-hl");
-    target.scrollIntoView({ behavior: "smooth", block: "center" });
+    const target = bestBlockFor(byId(best.id) || null, question);
+    if (target) highlight(target);                                // else: right topic open, no one paragraph stood out
     return true;
+  }
+
+  // Leave the reflection screen for Learn Mode. disconnect(true) is app.js: it cleans up the
+  // socket, mic and audio without navigating.
+  function leaveReflection() {
+    disconnect(true);
+    document.getElementById("reflection-screen").style.display = "none";
+    document.getElementById("reflection-loading-screen")?.classList.remove("visible");
   }
 
   // Reflection screen → Learn Mode, scrolled to the paragraph the concept came from.
   function digInto(nodeId, label = "", gapText = "") {
-    disconnect(true);   // app.js: clean up socket/mic/audio without navigating
-    document.getElementById("reflection-screen").style.display = "none";
-    document.getElementById("reflection-loading-screen")?.classList.remove("visible");
+    leaveReflection();
     show();
     const node = byId(nodeId);
     if (!node) return;
     clearHighlight();
     const target = bestBlockFor(node, label, gapText);
-    revealAncestors(target || node.el);
-    if (target) {
-      target.classList.add("learn-hl");
-      target.scrollIntoView({ behavior: "smooth", block: "center" });
-      return;
-    }
-    // No paragraph clearly matched: fall back to the old behaviour rather than guessing.
+    if (target) { highlight(target); return; }
+    // No paragraph clearly matched: flash the whole explanation rather than guess.
+    revealAncestors(node.el);
     node.el.scrollIntoView({ behavior: "smooth", block: "center" });
     node.el.classList.add("focus");
     setTimeout(() => node.el.classList.remove("focus"), 2000);
@@ -1355,7 +1359,7 @@
     const rows = [...nodes].sort((a, b) => a.seq - b.seq).map(n => ({
       id: n.id, parent_id: n.parentId, kind: n.kind, label: n.label, question: n.question,
       after_block: n.afterBlock, body: n.text, created_at: n.createdAt,
-      extras: n.terms || n.suggestions ? { keyTerms: n.terms || [], suggestions: n.suggestions || [] } : null,
+      extras: extrasOf(n),
       image_data: n.imageData || null,
     }));
     const stash = { topic, language: langEl.value, rows };
@@ -1495,9 +1499,7 @@
   // After a teaching session: back into the same tree (it's still in memory), so the
   // gaps the reflection just named can be dug into. Topic carries over if there's no tree.
   document.getElementById("backToLearnBtn")?.addEventListener("click", () => {
-    disconnect(true);   // app.js: clean up socket/mic/audio without navigating
-    document.getElementById("reflection-screen").style.display = "none";
-    document.getElementById("reflection-loading-screen")?.classList.remove("visible");
+    leaveReflection();
     if (!nodes.length) topicEl.value = document.getElementById("customTopic")?.value || "";
     show();
   });

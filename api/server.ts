@@ -92,7 +92,6 @@ type ResumeToken = {
   issuedAt: number;
 };
 
-
 const VALID_EMOTIONS = new Set(['curious', 'confused', 'excited', 'listening', 'thinking']);
 
 const TOPICS = [
@@ -105,6 +104,7 @@ const TOPICS = [
 ];
 
 type SessionEntry = { role: 'teacher' | 'student'; name: string; text: string; time: number };
+type MediaFlags = { camera?: boolean; whiteboard?: boolean; screen?: boolean };
 const SHARED_URL_REGEX = /https?:\/\/[^\s<>"')\]]+/gi;
 
 // ── Prompt builders ──────────────────────────────────────────────────────────
@@ -172,11 +172,9 @@ export function enforceTranscriptLanguage(text: string, language: string): strin
   for (const ch of text) {
     if (isAllowedCharForLanguage(ch, language)) out += ch;
   }
-  // Script-specific punctuation is Script=Common, so it survives the filter even when every
-  // letter it belonged to was stripped: a Chinese reply in an English session arrived as
-  // ", . ?". Punctuation with nothing left to punctuate is residue, not transcript — drop the
-  // chunk whole so the caller treats it as untranscribable (the teacher path re-emits it from
-  // droppedRaw once autoDetectLanguage switches the session language).
+  // Punctuation is Script=Common, so it survives even when every letter around it was stripped
+  // (a Chinese reply in an English session arrived as ", . ?"). Drop such residue whole; the
+  // teacher path re-emits it from droppedRaw if autoDetectLanguage switches the language.
   if (!/[\p{L}\p{N}]/u.test(out) && /\p{L}/u.test(text)) return '';
 
   out = out
@@ -404,13 +402,9 @@ async function generateCoachingTip(
   ai: GoogleGenAI,
   topic: string,
   teacherSpeech: string,
-  media?: { camera?: boolean; whiteboard?: boolean; screen?: boolean },
+  media?: MediaFlags,
 ): Promise<string | null> {
-  if (teacherSpeech.split(/\s+/).length < 12) return null;
   const hasVideo = media?.camera || media?.whiteboard || media?.screen;
-  const mediaNote = hasVideo
-    ? ` The teacher may have camera (${media?.camera ? 'on' : 'off'}), whiteboard (${media?.whiteboard ? 'on' : 'off'}), or screen share (${media?.screen ? 'on' : 'off'}) active. If they have visuals available, comment on whether they are using them effectively (e.g. pointing at the board, using the screen to illustrate). Suggest using the whiteboard or screen if it could clarify the point.`
-    : '';
   try {
     const result = await ai.models.generateContent({
       model: FAST_MODEL,
@@ -444,8 +438,8 @@ async function generateCoachingTip(
 }
 
 // ── Learn Mode index (pre-session `learn_index` frame) ───────────────────────
-// The explanations a Learn Mode tree covered before this session, so reflection gaps
-// can point back at a specific block. Not part of the resume token: a handover re-sends it.
+// Explanations a Learn Mode tree covered before this session, so reflection gaps can point
+// back at a specific block. Not in the resume token: a handover re-sends it.
 export interface LearnIndexEntry { id: string; label: string }
 export const LEARN_INDEX_MAX_ENTRIES = 60;
 export const LEARN_INDEX_MAX_ID_CHARS = 64;
@@ -472,15 +466,13 @@ export function parseLearnIndex(nodes: unknown): LearnIndexEntry[] {
 }
 
 // ── Reflection ───────────────────────────────────────────────────────────────
-// A gap is one concept the teacher left shaky. `label` is a 2-4 word name for it, used as the
-// topic when the teacher clicks it to go learn it; `nodeId` points at the Learn Mode explanation
-// it came from, when this session was taught off a tree.
+// A concept the teacher left shaky. `label` (2-4 words) becomes the topic when the teacher clicks
+// it to go learn it; `nodeId` is the Learn Mode explanation it came from, if any.
 export interface ReflectionGapNode { text: string; label: string; nodeId: string | null }
 
-// A question the student asked that the teacher did not close out. `reason` is why it is still
-// open, and it is the honest distinction: a question waved away is not the same as one answered
-// wrongly. These become the Open Questions page, which is per topic and only ever closed by the
-// teacher — either by teaching it or by dismissing it. Studying it is not closing it.
+// A student question the teacher did not close out; `reason` distinguishes waved away from
+// answered wrongly. These feed the per-topic Open Questions page, where only the teacher closes
+// one (by teaching or dismissing it) — studying it does not.
 export type OpenQuestionReason = 'deferred' | 'skipped' | 'wrong' | 'unanswered';
 export const OPEN_QUESTION_REASONS: OpenQuestionReason[] = ['deferred', 'skipped', 'wrong', 'unanswered'];
 export interface OpenQuestion { question: string; reason: OpenQuestionReason }
@@ -521,7 +513,7 @@ export function buildReflectionSchema(hasIndex: boolean, hasSeed: boolean = fals
         type: T.OBJECT,
         properties: {
           question: { type: T.STRING },
-          reason: { type: T.STRING, enum: OPEN_QUESTION_REASONS as unknown as string[] },
+          reason: { type: T.STRING, enum: OPEN_QUESTION_REASONS },
         },
         required: ['question', 'reason'],
       },
@@ -537,31 +529,22 @@ export function buildReflectionSchema(hasIndex: boolean, hasSeed: boolean = fals
     properties.seededAnswered = { type: T.BOOLEAN };
     required.push('seededAnswered');
   }
-  return {
-    type: T.OBJECT,
-    properties,
-    required,
-  };
+  return { type: T.OBJECT, properties, required };
 }
 
 function fallbackReflection(summary: string): Reflection {
   return { summary, topicsCovered: [], gaps: [], gapNodes: [], keyVocabulary: [], openQuestions: [] };
 }
 
-/** Keeps only well-formed open questions: a non-empty question and one of the four allowed
- *  reasons. A model-invented reason is dropped rather than coerced, so the database check
- *  constraint never sees a value it would reject. */
-/** The question is copied out of a speech transcript, so it arrives with the artefacts of
- *  one: emphasis asterisks the model wrote around a stressed word ("actually*cells*") and the
- *  odd doubled space from joining chunks. Strip those — on the page they read as typos.
- *
- *  Deliberately NOT fixed here: a missing space before a quote ("the whole'getting sick' part").
- *  Telling that apostrophe from a contraction needs a word list, and getting it wrong turns
- *  "don't" into "don t" and "O'Brien" into "O Brien" — worse than the artefact it repairs. */
+const reflectionFailed = (topic: string) =>
+  fallbackReflection(`You taught "${topic}". A detailed reflection could not be generated.`);
+
+/** Strips transcript artefacts from a question: emphasis asterisks ("actually*cells*") and doubled
+ *  spaces. A missing space before a quote ("the whole'getting sick' part") is deliberately left:
+ *  telling it from a contraction needs a word list, and guessing wrong turns "don't" into "don t". */
 function cleanQuestionText(raw: string): string {
   return raw
-    // A space, not nothing: the asterisks are often the only boundary between the stressed
-    // word and its neighbour, so deleting them fuses "actually*cells*" into "actuallycells".
+    // A space, not nothing: the asterisks are often the only word boundary ("actually*cells*").
     .replace(/\*+/g, ' ')
     .replace(/\s+/g, ' ')
     .replace(/\s+([,.;:!?])/g, '$1')
@@ -570,9 +553,12 @@ function cleanQuestionText(raw: string): string {
     .trim();
 }
 
+const OPEN_QUESTION_REASON_SET = new Set<string>(OPEN_QUESTION_REASONS);
+
+/** Keeps well-formed, de-duplicated open questions. A model-invented reason drops the entry
+ *  rather than being coerced, so the database check constraint never rejects one. */
 function openQuestionList(v: unknown): OpenQuestion[] {
   if (!Array.isArray(v)) return [];
-  const allowed = new Set<string>(OPEN_QUESTION_REASONS);
   const out: OpenQuestion[] = [];
   const seen = new Set<string>();
   for (const item of v) {
@@ -580,7 +566,7 @@ function openQuestionList(v: unknown): OpenQuestion[] {
     const o = item as Record<string, unknown>;
     const question = typeof o.question === 'string' ? cleanQuestionText(o.question) : '';
     const reason = typeof o.reason === 'string' ? o.reason.trim().toLowerCase() : '';
-    if (!question || !allowed.has(reason)) continue;
+    if (!question || !OPEN_QUESTION_REASON_SET.has(reason)) continue;
     const key = question.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
@@ -603,7 +589,7 @@ function gapLabelFrom(text: string): string {
 // Fills defaults, keeps `gaps` a string[] for the UI, and aligns `gapNodes` with it:
 // gapNodes[i].text === gaps[i]; nodeId is one of validIds or null (never a model-invented id).
 export function coerceReflection(parsed: unknown, validIds: string[], topic: string): Reflection {
-  const fb = fallbackReflection(`You taught "${topic}". A detailed reflection could not be generated.`);
+  const fb = reflectionFailed(topic);
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return fb;
   const p = parsed as Record<string, unknown>;
 
@@ -647,9 +633,9 @@ async function generateReflection(
   ai: GoogleGenAI,
   topic: string,
   sessionLog: SessionEntry[],
-  language: string = 'English',
+  language = 'English',
   learnIndex: LearnIndexEntry[] = [],
-  seedQuestion: string = '',
+  seedQuestion = '',
 ): Promise<Reflection> {
   if (sessionLog.length < 2) {
     return fallbackReflection('The session was too short to generate a meaningful reflection.');
@@ -659,15 +645,13 @@ async function generateReflection(
     .map(e => `${e.role === 'teacher' ? 'Teacher' : e.name}: ${e.text}`)
     .join('\n');
   const hasIndex = learnIndex.length > 0;
-  const validIds = learnIndex.map(n => n.id);
-  const schema = buildReflectionSchema(hasIndex, !!seedQuestion);
 
   try {
     const result = await ai.models.generateContent({
       model: FAST_MODEL,
       config: {
         responseMimeType: 'application/json',
-        responseSchema: schema,
+        responseSchema: buildReflectionSchema(hasIndex, !!seedQuestion),
       },
       contents: [{
         role: 'user',
@@ -705,21 +689,16 @@ async function generateReflection(
       }],
     });
 
-    const parsed: unknown = JSON.parse(result.text?.trim() || '{}');
-    return coerceReflection(parsed, validIds, topic);
+    return coerceReflection(JSON.parse(result.text?.trim() || '{}'), learnIndex.map(n => n.id), topic);
   } catch {
-    return fallbackReflection(`You taught "${topic}". A detailed reflection could not be generated.`);
+    return reflectionFailed(topic);
   }
 }
 
 // ── Vision refresh detection ────────────────────────────────────────────────
 const VISION_REFRESH_PATTERN = /\b(can you see|do you see|what do you see|look at this|are you seeing|are you looking|what am i showing)\b/i;
-const VISION_SPACELESS_PHRASES = [
-  'canyousee', 'doyousee', 'whatdoyousee', 'lookatthis',
-  'areyouseeing', 'areyoulooking', 'whatamishowing',
-  'canyouseemy', 'canyouseethis', 'canyouseethat',
-  'doyouseemy', 'doyouseethis', 'doyouseethat',
-];
+// Substring match, so 'doyousee' also covers 'whatdoyousee', 'doyouseethis', etc.
+const VISION_SPACELESS_PHRASES = ['canyousee', 'doyousee', 'lookatthis', 'areyouseeing', 'areyoulooking', 'whatamishowing'];
 
 function isVisionRefreshRequest(text: string): boolean {
   if (VISION_REFRESH_PATTERN.test(text)) return true;
@@ -733,22 +712,18 @@ function buildServer(): http.Server {
   const ai = new GoogleGenAI({ vertexai: false, apiKey: GOOGLE_API_KEY });
 
   function isImageLikeFile(mimeType: string, filename: string): boolean {
-    const lower = filename.toLowerCase();
-    if (mimeType.startsWith('image/')) return true;
-    return lower.endsWith('.jpg') || lower.endsWith('.jpeg') || lower.endsWith('.png') || lower.endsWith('.gif') || lower.endsWith('.webp');
+    return mimeType.startsWith('image/') || /\.(jpe?g|png|gif|webp)$/i.test(filename);
   }
 
   async function extractImageTextWithAi(buf: Buffer, mimeType: string): Promise<string> {
     if (buf.length >= 4 * 1024 * 1024) return '';
     try {
-      const b64 = buf.toString('base64');
-      const imageMime = mimeType || 'image/jpeg';
       const gen = await ai.models.generateContent({
         model: FAST_MODEL,
         contents: [{
           role: 'user',
           parts: [
-            { inlineData: { mimeType: imageMime, data: b64 } },
+            { inlineData: { mimeType, data: buf.toString('base64') } },
             {
               text:
                 'Transcribe every readable word in this image (slides, handwriting, diagrams with labels). ' +
@@ -758,45 +733,30 @@ function buildServer(): http.Server {
         }],
       });
       const text = (gen.text || '').trim();
-      if (!text || text === '[no text]') return '';
-      return text;
+      return text === '[no text]' ? '' : text;
     } catch {
       return '';
     }
   }
 
+  /** Vision analysis for PDFs, images and videos; plain text extraction (plus OCR for images) otherwise or on failure. */
   async function extractMaterialTextWithFallback(name: string, base64: string, mimeType: string, maxChars: number): Promise<{ content: string; error?: string }> {
     const buf = Buffer.from(base64, 'base64');
-    const lower = name.toLowerCase();
-    const isPdf = mimeType === 'application/pdf' || lower.endsWith('.pdf');
+    const isPdf = mimeType === 'application/pdf' || name.toLowerCase().endsWith('.pdf');
     const isImage = isImageLikeFile(mimeType, name);
     const isVideo = isVideoMime(mimeType);
 
-    // ── Vision path for PDFs, images, and videos ──
     if (isPdf || isImage || isVideo) {
       try {
-        if (isVideo) {
-          const videoResult = await processVideoMaterial(ai, buf, name, mimeType);
-          const formatted = formatVideoForContext(videoResult);
-          return { content: formatted.slice(0, maxChars) };
-        }
-        if (isPdf) {
-          const pdfResult = await readPdf(ai, buf, name);
-          const formatted = formatForContext(pdfResult);
-          return { content: formatted.slice(0, maxChars) };
-        }
-        if (isImage) {
-          const imageResult = await analyzeImageWithVision(ai, buf, mimeType, name);
-          const formatted = formatForContext(imageResult);
-          return { content: formatted.slice(0, maxChars) };
-        }
+        const formatted = isVideo
+          ? formatVideoForContext(await processVideoMaterial(ai, buf, name, mimeType))
+          : formatForContext(isPdf ? await readPdf(ai, buf, name) : await analyzeImageWithVision(ai, buf, mimeType, name));
+        return { content: formatted.slice(0, maxChars) };
       } catch (e: any) {
         console.error(`[Poken] Vision analysis failed for ${name}, falling back to text:`, e.message);
-        // Fall through to legacy extraction
       }
     }
 
-    // ── Legacy text extraction path ──
     let { text, error } = await extractFromBuffer(buf, mimeType, name);
     if (!text.trim() && isImage) {
       const ocrText = await extractImageTextWithAi(buf, mimeType || 'image/jpeg');
@@ -812,10 +772,7 @@ function buildServer(): http.Server {
   }
 
   function extractSharedUrls(text: string): string[] {
-    if (!text) return [];
-    const matches = text.match(SHARED_URL_REGEX) || [];
-    const unique = Array.from(new Set(matches.map(u => u.trim())));
-    return unique.slice(0, 2);
+    return [...new Set(text.match(SHARED_URL_REGEX) || [])].slice(0, 2);
   }
 
   function htmlToReadableText(html: string): string {
@@ -838,8 +795,6 @@ function buildServer(): http.Server {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 8000);
       const res = await fetch(url, {
-        method: 'GET',
-        redirect: 'follow',
         signal: controller.signal,
         headers: { 'User-Agent': 'Poken/1.0 (session-link-reader)' },
       });
@@ -847,8 +802,7 @@ function buildServer(): http.Server {
       if (!res.ok) return null;
       const contentType = (res.headers.get('content-type') || '').toLowerCase();
       if (!contentType.includes('text/html') && !contentType.includes('text/plain')) return null;
-      const raw = await res.text();
-      const plain = htmlToReadableText(raw).slice(0, 6000);
+      const plain = htmlToReadableText(await res.text()).slice(0, 6000);
       if (!plain) return null;
       return `[The teacher shared a link: ${url}]\nPage context:\n${plain}`;
     } catch {
@@ -859,17 +813,12 @@ function buildServer(): http.Server {
   const app = new Hono();
   app.use('/*', cors());
 
-  app.get('/api/topics', (c) => {
-    return c.json({ topics: TOPICS });
-  });
+  app.get('/api/topics', (c) => c.json({ topics: TOPICS }));
 
   app.get('/api/logs', (c) => {
-    if (LOGS_KEY && c.req.query('key') !== LOGS_KEY) {
-      return c.json({ error: 'unauthorized' }, 401);
-    }
+    if (LOGS_KEY && c.req.query('key') !== LOGS_KEY) return c.json({ error: 'unauthorized' }, 401);
     const since = Number(c.req.query('since')) || 0;
-    const filtered = since ? logRing.filter(l => l.ts > since) : logRing.slice();
-    return c.json({ logs: filtered });
+    return c.json({ logs: since ? logRing.filter(l => l.ts > since) : logRing });
   });
 
   registerLearnRoutes(app, ai, normalizeSessionLanguage);
@@ -883,11 +832,11 @@ function buildServer(): http.Server {
       fallback = body?.text || '';
       text = (body?.text || '').trim();
       const topic = body?.topic || '';
-      language = normalizeSessionLanguage(body?.language || 'English');
+      language = normalizeSessionLanguage(body?.language || null);
       const mode = body?.mode === 'live' ? 'live' : 'final';
       const speaker = (body?.speaker || 'Speaker').trim() || 'Speaker';
       const context = (body?.context || '').trim().slice(0, 2000);
-      if (!text) return c.json({ cleaned: body?.text || '' });
+      if (!text) return c.json({ cleaned: fallback });
       const simplifiedChinese = language === 'Simplified Chinese'
         ? `- You MUST output simplified Chinese characters (简体字) exclusively. Convert any traditional Chinese characters (繁體字) to their simplified equivalents.\n`
         : '';
@@ -906,21 +855,16 @@ function buildServer(): http.Server {
         (context ? `Prior conversation (for context only, do not output):\n${context}\n\n` : '') +
         `Transcription to correct (between the markers):\n<<<\n${text}\n>>>`;
       const chosenModel = mode === 'live' ? FAST_MODEL : CLEANUP_MODEL;
+      const generate = (model: string) => ai.models.generateContent({
+        model,
+        contents: [{ role: 'user', parts: [{ text: cleanupPrompt }] }],
+      });
       let result;
       try {
-        result = await ai.models.generateContent({
-          model: chosenModel,
-          contents: [{ role: 'user', parts: [{ text: cleanupPrompt }] }],
-        });
-      } catch {
-        if (chosenModel !== FAST_MODEL) {
-          result = await ai.models.generateContent({
-            model: FAST_MODEL,
-            contents: [{ role: 'user', parts: [{ text: cleanupPrompt }] }],
-          });
-        } else {
-          throw new Error('Cleanup failed');
-        }
+        result = await generate(chosenModel);
+      } catch (e) {
+        if (chosenModel === FAST_MODEL) throw e;
+        result = await generate(FAST_MODEL);
       }
       const cleanedRaw = (result.text?.trim() || text).replace(/^<<<\s*|\s*>>>$/g, '').replace(/\s+/g, ' ').trim();
       // Flash occasionally echoes the whole prompt back for very short inputs; never let that reach a bubble.
@@ -977,9 +921,7 @@ function buildServer(): http.Server {
     let tearingDown          = false;
     let handoverStarted      = false;
 
-    // Media toggles must live in connection scope — the original referenced an
-    // undeclared `media` here, the ReferenceError was swallowed, and the
-    // [MEDIA] cues the prompt depends on were never delivered.
+    // Latest media toggles: the default context for coaching tips on typed turns.
     const mediaState = { camera: false, whiteboard: false, screen: false };
 
     const pendingMaterialFiles: { name: string; base64: string; mimeType: string }[] = [];
@@ -1287,10 +1229,9 @@ function buildServer(): http.Server {
 
     /** Process material_file: vision-analyze, then hand the text to the Live session. */
     async function processMaterialFile(name: string, base64: string, mimeType: string): Promise<string> {
-      const maxChars = 20_000;
       sendJson({ type: 'material_processing', filename: name });
       try {
-        const { content, error } = await extractMaterialTextWithFallback(name, base64, mimeType, maxChars);
+        const { content, error } = await extractMaterialTextWithFallback(name, base64, mimeType, 20_000);
         sendJson({ type: 'material_processed', filename: name });
         if (content) return `[The teacher has shared a study material: "${name}".]\n\nContent:\n${content}`;
         return `[The teacher has shared a file: "${name}".]${error ? ` (${error})` : ''}`;
@@ -1325,7 +1266,7 @@ function buildServer(): http.Server {
     }
 
     /** One coaching tip per COACHING_COOLDOWN_MS, for spoken and typed teacher turns alike. */
-    function maybeCoach(text: string, media?: { camera?: boolean; whiteboard?: boolean; screen?: boolean }) {
+    function maybeCoach(text: string, media?: MediaFlags) {
       const now = Date.now();
       if (now <= coachingCooldown) return;
       if (text.split(/\s+/).length < 12) return;   // too short to coach — and must not consume the cooldown
@@ -1617,11 +1558,11 @@ function buildServer(): http.Server {
           return;
         case 'material_file':
           if (msg.base64 && msg.name) {
-            const name = String(msg.name || 'file');
+            const name = String(msg.name);
             const mimeType = String(msg.mimeType || 'application/octet-stream');
             console.log(`[Poken] Received study material: ${name} (${mimeType})`);
             processMaterialFile(name, msg.base64, mimeType)
-              .then(message => sendText(message))
+              .then(sendText)
               .catch(e => {
                 console.error('[Poken] material_file extract failed', e);
                 sendText(`[The teacher has shared a file: "${name}".]`);

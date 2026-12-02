@@ -24,9 +24,8 @@
   const RETURN_KEY = "poken_return";
   const RETURN_MAX_AGE_MS = 10 * 60 * 1000;
 
-  const detailOf = (err) => err && (err.message || err.error_description || err.msg || String(err));
   const warn = (what, err) => {
-    const detail = detailOf(err);
+    const detail = err && (err.message || err.error_description || err.msg || String(err));
     console.warn(`[Poken][Auth] ${what}${detail ? `: ${detail}` : ""}`);
   };
 
@@ -175,16 +174,19 @@
     }
   }
 
+  const callbackParams = () => ({
+    query: new URLSearchParams(location.search),
+    hash: new URLSearchParams(location.hash.slice(1)),
+  });
+
   function hasAuthCallback() {
-    const query = new URLSearchParams(location.search);
-    const hash = new URLSearchParams(location.hash.slice(1));
+    const { query, hash } = callbackParams();
     return query.has("code") || query.has("error") || query.has("error_description")
       || hash.has("access_token") || hash.has("error") || hash.has("error_description");
   }
 
   async function handleAuthCallback() {
-    const query = new URLSearchParams(location.search);
-    const hash = new URLSearchParams(location.hash.slice(1));
+    const { query, hash } = callbackParams();
     const urlError = query.get("error_description") || query.get("error")
       || hash.get("error_description") || hash.get("error");
     try {
