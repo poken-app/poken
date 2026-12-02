@@ -87,7 +87,7 @@ test('student talking: a soft voice below the loudness bar does not pause the st
 test('student talking: a cough-like burst pauses, then resumes as a false alarm', () => {
   const g = new SpeechGate();
   const burst = [...rep(4, () => voiced(-20), 0.9), ...rep(5, () => noise(-20), 0.8)];
-  const r = run(g, [...burst, ...rep(14, silence, 0.02)], true);
+  const r = run(g, [...burst, ...rep(20, silence, 0.02)], true);
   assert.deepEqual(r.events, ['maybe', 'pause', 'false_alarm']);
   assert.equal(r.sent, 0, 'the cough never reaches Gemini');
   assert.equal(g.state, 'idle');
@@ -138,6 +138,14 @@ test('the loudness bar follows the student\'s echo: loud echo needs a louder voi
   g.reset(); run(g, rep(60, () => voiced(-34), 0.2), true);
   const r = run(g, rep(20, () => voiced(-34), 0.9), true); // the echo itself cannot cut in
   assert.ok(!r.events.includes('pause'), r.events.join(','));
+});
+
+test('the teacher\'s own cut-in attempt does not raise the bar against the next one', () => {
+  const g = new SpeechGate();
+  run(g, rep(16, () => voiced(-60), 0.1), true);          // faint echo: bar at the -45 floor
+  // a voiced attempt that fizzles out before the student is paused
+  run(g, [...rep(3, () => voiced(-30), 0.9), ...rep(4, () => noise(-30), 0.9), ...rep(12, silence, 0.02)], true);
+  assert.equal(g.bargeLevel(), -45);
 });
 
 test('a paused student resumes after 1.5 s even if a hum keeps Silero undecided', () => {

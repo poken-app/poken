@@ -273,6 +273,11 @@ reply. Now:
   (`AudioContext.suspend()`), and needs ~0.6 s of speech (or ~0.2 s of loud voiced speech) to
   **commit**. Shorter bursts, or 1.5 s without a verdict, resume the student where it stopped,
   and that audio never reaches Gemini. Thresholds are in `DEFAULTS` at the top of the file.
+  The echo level only learns from frames that are not the teacher: an onset that had loud
+  voiced frames is left out, or every failed cut-in would raise the bar for the next one.
+- Silero's score depends on signal-to-noise far more than on level: the same sentence scored
+  speech on 75% of frames at 30 dB SNR and 30% at 18 dB, whatever the gain. So quiet speech
+  in a noisy room is limited by the noise, not by the AGC.
 - `SpeechGate.InputAgc`: Silero scores quiet voices low (at -50 dBFS it found almost nothing),
   so it gets a copy lifted towards -24 dBFS (90th percentile of ~3 s, max +18 dB, never above
   -12 dBFS per frame). Gemini gets the same gain capped at +12 dB. Claps, slams and typing

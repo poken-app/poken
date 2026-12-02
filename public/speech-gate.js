@@ -12,11 +12,12 @@
  *  - student silent: 192 ms of speech-like frames opens the teacher's turn (whispers and soft
  *    voices still work).
  *  - student talking ("barge"): 256 ms of speech, 128 ms of it voiced and louder than the
- *    student's own echo in the mic (+10 dB, between -45 and -24 dBFS), before the
- *    student is even paused; ~600 ms of speech in total before it is a real interruption.
- *    A shorter burst (cough, laugh, "mm") resumes the student where it paused, and its audio
- *    is never sent to Gemini.
- * Pauses shorter than 384 ms do not reset the count, so a word, a breath and a word add up.
+ *    student's own echo in the mic (+10 dB, between -45 and -24 dBFS), or 512 ms of speech
+ *    with 96 ms of it voiced and loud, before the student is even paused; ~600 ms of speech
+ *    in total before it is a real interruption. A shorter burst (cough, laugh, "mm") resumes
+ *    the student where it paused, and its audio is never sent to Gemini.
+ * Pauses shorter than 384 ms (600 ms once the student is paused) do not reset the count, so a
+ * word, a breath and a word add up.
  *
  * Pure logic, no audio APIs: public/app.js drives it, scripts/test-speech-gate.mjs tests it.
  */
@@ -31,14 +32,17 @@
     prerollFrames: 10,         // 320 ms kept from before the onset so the first syllable is not clipped
     confirmFrames: 6,          // student silent: 192 ms of speech frames opens a turn (a short "yes" counts)
     bargeSpeechFrames: 8,      // student talking: 256 ms of speech frames...
-    bargeVoicedFrames: 4,      // ...of which 128 ms voiced (pitch present) and loud
+    bargeVoicedFrames: 4,      // ...of which 128 ms voiced (pitch present) and loud,
+    bargeLongSpeechFrames: 16, // or 512 ms of speech with only bargeLongVoicedFrames voiced and loud
+    bargeLongVoicedFrames: 3,  // (a soft or high-pitched voice whose pitch the check often misses)
     bargeMinDbfs: -30.5,       // loudness bar to cut the student off until the echo level is known (= old echo guard)
     echoMarginDb: 10,          // once known: this far above what the mic hears of the student...
     bargeFloorDbfs: -45,       // ...but never below this (quiet room, good echo cancellation)
     bargeCeilDbfs: -24,        // ...nor above this (loud speakers, weak echo cancellation)
     echoHistoryFrames: 94,     // ~3 s of mic level while the student is audible
     voicingMin: 0.5,           // normalised autocorrelation peak in the 70-400 Hz pitch range
-    onsetQuietFrames: 12,      // 384 ms of silence ends an unconfirmed sound (or a pause before commit)
+    onsetQuietFrames: 12,      // 384 ms of silence ends an unconfirmed sound
+    pausedQuietFrames: 19,     // ~600 ms of silence while the student is paused means it was a false alarm
     onsetMaxFrames: 47,        // ~1.5 s without confirming: give up on this sound
     verdictMaxFrames: 47,      // a paused student resumes after ~1.5 s without a verdict, whatever the noise
     commitSpeechFrames: 19,    // student talking: ~600 ms of speech in total makes it a real interruption,
@@ -134,6 +138,7 @@
       this.prev = null;
       this.last = { prob: 0, dbfs: -120, voiced: 0 };
       this.echo = [];           // mic level (dBFS) while only the student is talking
+      this.pendingEcho = [];    // levels heard during an onset: echo only if the onset fizzles out
       this.levelBar = this.o.bargeMinDbfs;
     }
 
@@ -159,12 +164,12 @@
       const isSpeech = prob >= o.positive;
       const isQuiet = prob < o.negative;
       const dbfs = rmsDbfs(frame);
-      // The student's own voice leaks into the mic and scores as speech, so every frame heard
-      // while it plays (and is not paused) counts towards the echo level, speech-like or not.
-      if (studentAudible && (this.state === "idle" || this.state === "onset")) {
-        this.echo.push(dbfs);
-        if (this.echo.length > o.echoHistoryFrames) this.echo.shift();
-      }
+      // The student's own voice leaks into the mic and can score as speech, so frames heard while
+      // it plays count towards the echo level, speech-like or not. Frames of an onset are only
+      // added if the onset turns out to be nothing loud and voiced: otherwise the teacher's own
+      // attempt to cut in would raise the bar against the next attempt.
+      if (studentAudible && this.state === "idle") this._addEcho([dbfs]);
+      else if (studentAudible && this.state === "onset") this.pendingEcho.push(dbfs);
       if (this.state === "idle") this.levelBar = this.bargeLevel(); // frozen while a sound is judged
       const loud = dbfs >= this.levelBar;
       const voiced = isSpeech && loud ? voicing(this.prev, frame, o.sampleRate) : 0;
@@ -186,6 +191,7 @@
         this.speechFrames = 0;
         this.voicedLoudFrames = 0;
         this.quiet = 0;
+        this.pendingEcho = studentAudible ? [dbfs] : [];
         events.push("maybe");
       } else {
         // Only a speech frame resets the silence count: frames in the 0.35-0.5 grey zone (a hum,
@@ -201,13 +207,17 @@
       if (this.state === "onset") {
         this.onsetFrames++;
         const ok = this.barge
-          ? this.speechFrames >= o.bargeSpeechFrames && this.voicedLoudFrames >= o.bargeVoicedFrames
+          ? (this.speechFrames >= o.bargeSpeechFrames && this.voicedLoudFrames >= o.bargeVoicedFrames) ||
+            (this.speechFrames >= o.bargeLongSpeechFrames && this.voicedLoudFrames >= o.bargeLongVoicedFrames)
           : this.speechFrames >= o.confirmFrames;
         if (ok) {
           this.state = "speech";
           this.verdictFrames = 0;
+          this.pendingEcho = [];
           if (this.barge) events.push("pause");
         } else if (this.quiet >= o.onsetQuietFrames || this.onsetFrames >= o.onsetMaxFrames) {
+          if (this.voicedLoudFrames === 0) this._addEcho(this.pendingEcho);
+          this.pendingEcho = [];
           this._toIdle();
           events.push("cancel");
           return { events, send };
@@ -224,7 +234,7 @@
           send.push(...this.held);
           this.held = [];
           this.quiet = 0;
-        } else if (this.quiet >= o.onsetQuietFrames || this.verdictFrames >= o.verdictMaxFrames) {
+        } else if (this.quiet >= o.pausedQuietFrames || this.verdictFrames >= o.verdictMaxFrames) {
           this._toIdle();
           events.push("false_alarm");
         }
@@ -235,6 +245,11 @@
         events.push("end");
       }
       return { events, send };
+    }
+
+    _addEcho(levels) {
+      for (const d of levels) this.echo.push(d);
+      while (this.echo.length > this.o.echoHistoryFrames) this.echo.shift();
     }
 
     _toIdle() {
