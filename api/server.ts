@@ -882,6 +882,14 @@ function buildServer(): http.Server {
 
   // ── HTTP server + WebSocket upgrade ────────────────────────────────────────
   // main.ts calls .listen(); this module only builds the server.
+  // ONNX Runtime Web for the browser's Silero VAD (public/speech-gate.js), served from the
+  // installed package so the 15 MB runtime is neither committed nor fetched from a CDN.
+  const ORT_FILES = new Set(['ort.wasm.min.js', 'ort-wasm-simd-threaded.mjs', 'ort-wasm-simd-threaded.wasm']);
+  app.use('/vendor/ort/:file', async (c, next) => (ORT_FILES.has(c.req.param('file')) ? next() : c.notFound()));
+  app.use('/vendor/ort/*', serveStatic({
+    root: './node_modules/onnxruntime-web/dist',
+    rewriteRequestPath: (p) => p.replace(/^\/vendor\/ort/, ''),
+  }));
   app.use('/*', serveStatic({ root: './public' }));
 
   const server = http.createServer(getRequestListener(app.fetch));

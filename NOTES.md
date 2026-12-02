@@ -258,6 +258,33 @@ fresh resume token so a handover keeps the new language. `npx tsx --env-file=.en
 scripts/test-language.ts` checks the detectors; `node scripts/switch-probe.mjs` runs the
 English → Chinese flow against a local server.
 
+## Speech detection and barge-in (Silero, 2026-12)
+
+The browser decides when the teacher is talking and when the student gets cut off; the server
+never interrupts on `speech_start`. Until 2026-12 that was an RMS threshold (0.006, two 128 ms
+buffers), which fired on desk slams, taps, whispers and coughs and then *destroyed* the student's
+reply. Now:
+
+- `public/speech-gate.js` (`SpeechGate`, pure logic) takes Silero VAD scores per 32 ms frame.
+  Student silent: 256 ms of speech opens a turn (whispers still work). Student talking: the
+  sound must also be voiced (pitch 70-400 Hz) and louder than -30.5 dBFS (the old echo-guard
+  level) to **pause** the student (`AudioContext.suspend()`), and needs ~0.6 s of speech (or
+  ~0.2 s of loud voiced speech) to **commit**. Shorter bursts resume the student where it
+  stopped and never reach Gemini. Thresholds are in `DEFAULTS` at the top of the file.
+- `public/app.js`: `loadSilero()` / `processSileroChunk()` / `onSpeechGateEvent()`. Silero runs
+  through onnxruntime-web; the model is `public/vendor/silero_vad_v5.onnx` (MIT, from
+  `@ricky0123/vad-web` 0.0.31) and the runtime is served from `node_modules/onnxruntime-web`
+  at `/vendor/ort/` (three allow-listed files, see `api/server.ts`). `ort.env.wasm.wasmPaths`
+  must be an absolute URL or the dynamic import fails and Poken falls back to energy.
+- The energy detector is still there: it runs until Silero has loaded, if Silero fails, and
+  with `?vad=energy` in the URL for A/B tests. Debug panel lines say which is active and log
+  each pause / false alarm.
+- Tests: `node scripts/test-speech-gate.mjs` (scripted scores). The offline benchmark against
+  real Silero on ESC-50 noises lives in the project files (`barge-in-research/`).
+- Known gaps: coughs and laughs longer than ~0.6 s still interrupt; a one-word "wait" under
+  ~0.4 s can be treated as a false alarm; speaker echo without headphones is only guarded by
+  the loudness bar plus Chrome's echo cancellation and needs real-laptop testing.
+
 ## Live-model flakiness (known Google bug)
 
 `gemini-2.5-flash-native-audio` intermittently closes the session mid-reply with

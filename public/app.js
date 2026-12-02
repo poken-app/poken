@@ -295,6 +295,31 @@ let vadSilenceCount = 0;
 let vadPendingCount  = 0;
 let vadPendingFrames = [];   // onset audio held until speech is confirmed
 
+// ── Speech detection: Silero VAD + SpeechGate (public/speech-gate.js) ────────
+// The energy check above treats any loud sound as speech, so desk slams and whispers cut the
+// student off. Silero (a ~2 MB neural VAD) scores each 32 ms frame; SpeechGate turns those scores
+// into decisions, and only voiced, loud speech can pause the student. A pause becomes a real
+// interruption after ~0.6 s of speech; anything shorter resumes the student where it stopped.
+// `?vad=energy` keeps the old detector for comparison; it is also the fallback until Silero loads.
+const VAD_ENGINE = new URLSearchParams(location.search).get("vad") === "energy" ? "energy" : "silero";
+const SILERO_MODEL_URL = "vendor/silero_vad_v5.onnx";
+const SILERO_FRAME = 512;            // 32 ms at 16 kHz
+const PLAYBACK_GAIN = 2.5;
+const DUCK_FACTOR = 0.3;             // student volume while a sound is being judged
+// Explicit, so every browser applies them: echo cancellation keeps the student's own voice out of
+// the VAD, and AGC lifts soft voices enough for Silero to hear them.
+const MIC_AUDIO_CONSTRAINTS = { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+let sileroSession = null;
+let sileroState = null;              // recurrent state tensor, carried frame to frame
+let sileroSr = null;
+let sileroLoading = null;
+let speechGate = null;
+let vadChain = Promise.resolve();    // Silero inference is async; frames are judged strictly in order
+let vadGeneration = 0;               // bumped on reset so in-flight frames from before are ignored
+let sileroActive = false;            // Silero has taken over from the energy detector this mic session
+let studentPausedByVad = false;
+let studentDucked = false;
+
 // Whiteboard
 let currentTool  = "pen";
 let currentColor = "#000000";
@@ -496,7 +521,7 @@ async function startSetupHardware() {
   const previewEl = document.getElementById("setupPreviewVideo");
   const barEl = document.getElementById("setupMicBar");
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+    const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: MIC_AUDIO_CONSTRAINTS });
     setupPreviewStream = stream;
     if (previewEl) {
       previewEl.innerHTML = "";
@@ -768,7 +793,7 @@ async function playPcm24k(arrayBuffer) {
     audioChunksReceived++;
     if (audioChunksReceived === 1) setOrbState("speaking");
     if (!playbackContext) playbackContext = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: RECV_SAMPLE_RATE });
-    if (playbackContext.state === "suspended") await playbackContext.resume();
+    if (playbackContext.state === "suspended" && !studentPausedByVad) await playbackContext.resume();
 
     const pcm16 = new Int16Array(arrayBuffer);
     const f32 = pcm16ToFloat32(pcm16);
@@ -779,7 +804,7 @@ async function playPcm24k(arrayBuffer) {
     src.buffer = buf;
     if (!playbackGainNode) {
       playbackGainNode = playbackContext.createGain();
-      playbackGainNode.gain.value = 2.5;
+      playbackGainNode.gain.value = studentDucked ? PLAYBACK_GAIN * DUCK_FACTOR : PLAYBACK_GAIN;
       playbackGainNode.connect(playbackContext.destination);
     }
     src.connect(playbackGainNode);
@@ -806,6 +831,36 @@ function interruptPlayback() {
   nextPlayTime = 0;
   audioChunksReceived = 0;
   lastAudioChunkAt = 0; // genuine interruption — clear grace period
+  // The stopped sources are gone, so a VAD pause or duck has nothing left to hold.
+  resumeStudent();
+  duckStudent(false);
+}
+
+/** Lower the student's volume while a sound is being judged (barge-in stage 1). */
+function duckStudent(on) {
+  studentDucked = on;
+  if (!playbackGainNode || !playbackContext) return;
+  const target = on ? PLAYBACK_GAIN * DUCK_FACTOR : PLAYBACK_GAIN;
+  try { playbackGainNode.gain.setTargetAtTime(target, playbackContext.currentTime, 0.03); }
+  catch (_) { playbackGainNode.gain.value = target; }
+}
+
+/** Freeze the student mid-word without losing its queued audio (barge-in stage 2). */
+function pauseStudent() {
+  if (!playbackContext || studentPausedByVad) return;
+  studentPausedByVad = true;
+  const ctx = playbackContext;
+  // A resume can land while this suspend is still pending; honour whichever was asked for last.
+  ctx.suspend().then(() => {
+    if (!studentPausedByVad && ctx.state === "suspended") ctx.resume().catch(() => {});
+  }).catch(() => {});
+}
+
+/** Continue the student exactly where pauseStudent() froze it. */
+function resumeStudent() {
+  if (!studentPausedByVad) return;
+  studentPausedByVad = false;
+  if (playbackContext && playbackContext.state === "suspended") playbackContext.resume().catch(() => {});
 }
 
 function stopPlayback() {
@@ -815,6 +870,8 @@ function stopPlayback() {
   if (playbackContext) { try { playbackContext.close(); } catch (_) {} playbackContext = null; }
   nextPlayTime = 0;
   suppressAudio = false;
+  studentPausedByVad = false;
+  studentDucked = false;
 }
 
 // ── Transcript management ────────────────────────────────────────────────────
@@ -1740,9 +1797,196 @@ function attachMicResumeOnGesture() {
   document.addEventListener("touchstart", resume, { once: true });
 }
 
+/** The teacher started talking: tell the server, and stop the student if it was speaking. */
+function beginTeacherTurn() {
+  vadInSpeech = true;
+  resetIdleTimer();
+  lastSpeechFrameTime = Date.now();
+  setMicActive(true);
+  if (currentOrbState !== "speaking") setOrbState("listening");
+  wsSend(JSON.stringify({ type: "speech_start" }));
+  // Instantly kill student audio — mirrors Gemini Live Studio behavior.
+  // Skip interruption during VAD warm-up: mic startup noise/pop can
+  // falsely trigger this and kill the initial greeting audio.
+  if (Date.now() - micStartedAt > 2000) {
+    // Only suppress future audio if student audio was actively being
+    // received (i.e., this is a real interruption). Without this guard,
+    // suppressAudio stays true for ~2.3s (until speech_end fires) and
+    // eats the beginning of the student's next response — causing the
+    // intermittent "transcript shows but no audio" bug.
+    const wasReceivingStudentAudio = audioChunksReceived > 0;
+    interruptPlayback();
+    if (wasReceivingStudentAudio) {
+      suppressAudio = true;
+    }
+  } else {
+    resumeStudent();
+    duckStudent(false);
+  }
+}
+
+/** The teacher stopped talking (2.3 s of silence): close the turn. */
+function endTeacherTurn() {
+  vadInSpeech = false;
+  vadSilenceCount = 0;
+  lastSpeechFrameTime = Date.now();
+  setMicActive(!micMuted);
+  if (currentOrbState !== "speaking") setOrbState("thinking");
+  suppressAudio = false; // teacher stopped — allow next student response
+  wsSend(JSON.stringify({ type: "speech_end", media: { camera: cameraEnabled, whiteboard: whiteboardEnabled, screen: screenEnabled } }));
+
+  lastTeacherFinalizedAt = Date.now();
+  const entryToClean = currentTeacherEntry;
+  currentTeacherEntry = null;
+  if (entryToClean && entryToClean.rawText.trim()) {
+    cleanupEntry(entryToClean, false).catch(() => {});
+  }
+}
+
+/** Legacy loudness detector (`?vad=energy`, and the fallback until Silero loads). */
+function processEnergyBuffer(input) {
+  let sum = 0;
+  for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
+  const rms = Math.sqrt(sum / input.length);
+
+  // Dynamic threshold: when student audio is playing through speakers,
+  // the mic picks up echo. Use a higher threshold so only real teacher
+  // speech (not echo) triggers VAD. This prevents false interruptions
+  // AND hallucinated teacher turns from echo being sent to Gemini.
+  const studentIsPlaying = activeSources.length > 0 || (Date.now() - lastAudioChunkAt < 500);
+  const effectiveThreshold = studentIsPlaying
+    ? SPEECH_ENERGY_THRESHOLD * ECHO_GUARD_MULTIPLIER
+    : SPEECH_ENERGY_THRESHOLD;
+
+  if (rms > effectiveThreshold) {
+    if (!vadInSpeech) {
+      // Convert now: `input` is a live view the browser reuses after this callback.
+      vadPendingFrames.push(float32ToPcm16(input));
+      vadPendingCount++;
+      if (vadPendingCount < SPEECH_BUFFERS_BEFORE_START) {
+        vadSilenceCount = 0;
+        return;                      // not speech yet — do not interrupt, do not send
+      }
+      vadPendingCount = 0;
+      beginTeacherTurn();
+      // Flush the held onset so the teacher's first syllable is not clipped.
+      for (const frame of vadPendingFrames) wsSend(frame);
+      vadPendingFrames = [];
+      vadSilenceCount = 0;
+      return;                        // already sent this buffer above
+    }
+    resetIdleTimer();
+    lastSpeechFrameTime = Date.now();
+    vadSilenceCount = 0;
+  } else {
+    // Below threshold: whatever spiked was a transient, not the start of a turn.
+    vadPendingCount = 0;
+    vadPendingFrames = [];
+    if (vadInSpeech) {
+      vadSilenceCount++;
+      if (vadSilenceCount >= SILENCE_BUFFERS_BEFORE_END) endTeacherTurn();
+    }
+  }
+  // Send mic audio only while teacher speech is active to avoid
+  // silence/noise being interpreted as new teacher turns.
+  if (vadInSpeech) {
+    wsSend(float32ToPcm16(input));
+  }
+}
+
+/** Load ONNX Runtime + Silero once. Until it resolves (or if it fails) the energy detector runs. */
+function loadSilero() {
+  if (VAD_ENGINE !== "silero") return Promise.resolve(null);
+  if (sileroLoading) return sileroLoading;
+  sileroLoading = (async () => {
+    if (!window.ort) throw new Error("onnxruntime-web did not load");
+    ort.env.wasm.wasmPaths = new URL("vendor/ort/", location.href).href; // must be absolute: it is a dynamic import()
+    ort.env.wasm.numThreads = 1; // threads need cross-origin isolation, which Poken does not set
+    const session = await ort.InferenceSession.create(SILERO_MODEL_URL, { executionProviders: ["wasm"] });
+    sileroSr = new ort.Tensor("int64", BigInt64Array.from([16000n]), []);
+    sileroSession = session;
+    resetSpeechDetection();
+    debugLog("info", "Silero VAD ready");
+    return session;
+  })().catch(err => {
+    console.warn("Silero VAD unavailable, using the energy detector:", err);
+    debugLog("warn", `Silero VAD unavailable, using the energy detector: ${err?.message || err}`);
+    sileroLoading = null;
+    return null;
+  });
+  return sileroLoading;
+}
+
+/** Forget any half-judged sound: new gate, fresh Silero state, student un-paused. */
+function resetSpeechDetection() {
+  vadGeneration++;
+  vadChain = Promise.resolve();
+  if (typeof SpeechGate === "function") speechGate = new SpeechGate();
+  if (window.ort && sileroSession) sileroState = new ort.Tensor("float32", new Float32Array(2 * 128), [2, 1, 128]);
+  resumeStudent();
+  duckStudent(false);
+}
+
+async function sileroProbability(frame) {
+  const out = await sileroSession.run({
+    input: new ort.Tensor("float32", frame, [1, SILERO_FRAME]),
+    state: sileroState,
+    sr: sileroSr,
+  });
+  sileroState = out.stateN;
+  return out.output.data[0];
+}
+
+/** One 2048-sample mic buffer = four Silero frames, each pushed through the gate in order. */
+async function processSileroChunk(chunk, gen) {
+  for (let off = 0; off + SILERO_FRAME <= chunk.length; off += SILERO_FRAME) {
+    if (gen !== vadGeneration || !sileroSession || micMuted) return;
+    const frame = chunk.slice(off, off + SILERO_FRAME);
+    const prob = await sileroProbability(frame);
+    if (gen !== vadGeneration) return;
+    const studentAudible = activeSources.length > 0 || (Date.now() - lastAudioChunkAt < 500);
+    const { events, send } = speechGate.push(frame, prob, studentAudible);
+    for (const ev of events) onSpeechGateEvent(ev);
+    for (const f of send) wsSend(float32ToPcm16(f));
+    if (speechGate.inTurn && prob >= speechGate.o.positive) {
+      resetIdleTimer();
+      lastSpeechFrameTime = Date.now();
+    }
+  }
+}
+
+function onSpeechGateEvent(ev) {
+  const g = speechGate;
+  switch (ev) {
+    case "maybe":   // something speech-like; while the student talks, lower its volume
+      if (g.barge) duckStudent(true);
+      return;
+    case "cancel":  // it was not speech
+      duckStudent(false);
+      return;
+    case "pause":   // voiced and loud: freeze the student until we know it is a real interruption
+      pauseStudent();
+      debugLog("info", "Barge-in: student paused");
+      return;
+    case "false_alarm": // a cough, laugh or "mm": carry on as if nothing happened
+      resumeStudent();
+      duckStudent(false);
+      debugLog("info", "Barge-in: false alarm, student resumed");
+      return;
+    case "commit":  // real speech: the teacher's turn starts (the gate then sends the held audio)
+      beginTeacherTurn();
+      return;
+    case "end":
+      endTeacherTurn();
+      return;
+  }
+}
+
 async function startMic(existingStream = null) {
   micStartedAt = Date.now();
-  micStream = existingStream || await navigator.mediaDevices.getUserMedia({ audio: true });
+  sileroActive = false;
+  loadSilero(); // async; the energy detector covers the first moments until it is ready
+  micStream = existingStream || await navigator.mediaDevices.getUserMedia({ audio: MIC_AUDIO_CONSTRAINTS });
   // Use only the audio tracks to avoid re-stopping video tracks on disconnect
   const audioOnlyStream = new MediaStream(micStream.getAudioTracks());
   micContext = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: SEND_SAMPLE_RATE });
@@ -1764,90 +2008,23 @@ async function startMic(existingStream = null) {
     // Keep the mic hot during a handover — frames queue until the new socket is ready.
     if (!handoverInProgress && (!ws || ws.readyState !== WebSocket.OPEN)) return;
     const input = e.inputBuffer.getChannelData(0);
-    let sum = 0;
-    for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
-    const rms = Math.sqrt(sum / input.length);
-
-    // Dynamic threshold: when student audio is playing through speakers,
-    // the mic picks up echo. Use a higher threshold so only real teacher
-    // speech (not echo) triggers VAD. This prevents false interruptions
-    // AND hallucinated teacher turns from echo being sent to Gemini.
-    const studentIsPlaying = activeSources.length > 0 || (Date.now() - lastAudioChunkAt < 500);
-    const effectiveThreshold = studentIsPlaying
-      ? SPEECH_ENERGY_THRESHOLD * ECHO_GUARD_MULTIPLIER
-      : SPEECH_ENERGY_THRESHOLD;
-
-    if (rms > effectiveThreshold) {
-      if (!vadInSpeech) {
-        // Convert now: `input` is a live view the browser reuses after this callback.
-        vadPendingFrames.push(float32ToPcm16(input));
-        vadPendingCount++;
-        if (vadPendingCount < SPEECH_BUFFERS_BEFORE_START) {
-          vadSilenceCount = 0;
-          return;                      // not speech yet — do not interrupt, do not send
-        }
-        vadInSpeech = true;
-        vadPendingCount = 0;
-        resetIdleTimer();
-        lastSpeechFrameTime = Date.now();
-        setMicActive(true);
-        if (currentOrbState !== "speaking") setOrbState("listening");
-        wsSend(JSON.stringify({ type: "speech_start" }));
-        // Instantly kill student audio — mirrors Gemini Live Studio behavior.
-        // The echo guard threshold above ensures this only fires on real
-        // teacher speech, not speaker echo picked up by the mic.
-        // Skip interruption during VAD warm-up: mic startup noise/pop can
-        // falsely trigger this and kill the initial greeting audio.
-        if (Date.now() - micStartedAt > 2000) {
-          // Only suppress future audio if student audio was actively being
-          // received (i.e., this is a real interruption). Without this guard,
-          // suppressAudio stays true for ~2.3s (until speech_end fires) and
-          // eats the beginning of the student's next response — causing the
-          // intermittent "transcript shows but no audio" bug.
-          const wasReceivingStudentAudio = audioChunksReceived > 0;
-          interruptPlayback();
-          if (wasReceivingStudentAudio) {
-            suppressAudio = true;
-          }
-        }
-        // Flush the held onset so the teacher's first syllable is not clipped.
-        for (const frame of vadPendingFrames) wsSend(frame);
-        vadPendingFrames = [];
-        vadSilenceCount = 0;
-        return;                        // already sent this buffer above
-      }
-      resetIdleTimer();
-      lastSpeechFrameTime = Date.now();
-      vadSilenceCount = 0;
-    } else {
-      // Below threshold: whatever spiked was a transient, not the start of a turn.
-      vadPendingCount = 0;
-      vadPendingFrames = [];
-      if (vadInSpeech) {
-        vadSilenceCount++;
-        if (vadSilenceCount >= SILENCE_BUFFERS_BEFORE_END) {
-          vadInSpeech = false;
-          vadSilenceCount = 0;
-          lastSpeechFrameTime = Date.now();
-          setMicActive(!micMuted);
-          if (currentOrbState !== "speaking") setOrbState("thinking");
-          suppressAudio = false; // teacher stopped — allow next student response
-          wsSend(JSON.stringify({ type: "speech_end", media: { camera: cameraEnabled, whiteboard: whiteboardEnabled, screen: screenEnabled } }));
-
-          lastTeacherFinalizedAt = Date.now();
-          const entryToClean = currentTeacherEntry;
-          currentTeacherEntry = null;
-          if (entryToClean && entryToClean.rawText.trim()) {
-            cleanupEntry(entryToClean, false).catch(() => {});
-          }
-        }
-      }
+    // Hand over to Silero between turns only, never in the middle of an energy-detected turn.
+    if (VAD_ENGINE === "silero" && sileroSession && speechGate && (sileroActive || !vadInSpeech)) {
+      sileroActive = true;
+      // Copy now: `input` is a live view the browser reuses after this callback.
+      const chunk = new Float32Array(input);
+      const gen = vadGeneration;
+      vadChain = vadChain.then(() => processSileroChunk(chunk, gen)).catch(err => {
+        console.error("Silero VAD:", err);
+        debugLog("error", `Silero VAD failed, falling back to the energy detector: ${err?.message || err}`);
+        sileroSession = null;
+        sileroActive = false;
+        resumeStudent();
+        duckStudent(false);
+      });
+      return;
     }
-    // Send mic audio only while teacher speech is active to avoid
-    // silence/noise being interpreted as new teacher turns.
-    if (vadInSpeech) {
-      wsSend(float32ToPcm16(input));
-    }
+    processEnergyBuffer(input);
   };
 
   preGain.connect(micProcessor);
@@ -2363,6 +2540,7 @@ function disconnect(keepScreen = false) {
   vadSilenceCount = 0;
   vadPendingCount = 0;
   vadPendingFrames = [];
+  resetSpeechDetection();
   micMuted = false;
   muteBtn.innerHTML = '<span class="icon">&#x1F3A4;</span> Mute';
   muteBtn.classList.remove("muted");
@@ -2783,6 +2961,7 @@ muteBtn.addEventListener("click", () => {
     vadSilenceCount = 0;
     vadPendingCount = 0;
     vadPendingFrames = [];
+    resetSpeechDetection();
   } else {
     setMicActive(!!micStream?.getAudioTracks?.().length);
   }
