@@ -338,10 +338,120 @@ future model swap goes quiet:
 - Not verified in a browser here: mic/VAD/echo-guard/camera paths (device capture is
   blocked in the tool browser) — only `wsSend` queuing changed on those paths.
 
+## Session instrumentation (`teach_sessions`)
+
+- **Why it exists:** Teach Mode is the core mechanic and used to persist nothing but open
+  questions, so there was no way to answer *does anyone come back*, *how long is a real
+  session*, *what does one cost*, or *did the teacher catch the planted error*. `/api/logs`
+  was the only window and it is a per-instance in-memory ring.
+- **Everything touching the service key is in `server/metrics.ts`**, nowhere else, so the
+  blast radius is one readable file. `SUPABASE_SERVICE_KEY` bypasses RLS, so: log
+  `err.message` only and never a raw error object near it (`console.*` feeds the ring buffer
+  `/api/logs` serves, and an undici error can carry request headers), and never return it.
+- **Off by default.** No `SUPABASE_SERVICE_KEY` means no recording and no behaviour change —
+  which is the state of production until the secret is created and wired into
+  `cloudbuild.yaml` (add it to the existing `--set-env-vars`, which replaces the whole set).
+- **Nothing is awaited on the lesson's critical path.** The insert races the session and the
+  session wins; a 5s timeout caps every call. A Supabase outage costs metrics, never a lesson.
+- **Nothing important depends on a post-close write, and that is deliberate.** Cloud Run
+  allocates CPU during request processing, where a WebSocket *is* the request, so anything
+  written after the socket closes can simply be throttled away — most often when the instance
+  is otherwise idle, i.e. worst at low traffic and worst for abruptly-ended sessions, which
+  are the interesting ones. So:
+  - **A heartbeat writes the row at 25s and then every ~100s while the session is open**
+    (first tick of the existing `pingTimer`, then every 4th, so there is one `clearInterval`
+    to get wrong, not two). Every column but `end_reason` is known continuously, so the row
+    is never more than one interval stale. Use **`coalesce(ended_at, last_seen_at)`** as the
+    session end. The early first tick is load-bearing: at every-4th only, nothing under 100s
+    heartbeated, so the derived figures for the *shortest* sessions depended entirely on the
+    post-close write. Short sessions are the abandonment signal, so losing their figures
+    biases what survives toward long engaged ones — the same direction as the scoring bias
+    below, and the two compounded.
+  - **The scorer runs in the `request_reflection` handler**, while the socket is open, which is
+    also when the score is wanted — it is what an end-of-session reveal shows.
+  - **`closeOutMetrics()` is a backstop** adding only `ended_at` and `end_reason`. Throttled
+    away, the cost is end-reason precision on some rows, never the session.
+  - `--no-cpu-throttling` was considered and rejected: it bills for idle CPU continuously and
+    *still* loses rows to a scale-down, a crash or an OOM, which the heartbeat does recover.
+    It is the expensive answer to the wrong question.
+  - **Measure it rather than assume it.** Sessions whose close-out never ran are exactly
+    `where ended_at is null and last_seen_at < now() - interval '5 minutes'`. Check that, and
+    `scored_at is not null` against row count, before quoting any figure from this table.
+  - **Cost of the heartbeat:** one outbound write per open session per interval, so N held
+    sockets mean N writes per ~100s. Small and bounded, but it is a real per-session cost and
+    belongs under whatever rate limiting the socket eventually gets, not waved through as free.
+  - **Selection effect in `errors_caught`:** a session abandoned without reflecting is never
+    scored, so the catch rate is conditional on reflecting, which selects for more engaged
+    teachers. Do not quote it as a population figure without saying so.
+- **Every write in `metrics.ts` returns whether it landed, and that is a rule, not a detail.**
+  Nothing there throws — instrumentation must never break a lesson — but swallowing the error
+  must not mean swallowing the *outcome*. Its absence bit three times during review: a failure
+  caught, logged where nobody reads, and reported upward as success, which makes any retry
+  built on top of it decoration. `scoreTranscript` returning `null` means "it failed" and is
+  distinct from `[]` meaning "nothing was planted". If you add a write, return its outcome.
+- **A Supabase auth outage silently moves sessions into the anonymous cohort.** `verifyUserId`
+  cannot distinguish "signed out" from "could not check", so if the auth endpoint is
+  unavailable a signed-in teacher's session is recorded against a device id. That understates
+  signed-in retention and inflates the anonymous figure. A non-401 response now logs
+  `token check unavailable, recording as anonymous` — grep for it before trusting any cohort
+  split, because if it appears the split is wrong for that window.
+- **user_id comes only from a token Supabase itself verified.** The browser sends an
+  `identify` frame (`{type, token, anonId}`) before `ready_to_start`; the server hands the
+  token to `GET /auth/v1/user` and takes the id from the response and from nothing else the
+  client sends. The token travels in a frame, not a query param, because Cloud Run records
+  request URLs. Remote verification over local JWKS is deliberate: once per session the round
+  trip is free, and it is the version that cannot be subtly got wrong.
+- **Writes are server-only by design.** The table grants `select` to `authenticated` and
+  nothing else — no insert/update/delete policy exists, so a browser cannot fabricate or
+  amend a metric. `supabase/tests/teach_sessions_rls.test.sql` asserts exactly that.
+- **No transcripts are stored** — but the table still holds personal data, so do not quote
+  the first half of this sentence at a privacy policy. The scorer runs in-process at teardown
+  where the transcript already is, and persists only derived counts plus the student's own
+  fabricated sentences (`traps`), which are what an end-of-session reveal would need. The
+  honest limit of the claim: `traps` is the AI's wording, not the teacher's, but it *quotes
+  claims about the teacher's subject matter*, and `topic` is the teacher's own free text. Both
+  can carry specifics from sensitive material. Lower exposure than storing speech, not zero.
+  `traps` is size-capped at 16 KB by a CHECK, matching `learn_nodes.extras` — in the database
+  rather than in `metrics.ts` because the service role bypasses RLS but not CHECK constraints,
+  so it is the one bound application code cannot talk past.
+- **Anonymous rows cannot be erased on request, and there is no retention window yet.**
+  `user_id` rows cascade when the account is deleted. An `anon_id` row is keyed only by a
+  localStorage id the server cannot resolve to a person, so an erasure request can be neither
+  located nor honoured, and the row holds `topic`. Deleting anonymous rows past some age is
+  the only workable answer; decide the window before this is switched on in production.
+- **`anon_id` is unverifiable, so the anonymous cohort is poisonable.** Nothing authenticates
+  it, and the socket is unauthenticated, so anyone can manufacture or fragment returning
+  "devices" indefinitely. Not a confidentiality problem — anonymous rows are invisible through
+  RLS — but it means the anonymous retention figure is a floor *that an outsider can inflate*,
+  not merely a floor. Rate limiting narrows it; nothing closes it. Treat signed-in retention as
+  the number worth quoting.
+- **`turns` is stored because it is the cost driver.** Live re-bills the whole context every
+  turn, so for fixed total audio the bill scales with the *number* of turns. `tokens_in` is
+  the sum of `promptTokenCount` across turns, which is the actually-billed total, not an
+  estimate. Without that column the margin cannot be explained.
+- **One row per WebSocket connection, not per lesson.** A handover at the 60-minute ceiling
+  closes the socket and the client reconnects, leaving `end_reason: 'handover'` and starting a
+  second row. Analysis must fold consecutive rows for one identity into one lesson. Thread a
+  lesson id through `ResumeToken` only if lessons routinely outlive the ceiling.
+- **Anonymous sessions count.** Teaching never required signing in, so dropping signed-out
+  sessions would undercount badly. `anon_id` is a random localStorage id, not a fingerprint:
+  cleared storage or a second device reads as a new person, so anonymous retention is a floor.
+- **`end_reason` cannot yet distinguish a deliberate finish from a dropped connection** —
+  both land as `disconnect`. Telling them apart needs an explicit end frame from the client.
+
 ## Known limitations / next steps
 
-- `/api/logs` is open unless `LOGS_KEY` is set in the environment; when it is, requests need
-  `?key=<LOGS_KEY>` (else 401). Production does not set it yet — the secret has to be created
-  and wired into `cloudbuild.yaml` first. Its ring is per-instance (with `--session-affinity` a
-  browser sticks to one instance, so it usually shows the right one); Cloud Logging is authoritative.
+- `/api/logs` **fails closed**: with no `LOGS_KEY` in the environment it returns 401 to
+  everyone, and when set, requests must carry the header `X-Poken-Logs-Key` (not a query
+  param — Cloud Run records request URLs, so a key there lands in the request log).
+  **It used to fail open**, and production sets no `LOGS_KEY` (`cloudbuild.yaml` passes only
+  `SESSION_TIMEOUT_S`, and `--set-env-vars` replaces the whole set), so until 2026-12-02 an
+  anonymous `GET /api/logs` on poken.live returned up to 500 log lines including other
+  users' lesson transcript excerpts. Fixed in code; **not yet deployed**. To use the route in
+  production, create the secret and wire it into `cloudbuild.yaml` alongside
+  `SESSION_TIMEOUT_S` in the same `--set-env-vars`/`--set-secrets` flag.
+  Lines carrying user speech now go through `logLocal()` / `origWarn()`, which reach stdout
+  (and so Cloud Logging, IAM-protected) but never enter the ring buffer the route serves.
+  Its ring is per-instance (with `--session-affinity` a browser sticks to one instance, so it
+  usually shows the right one); Cloud Logging is authoritative.
 - The `[RESUME]` digest fallback loses the model's own memory; handles are the normal path.

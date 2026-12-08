@@ -9,6 +9,9 @@ import * as types from '@google/genai';
 import { WebSocketServer, WebSocket } from 'ws';
 import { Converter } from 'opencc-js';
 import { registerLearnRoutes } from '../server/learn.js';
+import {
+  metricsEnabled, verifyUserId, startSession, heartbeat, finishSession, scoreTranscript, saveScore,
+} from '../server/metrics.js';
 import { extractFromBuffer } from '../server/materials-extract.js';
 import {
   analyzePdfWithVision,
@@ -44,6 +47,10 @@ const origWarn = console.warn.bind(console);
 console.log = (...args: any[]) => { origLog(...args); pushLog('info', ...args); };
 console.error = (...args: any[]) => { origError(...args); pushLog('error', ...args); };
 console.warn = (...args: any[]) => { origWarn(...args); pushLog('warn', ...args); };
+// Writes to stdout (so it still reaches Cloud Run logs, which are IAM-protected) but NOT
+// into logRing, which /api/logs serves over HTTP. Use it for anything that must never be
+// web-readable: user speech, secrets, tokens.
+const logLocal = (...args: any[]) => { origLog(...args); };
 
 const GOOGLE_API_KEY = (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '').trim();
 if (!GOOGLE_API_KEY) {
@@ -863,8 +870,12 @@ function buildServer(): http.Server {
     return c.json({ topics: TOPICS });
   });
 
+  // Fails CLOSED. This route used to be open whenever LOGS_KEY was unset, which is
+  // exactly production's state (cloudbuild.yaml sets no LOGS_KEY) — and logRing carries
+  // lesson transcript excerpts, so an anonymous GET returned real users' speech.
+  // The key rides in a header, never a query param: Cloud Run records request URLs.
   app.get('/api/logs', (c) => {
-    if (LOGS_KEY && c.req.query('key') !== LOGS_KEY) {
+    if (!LOGS_KEY || c.req.header('x-poken-logs-key') !== LOGS_KEY) {
       return c.json({ error: 'unauthorized' }, 401);
     }
     const since = Number(c.req.query('since')) || 0;
@@ -925,7 +936,7 @@ function buildServer(): http.Server {
       const cleanedRaw = (result.text?.trim() || text).replace(/^<<<\s*|\s*>>>$/g, '').replace(/\s+/g, ' ').trim();
       // Flash occasionally echoes the whole prompt back for very short inputs; never let that reach a bubble.
       if (cleanupLooksBroken(text, cleanedRaw)) {
-        console.warn(`[Poken] cleanup rejected (${cleanedRaw.length} chars for ${text.length} in): "${cleanedRaw.slice(0, 80)}"`);
+        origWarn(`[Poken] cleanup rejected (${cleanedRaw.length} chars for ${text.length} in): "${cleanedRaw.slice(0, 80)}"`);
         return c.json({ cleaned: text });
       }
       const cleaned = enforceTranscriptLanguage(cleanedRaw, language);
@@ -964,7 +975,9 @@ function buildServer(): http.Server {
     const model      = video ? VIDEO_MODEL : AUDIO_MODEL;
     const connectedAt = Date.now();
 
-    console.log('[Poken] New connection | topic:', topic, '| persona:', persona, '| language:', language, '| video:', video);
+    // topic is learner free text ("revising my chemo protocol for finals") — stdout only.
+    // It still reaches Cloud Run request logs via the query string; see NOTES.md.
+    logLocal('[Poken] New connection | topic:', topic, '| persona:', persona, '| language:', language, '| video:', video);
 
     // ── Per-connection state ───────────────────────────────────────────────
     const sessionLog: SessionEntry[] = [];
@@ -1021,6 +1034,28 @@ function buildServer(): http.Server {
       return Math.round(tokenEstimate.audioSec * 32 + tokenEstimate.textChars / 4 + tokenEstimate.frames * 258);
     }
 
+    // ── Session instrumentation (server/metrics.ts) ──────────────────────────
+    // Best-effort throughout. Nothing here is awaited on the lesson's critical path: a slow
+    // or down Supabase must never delay or drop a session.
+    let metricsRow: Promise<string | null> | null = null;   // set once, at first session open
+    let identity: Promise<{ userId: string | null; anonId: string | null }> | null = null;
+    let turnCount = 0;
+    // Real counts from the Live API's usageMetadata, not estimates. Summing promptTokenCount
+    // per turn is what we want: Live re-bills the whole context each turn, so the sum IS the
+    // billed total, and that is the number the cost column has to reflect.
+    const usage = { in: 0, out: 0 };
+    let metricsScored = false;   // the scorer runs once, wherever it gets there first
+    // Everything about the session that is known continuously. Shared by the heartbeat and
+    // the close-out so the two can never disagree about how a figure is derived.
+    const progressNow = () => ({
+      durationS: (Date.now() - connectedAt) / 1000,
+      turns:     turnCount,
+      audioInS:  tokenEstimate.audioSec,
+      audioOutS: usage.out / 25,   // not tracked directly; Google's ~25 audio tokens/sec
+      tokensIn:  usage.in,
+      tokensOut: usage.out,
+    });
+
     // Session ref
     let session: LiveSession | null = null;
     const sessionOpenedAt = new Map<string, number>();
@@ -1064,8 +1099,22 @@ function buildServer(): http.Server {
     }
 
     // Keep the connection alive through HTTP/1.1 proxies that drop idle sockets.
+    // Also carries the metrics heartbeat, every 4th tick (~100s) — the row is written while
+    // the socket is open and CPU is therefore allocated, which is the only way these numbers
+    // can be trusted. See server/metrics.ts:heartbeat. Riding the existing timer rather than
+    // adding one keeps the lifecycle to a single clearInterval in teardown.
+    let pingTicks = 0;
     const pingTimer = setInterval(() => {
       try { if (socket.readyState === WebSocket.OPEN) socket.ping(); } catch (_) {}
+      // First tick (25s) then every 4th (~100s). The early one is not symmetry: without it
+      // nothing under 100s ever heartbeats, so the derived figures for the SHORTEST sessions
+      // would depend entirely on the post-close write this whole design exists to avoid
+      // depending on. Short sessions are the abandonment signal, so losing their figures
+      // biases what survives toward long engaged ones — the same direction as the
+      // reflection-scoring bias below, and the two would compound.
+      if (metricsRow && (++pingTicks === 1 || pingTicks % 4 === 0)) {
+        metricsRow.then(id => heartbeat(id, progressNow())).catch(() => {});
+      }
     }, 25_000);
 
     // ── Handover ───────────────────────────────────────────────────────────
@@ -1305,7 +1354,7 @@ function buildServer(): http.Server {
       teacherTranscriptBuf = '';
       droppedRaw = '';
       if (!text) return;
-      console.log(`[Poken][SpeechEnd] Teacher said: "${text.slice(0, 200)}"`);
+      logLocal(`[Poken][SpeechEnd] Teacher said: "${text.slice(0, 200)}"`);
       console.log(`[Poken][Tokens] est≈${estimatedTokens()} (audio ${tokenEstimate.audioSec.toFixed(1)}s, text ${tokenEstimate.textChars} chars, frames ${tokenEstimate.frames}) | handles=${resumeHandles.size}`);
 
       sessionLog.push({ role: 'teacher', name: 'Teacher', text, time: Date.now() });
@@ -1317,7 +1366,7 @@ function buildServer(): http.Server {
       pushSessionState();
 
       if (isVisionRefreshRequest(text)) {
-        console.log('[Poken] Vision refresh requested via speech:', text.slice(0, 80));
+        logLocal('[Poken] Vision refresh requested via speech:', text.slice(0, 80));
         sendJson({ type: 'request_screenshot' });
       }
 
@@ -1437,7 +1486,7 @@ function buildServer(): http.Server {
       try {
         sess = await connectLive('solo', (h) => liveConfig('Zephyr', instruction, h), {
           onopen: () => {
-            console.log(`[Poken] Live session opened${resumeHandles.has('solo') ? ' (resumed)' : ''}, topic:`, topic);
+            logLocal(`[Poken] Live session opened${resumeHandles.has('solo') ? ' (resumed)' : ''}, topic:`, topic);
             sendDebug('info', `Gemini Live session opened${resumeHandles.has('solo') ? ' (resumed)' : ''}`);
             sessionStartedAt = Date.now();
             if (rejoining) {
@@ -1452,6 +1501,10 @@ function buildServer(): http.Server {
           },
           onmessage: (message: types.LiveServerMessage) => {
             handleSessionMeta('solo', message);
+            if (message.usageMetadata) {
+              usage.in  += message.usageMetadata.promptTokenCount   ?? 0;
+              usage.out += message.usageMetadata.responseTokenCount ?? 0;
+            }
             if (message.serverContent?.inputTranscription?.text) {
               ingestTeacherTranscript(message.serverContent.inputTranscription.text);
             }
@@ -1468,6 +1521,7 @@ function buildServer(): http.Server {
               }
             }
             if (message.serverContent?.turnComplete) {
+              turnCount += 1;   // the cost driver: Live re-bills the context on every turn
               sendJson({ type: 'turn_complete' });
               const full = studentTranscriptBuf.trim();
               studentTranscriptBuf = '';
@@ -1487,6 +1541,16 @@ function buildServer(): http.Server {
         });
         session = sess;
         sessionReady = true;
+        // One row per CLIENT session, not per Live session: a handover reopens Gemini in
+        // place and lands here again, so the guard keeps the same row for the whole lesson.
+        // Deliberately not awaited — the insert races the lesson and the lesson wins.
+        if (metricsEnabled && !metricsRow) {
+          metricsRow = (async () => {
+            const who = identity ? await identity : { userId: null, anonId: null };
+            return startSession({ ...who, topic, persona, language });
+          })();
+          metricsRow.catch(() => {});   // never an unhandled rejection
+        }
         // Audio held during a swap goes out once the new session's blackout window lifts.
         if (blackoutBuffer.length && !blackoutFlushTimer) blackoutFlushTimer = setTimeout(flushBlackout, AUDIO_BLACKOUT_MS);
       } catch (e: any) {
@@ -1504,6 +1568,23 @@ function buildServer(): http.Server {
         if (isBinary) return;
         let parsed: any;
         try { parsed = JSON.parse(data.toString()); } catch (_) { return; }
+        // Identity, for instrumentation only — it gates nothing. The access token is handed
+        // to Supabase to verify (server/metrics.ts); it is never decoded here, and user_id
+        // comes from nothing else the client sends. anonId is a localStorage device id, used
+        // only when there is no signed-in user. This arrives as a frame rather than a query
+        // param for the same reason materials_text does: Cloud Run records request URLs.
+        if (parsed.type === 'identify') {
+          // First frame wins. Without this guard every repeat fires a fresh
+          // GET /auth/v1/user, and one socket can send thousands before ready_to_start.
+          // Supabase rate-limits auth PER PROJECT, so saturating it stops real users
+          // signing in — an unauthenticated socket denying service to the authenticated
+          // part of the app. The cost is not our CPU.
+          if (identity) return;
+          const token  = typeof parsed.token === 'string' ? parsed.token : undefined;
+          const anonId = typeof parsed.anonId === 'string' ? parsed.anonId.slice(0, 64) : null;
+          identity = verifyUserId(token).then(userId => ({ userId, anonId }));
+          return;
+        }
         if (parsed.type === 'materials_text' && typeof parsed.text === 'string') {
           materials = parsed.text.slice(0, MAX_MATERIALS_CHARS * 2);
           return;
@@ -1577,6 +1658,39 @@ function buildServer(): http.Server {
           if (reflectionRequested) return;
           reflectionRequested = true;
           generateReflection(ai, topic, sessionLog, language, learnIndex, seedQuestion).then(reflData => { sendJson({ type: 'reflection', data: reflData }); });
+          // Score here rather than at teardown. This runs while the socket is open, so CPU
+          // is allocated and the write actually lands; at teardown it may be throttled away.
+          // The timing is also right on its own terms — the score IS what an end-of-session
+          // reveal shows, and the teacher is sitting reading the reflection while it runs.
+          // Caveat for whoever reads the catch rate: a session abandoned without reflecting
+          // is never scored, so errors_caught is conditional on reflecting, which selects for
+          // more engaged teachers. Compare `scored_at is not null` against row count.
+          if (metricsEnabled && !metricsScored) {
+            metricsScored = true;
+            void (async () => {
+              try {
+                const id = metricsRow ? await metricsRow : null;
+                if (!id) return;
+                const transcript = sessionLog.map(e => ({ role: e.role, text: e.text }));
+                const traps = await scoreTranscript(ai, transcript);
+                // null is "the scorer failed", distinct from [] meaning "nothing planted".
+                // It is also how a failure actually arrives: scoreTranscript catches its own
+                // errors and returns null, so the catch below almost never fires. Hand the
+                // attempt back to the backstop rather than letting the flag swallow it.
+                if (traps === null) { metricsScored = false; return; }
+                // And the write itself can be refused — a grant change, a CHECK violation,
+                // a transient 5xx — which would leave scored_at null, i.e. indistinguishable
+                // from "nothing was planted". Hand it back to the backstop in that case too.
+                if (!(await saveScore(id, traps))) metricsScored = false;
+              } catch (e: any) {
+                // Hand it back to the backstop. The flag is set BEFORE the await to win the
+                // race against teardown, so without this reset a transient model failure
+                // means no score at all rather than one more attempt.
+                metricsScored = false;
+                console.warn('[Poken][Metrics] scoring at reflection failed:', e?.message);
+              }
+            })();
+          }
           return;
         case 'text_input':
           if (typeof msg.text === 'string' && msg.text.trim()) onTextInput(msg.text.trim());
@@ -1637,6 +1751,42 @@ function buildServer(): http.Server {
       sendDebug('error', `Server message handler error: ${err?.message ?? err}`);
     } });
 
+    // Close the metrics row out and kick off scoring. Fire-and-forget: teardown must not wait.
+    //
+    // ponytail: one row per WebSocket CONNECTION, not per lesson. A handover (the 60-minute
+    // Cloud Run ceiling) closes the socket and the client reconnects, so a lesson that runs
+    // past the ceiling leaves a row with end_reason 'handover' and starts another. Analysis
+    // has to fold consecutive rows for one identity into one lesson. If lessons routinely
+    // outlive the ceiling, thread a lesson id through ResumeToken — but they should not,
+    // since the entire cost argument is that sessions want to be short.
+    let metricsClosed = false;
+    function closeOutMetrics() {
+      if (!metricsRow || metricsClosed) return;
+      metricsClosed = true;
+      const row        = metricsRow;
+      const transcript = sessionLog.map(e => ({ role: e.role, text: e.text }));
+      // Snapshot now, synchronously: by the time the async body runs, the socket is gone.
+      const progress   = progressNow();
+      const endReason  = handoverStarted ? 'handover' as const : 'disconnect' as const;
+      void (async () => {
+        try {
+          const id = await row;
+          if (!id) return;
+          await finishSession(id, { ...progress, endReason });
+          // Backstop only. The heartbeat has already written every figure above, and the
+          // reflection handler has usually already scored, so all this normally adds is
+          // `ended_at` and `end_reason`. If it is throttled away, `coalesce(ended_at,
+          // last_seen_at)` still gives the session end — only the end *reason* is lost.
+          if (!metricsScored) {
+            metricsScored = true;
+            await saveScore(id, await scoreTranscript(ai, transcript));
+          }
+        } catch (e: any) {
+          console.warn('[Poken][Metrics] close-out failed:', e?.message);
+        }
+      })();
+    }
+
     function teardown() {
       tearingDown = true;
       clearTimeout(handoverTimer);
@@ -1644,6 +1794,7 @@ function buildServer(): http.Server {
       if (blackoutFlushTimer) { clearTimeout(blackoutFlushTimer); blackoutFlushTimer = null; }
       if (speechEndSettleTimer) { clearTimeout(speechEndSettleTimer); speechEndSettleTimer = null; }
       try { session?.close(); } catch (_) {}
+      closeOutMetrics();
     }
 
     socket.on('close', () => {

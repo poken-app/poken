@@ -2360,6 +2360,27 @@ const STALE_SOCKET_OK = new Set(["audio", "transcript", "teacher_transcript", "t
  * in-session (mic already running) nothing on screen is reset; after a tab reload
  * the session screen and hardware start fresh just like a new session.
  */
+/**
+ * A random per-browser id, so sessions from signed-out teachers can still be counted.
+ * Teaching never requires signing in, so without this most sessions would be unattributable.
+ * Deliberately a random id in localStorage and not a fingerprint: cleared storage or a second
+ * device reads as a new person, which makes anonymous retention a floor, not a measurement.
+ * Returns null where storage is unavailable (private mode) — the session is then uncounted,
+ * which is the right trade against failing a lesson.
+ */
+function pokenDeviceId() {
+  try {
+    let id = localStorage.getItem("poken_device_id");
+    if (!id) {
+      id = (crypto.randomUUID?.() || String(Math.random()).slice(2) + Date.now().toString(36));
+      localStorage.setItem("poken_device_id", id);
+    }
+    return id;
+  } catch (_) {
+    return null;
+  }
+}
+
 async function connect(opts = {}) {
   const resuming = !!(opts.resume && resumeToken);
   // In-session handover: the session screen is already up, so nothing on it is reset.
@@ -2414,6 +2435,15 @@ async function connect(opts = {}) {
     debugLog('info', resuming ? 'WebSocket reconnected — resuming session' : 'WebSocket connected to server');
     setStatus(resuming ? "Resuming session…" : "Preparing session…", "connected");
     try {
+      // Identity for session instrumentation only — it gates nothing, and a signed-out
+      // teacher is counted by device id instead. Sent on the resume path too, since each
+      // connection writes its own row. Goes over the socket rather than the URL for the same
+      // reason the notes do: URLs are logged. Must precede ready_to_start.
+      sock.send(JSON.stringify({
+        type: "identify",
+        token: (await window.pokenAuth?.accessToken?.()) || null,
+        anonId: pokenDeviceId(),
+      }));
       if (resuming) {
         // The analyzed materials ride along so the new invocation never re-runs vision.
         sock.send(JSON.stringify({ type: "resume", token: resumeToken, materialsContext }));

@@ -61,6 +61,22 @@
     };
   }
 
+  // The raw access token. Exposed for exactly one caller: the teach socket, which hands it
+  // to the server so Supabase can confirm whose session this is (server/metrics.ts). The
+  // server verifies it and never decodes it. getSession() reads the cached session and only
+  // touches the network when the token actually needs refreshing.
+  async function accessToken() {
+    try {
+      const sb = await client();
+      const { data, error } = await sb.auth.getSession();
+      if (error) throw error;
+      return data?.session?.access_token || null;
+    } catch (err) {
+      warn("accessToken failed", err);
+      return null;
+    }
+  }
+
   async function currentUser() {
     try {
       const sb = await client();
@@ -207,7 +223,7 @@
   if (hasAuthCallback()) handleAuthCallback();
 
   window.pokenAuth = {
-    client, onAuthReset, currentUser, onAuthChange,
+    client, onAuthReset, currentUser, onAuthChange, accessToken,
     signIn, signOut, writeReturn, takeReturn,
   };
 })();
