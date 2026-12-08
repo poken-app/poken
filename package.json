@@ -7,7 +7,8 @@
   "scripts": {
     "dev": "tsx --watch --env-file=.env main.ts",
     "start": "tsx main.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "verify": "npm run typecheck && node --check public/app.js && node --check public/learn.js && node --check public/auth.js && node scripts/test-auth-return.mjs && node scripts/test-open-questions.mjs && node --env-file=scripts/test-env.txt --import tsx scripts/test-language.ts && node --env-file=scripts/test-env.txt --import tsx scripts/test-reflection.ts"
   },
   "dependencies": {
     "@google/genai": "^1.30.0",
