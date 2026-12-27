@@ -19,6 +19,5 @@ deploy: by hand, never from an agent: gcloud builds submit --config cloudbuild.y
 - Never put Google OAuth secrets or API keys in the repo.
 
 ## Rules
-- Before editing a file over 800 lines, split out the part you are changing into its own module (behaviour unchanged, verify passes), then make the change.
 - Record standing decisions in docs/DECISIONS.md when they are made.
 - Never deploy and never call live Gemini or Supabase from an agent session.
