@@ -711,6 +711,15 @@ const checks = {
     c.auth({ id: 'u' }); await wait(60);
     assert.equal(tries, 3);
   },
+  'Learn: an explanation still being written is not stashed as a finished one': async () => {
+    const b = browser(), c = b.ctx;
+    c.pokenStore = { onAuthChange: cb => { c.auth = cb; }, listTopics: async () => [] };
+    c.fetch = async () => new Response(new ReadableStream({ start: s => s.enqueue(new TextEncoder().encode('data: {"text":"HALF"}\n\n')) }));
+    b.load('learn.js'); c.auth(null);
+    b.el('learnTopic').value = 'Cells'; b.el('learnForm').fire('submit'); await wait(30);
+    c.pokenStashForSignIn();
+    assert.doesNotMatch(c.sessionStorage.getItem('poken_learn_stash'), /HALF/);
+  },
   'Learn: a saved topic that loads late does not replace a new explanation': async () => {
     const b = browser(), c = b.ctx; let releaseTree, releaseStream, explains = 0;
     c.pokenStore = { onAuthChange: cb => { c.auth = cb; }, listTopics: async () => [{ id: 't1', title: 'Old', language: 'English', updated_at: new Date().toISOString() }],

@@ -1460,7 +1460,8 @@
 
   function stashTree() {
     // Only the tree's contents; app.js decides which screen the return from Google opens.
-    const rows = [...nodes].sort((a, b) => a.seq - b.seq).map(n => ({
+    // Not one still being written: it would come back looking finished, and be saved that way.
+    const rows = nodes.filter(n => !n.streaming).sort((a, b) => a.seq - b.seq).map(n => ({
       id: n.id, parent_id: n.parentId, kind: n.kind, label: n.label, question: n.question,
       after_block: n.afterBlock, body: n.text, created_at: n.createdAt,
       extras: extrasOf(n), mastery: n.mastery,
