@@ -194,7 +194,7 @@
     // A question still open is not saved twice: a seeded one that went unanswered comes back here.
     // Only sentence punctuation is ignored: C++ and C, or x > 0 and x < 0, are different questions.
     const key = (t) => String(t).toLowerCase().replace(/[.,;:?](?=\s|$)|["'“”‘’«»。，、？！；：؟،।…]/gu, " ").replace(/\s+/g, " ").trim();
-    const open = await s.listOpenQuestions() || [];
+    const open = await s.listOpenQuestions() || await s.listOpenQuestions() || [];   // a failed read would save every question twice
     const have = new Set(open.filter(q => q.topicTitle === topic.title.trim()).map(q => key(q.question)));
     const withIds = list.filter(q => !have.has(key(q.question)) && have.add(key(q.question)))
       .map(q => ({ id: crypto.randomUUID(), question: q.question, reason: q.reason }));

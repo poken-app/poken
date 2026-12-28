@@ -760,6 +760,16 @@ const checks = {
     down = false; await wait(80);
     assert.deepEqual(saved, ['Why?']);
   },
+  'one failed read of the open questions does not save them twice': async () => {
+    const b = browser(), c = b.ctx, saved = []; let auth, reads = 0;
+    const row = { id: 'q0', topic_id: 't', topic_title: 'Cells', question: 'Why?', reason: 'wrong', created_at: '2026-01-01' };
+    const query = { select: () => query, order: () => query, limit: () => query, is: () => query, upsert: async rows => { saved.push(...rows.map(r => r.question)); return {}; }, then: ok => ok(reads++ ? { data: [row] } : { error: new Error('offline') }) };
+    c.crypto = { randomUUID: () => 'q1' };
+    c.pokenAuth = { client: async () => ({ auth: { getSession: async () => ({ data: { session: { user: { id: 'u' } } } }) }, from: () => query }), onAuthReset() {}, onAuthChange: cb => { auth = cb; } };
+    b.load('learn-store.js'); b.load('open-questions.js'); auth({ id: 'u' });
+    await c.pokenSaveOpenQuestions({ title: 'Cells' }, { openQuestions: [{ question: 'Why?', reason: 'wrong' }, { question: 'How?', reason: 'wrong' }] });
+    assert.deepEqual(saved, ['How?']);
+  },
   'open questions that failed to load are not reported as none': async () => {
     const b = browser(), c = b.ctx; let auth;
     const query = { select: () => query, order: () => query, limit: () => query, is: () => query, then: (ok, no) => Promise.resolve({ error: new Error('offline') }).then(ok, no) };
