@@ -160,6 +160,28 @@ const checks = {
       assert.ok(!spinner(p));
     }
   },
+  'End in mid-sentence during a reconnect keeps that sentence': async () => {
+    const p = await lesson();
+    p.type('midsentence lesson'); await until('token', () => p.run('!!resumeToken'));
+    p.run('beginTeacherTurn(); wsSend(new Int16Array(2048).buffer); beginClientHandover(null, "test"); wsSend(new Int16Array(2048).buffer)');
+    const n = live.length;
+    await p.el('stopBtn').click();
+    await until('new Gemini session', () => live[n]);
+    await until('the audio', () => live[n].got.some(m => m.realtimeInput?.audio)); await wait(500); // Gemini takes a moment
+    live[n].say({ inputTranscription: { text: 'finalwords' } });
+    await until('reflection', () => got(p, 'reflection').length);
+    assert.ok(reflectionPrompt('midsentence').includes('finalwords'));
+  },
+  'a full reconnect queue drops old audio, never a message': async () => {
+    const p = await lesson();
+    p.type('queue lesson'); await until('token', () => p.run('!!resumeToken'));
+    p.run('beginClientHandover(null, "test")');
+    p.type('keepthis');
+    p.run('for (let i = 0; i < 500; i++) wsSend(new Int16Array(8).buffer)');
+    assert.equal(p.run('handoverQueue.length'), 400);
+    await until('the message', () => JSON.stringify(live.at(-1).got).includes('keepthis'));
+    p.run('disconnect(true)');
+  },
   'a drop, or a handover, while the reflection is written': async () => {
     const p = await lesson();
     p.type('dropped later'); await until('token', () => p.run('!!resumeToken'));

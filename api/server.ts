@@ -1637,7 +1637,10 @@ function buildServer(): http.Server {
     socket.on('message', (data: Buffer, isBinary: boolean) => { try {
       if (isBinary) {
         // Small chunks count as 2 KB, so the limit also bounds how many there are.
-        if (sessionReady && data.length <= MAX_AUDIO_BYTES && allow(`audio:${id}`, AUDIO_BYTES_PER_MIN, 60_000, Math.max(data.length, 2048))) onTeacherAudio(data);
+        if (sessionReady && data.length <= MAX_AUDIO_BYTES && allow(`audio:${id}`, AUDIO_BYTES_PER_MIN, 60_000, Math.max(data.length, 2048))) {
+          teacherSpeaking = true; // after a reconnect the speech_start went to the old connection
+          onTeacherAudio(data);
+        }
         return;
       }
       if (!allow(`message:${id}`, MESSAGES_PER_MIN)) return socket.close(1008, 'too many messages');
@@ -1723,7 +1726,8 @@ function buildServer(): http.Server {
             // End often comes right after the last sentence, whose transcript is still on its way.
             if (teacherSpeaking) closeTeacherTurn();
             else if (!speechEndSettleTimer && !teacherTranscriptBuf) return;
-            await new Promise(r => setTimeout(r, SPEECH_END_SETTLE_MS));
+            const blackoutLeft = Math.max(0, AUDIO_BLACKOUT_MS - (Date.now() - sessionStartedAt)); // speech still held back
+            await new Promise(r => setTimeout(r, SPEECH_END_SETTLE_MS + blackoutLeft));
           })().then(() => {
             if (tearingDown) return;
             if (speechEndSettleTimer) { clearTimeout(speechEndSettleTimer); speechEndSettleTimer = null; }

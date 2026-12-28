@@ -208,7 +208,8 @@ function wsOpen() {
 function wsSend(payload) {
   if (handoverInProgress) {
     handoverQueue.push(payload);
-    if (handoverQueue.length > HANDOVER_QUEUE_MAX) handoverQueue.shift();
+    // Full: drop the oldest audio, never a message.
+    if (handoverQueue.length > HANDOVER_QUEUE_MAX) handoverQueue.splice(Math.max(0, handoverQueue.findIndex(f => typeof f !== "string")), 1);
   } else if (wsOpen()) { try { ws.send(payload); } catch (_) {} }
 }
 
