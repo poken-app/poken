@@ -22,5 +22,10 @@ Append decisions here as they are made (date, decision, why).
   Those sites answer with their own menus, and the teacher was told the student had read the page.
 - 2026-12-28: **A switch to English needs a sentence of its own.** Terms and phrases inside a Chinese, Arabic or Hindi
   sentence never switch the lesson: a wrong switch hides what the teacher says, a late one costs a sentence.
+  Going back to a language the lesson had before takes only ten letters of it.
+- 2026-12-28: **"Delete all" deletes the topics on screen, never more.** The list stops at 50. A version that went on to
+  the older ones deleted topics of another account and topics started meanwhile, whatever guard was added.
+- 2026-12-28: **The desktop-only screen is for devices that never had room for the app.** A tablet made small by split
+  screen keeps it, or Mute and End would be hidden while the mic and camera are on.
 - 2026-12-28: **No code for pages opened before a deploy.** After a deploy or a rollback, reload open tabs: an old page
   cannot upload in Learn or send files over about 780 KB to the new server.
