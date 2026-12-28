@@ -438,6 +438,7 @@ let idleCountdownSec = IDLE_COUNTDOWN_SEC;
 const fileDropZone = document.getElementById("fileDropZone");
 const fileInput    = document.getElementById("fileInput");
 let uploadedFiles  = []; // { name, mimeType, base64, size }
+let filesReading   = 0;  // calls to processFiles still waiting for a file
 
 // Panel resizing and toggles
 const TRANSCRIPT_DEFAULT_WIDTH = 300;
@@ -659,8 +660,9 @@ if (customTopic) {
 
 function updateStartButton() {
   const hasTopic = !!customTopic?.value.trim();
-  startBtn.disabled = !hasTopic;
-  startBtn.textContent = hasTopic ? "Start teaching" : "Enter a topic";
+  // A file kept in iCloud is fetched as it is read: a lesson started meanwhile would go without it.
+  startBtn.disabled = !hasTopic || filesReading > 0;
+  startBtn.textContent = filesReading > 0 ? "Reading your files\u2026" : hasTopic ? "Start teaching" : "Enter a topic";
 }
 
 function getSelectedTopic() {
@@ -700,7 +702,8 @@ function readFileBase64(file) {
   return new Promise((resolve) => {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result.split(",")[1] || "");
-    reader.onerror = () => resolve("");
+    reader.onerror = reader.onabort = () => resolve("");
+    setTimeout(() => reader.abort(), 120_000);   // Start waits for it
     reader.readAsDataURL(file);
   });
 }
@@ -782,16 +785,21 @@ function renderFileList(problem = "") {
 }
 
 async function processFiles(files) {
+  const list = uploadedFiles; // a new lesson or topic replaces it, and a late read is not for that one
   let problem = "";
+  filesReading++;
+  updateStartButton();
   for (const file of files) {
     if (uploadedFiles.some(f => f.name === file.name && f.size === file.size)) continue;
     const mimeType = EXT_MIME_TYPES[fileExt(file.name)] || file.type;
     const why = fileProblem(file, mimeType, uploadedFiles);
     if (why) { problem ||= why; continue; }
     const base64 = await readFileBase64(file);
-    if (base64) uploadedFiles.push({ name: file.name, mimeType, base64, size: file.size });
+    if (base64) list.push({ name: file.name, mimeType, base64, size: file.size });
     else problem ||= `Couldn't read "${file.name}".`;
   }
+  filesReading--;
+  updateStartButton();
   renderFileList(problem);
 }
 
@@ -1834,7 +1842,9 @@ async function sendSessionMaterialFile(file) {
   const mimeType = (SESSION_EXT_MIME.has(ext) && EXT_MIME_TYPES[ext]) || file.type || "application/octet-stream";
   // The server counts files across the lesson and answers for the count and total limits.
   const problem = fileProblem(file, mimeType);
+  const lesson = mediaGeneration;
   const base64 = problem ? "" : await readFileBase64(file);
+  if (lesson !== mediaGeneration || awaitingReflection) return; // the lesson it was for is over
   if (!base64) {
     showProblem(problem || `Couldn't read "${file.name}".`);
     return;
@@ -2839,7 +2849,6 @@ function disconnect(keepScreen = false) {
   muteBtn.innerHTML = '<span class="icon">&#x1F3A4;</span> Mute';
   muteBtn.classList.remove("muted");
   if (coachingFadeTimer) { clearTimeout(coachingFadeTimer); coachingFadeTimer = null; }
-  teacherSpeechEnded = false;
   currentTeacherEntry = null;
   currentStudentEntry = null;
   lastTeacherFinalizedAt = 0;

@@ -277,6 +277,19 @@ const checks = {
     await wait(800);
     p.run('disconnect(true)');
   },
+  'a file still being read holds back Start, and does not follow into another lesson': async () => {
+    const p = await lesson();
+    p.run('disconnect(true); customTopic.value = "cells"; uploadedFiles = []');
+    p.ctx.slow = { name: 'slow.txt', type: 'text/plain', size: 9 };
+    p.run('readFileBase64 = () => new Promise(r => { globalThis.done = () => r("YQ=="); }); URL.createObjectURL = () => "blob:x"');
+    const setup = p.run('processFiles([slow])');
+    assert.equal(p.run('startBtn.disabled'), true);
+    p.run('done()'); await setup;
+    assert.equal(p.run('startBtn.disabled'), false);
+    const shared = p.run('sendSessionMaterialFile(slow)');
+    p.run('disconnect(true); done()'); await shared;
+    assert.equal(p.run('sessionDocs.length'), 0);
+  },
   'a handover waits for the sentence to end': async () => {
     const p = await lesson();
     p.type('pausetest');
@@ -743,6 +756,19 @@ const checks = {
     await p.run('sendSessionMaterialFile(csv)'); assert.equal(p.run('sessionDocs[0]?.mimeType'), 'text/csv');
     assert.match(p.run('shown'), /^text\/plain/, 'a browser would download a CSV instead of showing it');
     p.run('disconnect(true)');
+  },
+  'a question closed with the × stays closed when an older list arrives': async () => {
+    const b = browser(), c = b.ctx, held = [];
+    const rows = [{ id: 'q1', topicTitle: 'Cells', question: 'first?' }, { id: 'q2', topicTitle: 'Cells', question: 'second?' }];
+    c.pokenAuth = { onAuthChange: cb => { c.auth = cb; } };
+    c.pokenStore = { listOpenQuestions: () => new Promise(done => held.push(done)), closeOpenQuestion: async () => true };
+    b.load('open-questions.js'); c.auth({ id: 'u' });
+    b.el('openQuestionsLink').fire('click'); held[0](rows); await wait(5);
+    b.el('openQuestionsLink').fire('click'); // the list is read again, slowly
+    const items = () => b.el('questionsList').children[0].children.slice(1);
+    await items()[0].children[1].children[2].click();
+    held[1](rows); await wait(5);
+    assert.equal(items().length, 1);
   },
   'setup tips keep rotating after a lesson': async () => {
     const b = browser(); b.load('app.js'); b.el('ambientCanvas').parentElement = b.el('p');

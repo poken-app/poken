@@ -63,12 +63,13 @@
   }
 
   let loads = 0;
+  const dismissed = new Set();   // a list asked for before the × landed still holds them
   async function load() {
     const s = store(), run = ++loads;
     if (!s || !user) { rows = []; render(); return; }
     const list = await s.listOpenQuestions();
     if (run !== loads) return;   // loaded again since, maybe for another account
-    rows = list || [];
+    rows = (list || []).filter(r => !dismissed.has(r.id));
     render();
     if (!list) listEl.replaceChildren(el("div", "q-empty", "Couldn't load your questions. Check your connection and try again."));
   }
@@ -134,9 +135,10 @@
 
   async function closeIt(q) {
     const s = store();
+    dismissed.add(q.id);
     rows = rows.filter(r => r.id !== q.id);   // at once, before the network answers
     render();
-    if (s && !(await s.closeOpenQuestion(q.id))) load();   // it is still open: show it again
+    if (s && !(await s.closeOpenQuestion(q.id))) { dismissed.delete(q.id); load(); }   // it is still open: show it again
   }
 
   // Read about it in Learn Mode, at the paragraph most likely to answer it. The question stays open.
