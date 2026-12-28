@@ -444,10 +444,21 @@ const checks = {
     await wait(50);
     assert.match(p.el('sessionToast').textContent, /can't read "budget\.xlsx"/);
     // Every other problem too: a second one joins it, good news waits, and does not hide it early.
-    p.run('showProblem("Not sent."); showProblem("Not sent."); showSessionToast("Switched to Hindi", "success"); hideSessionToastIn(20)');
+    p.run('showProblem("Not sent."); showProblem("Not sent."); showSessionToast("Switched to Hindi", "success")');
+    p.run('sessionToast.classList.add("visible"); showSessionToast("Switched to Hindi", "success"); hideSessionToastIn(20)');
     await wait(60);
+    assert.ok(p.run('sessionToast.classList.contains("visible")'));   // the stub keeps classList apart from className
     assert.match(p.el('sessionToast').textContent, /budget\.xlsx.*[^.]\. Not sent\.$/);
-    assert.ok(p.el('sessionToast').className.includes('visible'));
+    // A file that failed without a reason is said at once, though another is still being read.
+    p.run('materialAnalysesInFlight = 2');
+    p.sockets[0].emit('message', Buffer.from(JSON.stringify({ type: 'material_processed', filename: 'broken.pdf', failed: true })), false);
+    await until('the message', () => /Couldn't read "broken\.pdf"/.test(p.el('sessionToast').textContent));
+    // Sending a line goes back to following the transcript, and so does a new lesson.
+    p.run("followTranscript = false; transcriptBody.scrollHeight = 900");
+    p.el('chatInput').value = 'cells'; p.run('sendChatMessage()');
+    assert.ok(p.run('followTranscript && transcriptBody.scrollTop === 900'));
+    p.run("followTranscript = false; disconnect(true); connect()");
+    assert.ok(p.run('followTranscript'));
     p.run('hideSessionToast(); showSessionToast("Switched to Hindi", "success")');
     assert.equal(p.el('sessionToast').textContent, 'Switched to Hindi');
     p.run('disconnect(true)');

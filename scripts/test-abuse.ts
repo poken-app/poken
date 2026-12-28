@@ -61,7 +61,7 @@ console.log = console.warn = console.error = () => {}; // quiet; the server's wr
 
 const server = (await import('../api/server.js')).default;
 const { pdfTextLayer } = await import('../server/materials-extract.js');
-const { readPdf } = await import('../server/materials-vision.js');
+const { readPdf, isBusy } = await import('../server/materials-vision.js');
 await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
 const port = (server.address() as any).port;
 const H = `http://127.0.0.1:${port}`, OK = 'http://localhost:8000';
@@ -394,6 +394,11 @@ const checks: [string, () => Promise<void>][] = [
     share(z, 'a.png', Buffer.from([1, 2, 3]), 'image/png'); await until('processed', () => z.of('material_processed').length);
     assert.match(z.of('material_processed')[0].reason, /again in a minute/);
     z.ws.close();
+    // Shared before the lesson started: the same words.
+    const { c: y } = await lesson({}, c => share(c, 'early.png', Buffer.from([1, 2, 3]), 'image/png'));
+    assert.match(await notice(y, 'a busy Gemini'), /again in a minute/);
+    y.ws.close();
+    assert.ok(isBusy({ status: 500 }) && !isBusy({ status: 400 }));
     httpReply = () => ''; // no answer at all: the connection drops
     assert.equal((await to('/api/learn/material', new Uint8Array([1, 2, 3]), 'image/png')).status, 503);
     httpReply = undefined; fileReply = was;
