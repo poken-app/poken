@@ -567,8 +567,11 @@
   async function persist(node) {
     const s = store();
     if (!s || !user || !byId(node.id) || !worthSaving(node)) return;
-    if (!topicReady) startSavedTopic();
+    const fresh = !topicReady;
+    if (fresh) startSavedTopic();
     const tid = await topicReady;
+    // Left before any of it was saved: the topic just made would be listed and open as a blank page.
+    if (fresh && tid && tid !== topicId) return s.deleteTopic?.(tid);
     // Earlier failures go first: a branch is refused until its parent is in.
     for (const n of nodes.filter(n => n === node || (!n.saved && !n.streaming && worthSaving(n)))) {
       if (!tid || tid !== topicId) return;               // not saved, or the tree was switched
@@ -1322,6 +1325,11 @@
     // the user on an empty screen.
     const t = String(topicTitle || "").trim();
     if (!t) return false;
+    // A lesson started from setup links to no topic, though one of that name may be saved: that one, not a twin.
+    const same = (await store()?.listTopics?.())?.find(x => x.title.trim().toLowerCase() === t.toLowerCase() && (!language || x.language === language));
+    if (moves !== at || user?.id !== who) return true;
+    if (same && (same.id === topicId || await openTopic(same.id) !== false) && nodes.length) return true;   // an empty one is no answer
+    if (user?.id !== who) return true;
     topicEl.value = t;
     if (hasUnsavedWork()) { topicEl.focus(); return true; }
     if (language) langEl.value = language;   // not before: the tree still on screen has its own

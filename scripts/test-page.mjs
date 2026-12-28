@@ -1237,6 +1237,40 @@ const checks = {
       assert.deepEqual(tried, next === 'someone else' ? ['u'] : ['u', 'u'], next);
     }
   },
+  'a retried save does not repeat a question saved meanwhile': async () => {
+    const b = browser(), c = b.ctx, stored = []; let down = true;
+    const query = { select: () => query, eq: () => query, is: async () => ({ data: stored.map(question => ({ question })) }),
+      upsert: async rows => (down ? { error: new Error('offline') } : (stored.push(...rows.map(r => r.question)), {})) };
+    c.pokenAuth = { client: async () => ({ auth: { getSession: async () => ({ data: { session: { user: { id: 'u' } } } }) }, from: () => query }), onAuthReset() {} };
+    c.setTimeout = (f, ms) => setTimeout(f, ms === 5_000 ? 30 : ms);
+    b.load('learn-store.js');
+    await c.pokenStore.saveOpenQuestions({ title: 'Cells' }, [{ id: 'q1', question: 'Why?', reason: 'wrong' }]);
+    down = false; await c.pokenStore.saveOpenQuestions({ title: 'Cells' }, [{ id: 'q2', question: 'Why?', reason: 'wrong' }]);
+    await wait(100);
+    assert.deepEqual(stored, ['Why?']);
+  },
+  'Learn: a tree left while its topic is being made leaves no empty topic behind': async () => {
+    const b = browser(), c = b.ctx, topics = new Set(); let made;
+    c.pokenStore = { onAuthChange: cb => { c.auth = cb; }, listTopics: async () => [], saveNode: async () => true, deleteTopic: async id => topics.delete(id),
+      createTopic: t => new Promise(r => { made = () => { topics.add(t.id); r(t.id); }; }) };
+    c.fetch = async () => new Response('data: {"text":"Cells are small."}\n\ndata: {"done":true}\n\n');
+    b.load('learn.js'); c.auth({ id: 'u' });
+    b.el('learnTopic').value = 'Cells'; await b.el('learnForm').fire('submit'); await wait(30);
+    c.auth(null); made(); await wait(30);
+    assert.equal(topics.size, 0);
+  },
+  'Learn: a question with no saved topic opens the one of the same name, if it is in its language and not empty': async () => {
+   for (const [language, body, opens] of [['English', 'Cells divide.', true], ['French', 'Cells divide.', false], ['English', null, false]]) {
+    const b = browser(), c = b.ctx, asked = [], opened = [];
+    c.pokenStore = { onAuthChange: cb => { c.auth = cb; }, listTopics: async () => [{ id: 't1', title: 'Cells', language: 'English', updated_at: new Date().toISOString() }],
+      searchNodes: async () => [], loadTree: async id => (opened.push(id), { topic: { title: 'Cells', language: 'English' }, nodes: body ? [{ id: 'n', parent_id: null, kind: 'root', label: 'Cells', body, question: '', after_block: 0, mastery: 'read' }] : [] }) };
+    b.el('learnForm').requestSubmit = () => asked.push('new');
+    b.load('learn.js'); c.auth({ id: 'u' });
+    await c.pokenLearnFromQuestion({ topicId: null, topicTitle: 'cells ', question: 'Zebra?', language });
+    assert.deepEqual(asked, opens ? [] : ['new'], language + body);
+    if (opens) assert.deepEqual(opened, ['t1']);
+   }
+  },
   'open questions are saved even when the sign-in could not be read at first': async () => {
     const b = browser(), c = b.ctx, saved = []; let auth, down = true;
     const query = { select: () => query, order: () => query, limit: () => query, is: () => query, upsert: async rows => { saved.push(...rows.map(r => r.question)); return {}; }, then: ok => ok({ data: [] }) };

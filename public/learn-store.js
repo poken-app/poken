@@ -318,16 +318,23 @@
     }
   }
 
-  async function saveOpenQuestions(topic, questions, retries = [5_000, 60_000], onlyFor = null) {
+  async function saveOpenQuestions(topic, questions, retries = [5_000, 60_000], onlyFor = null, again = false) {
     let ctx;
     try {
       ctx = await authed();
       if (!ctx && onlyFor) throw new Error("no session yet");
       if (!ctx || (onlyFor && ctx.userId !== onlyFor)) return 0;
-      const rows = (Array.isArray(questions) ? questions : [])
+      let rows = (Array.isArray(questions) ? questions : [])
         .map(q => toOpenQuestionRow(q, topic || {}, ctx.userId))
         .filter(Boolean);
       if (!rows.length) return 0;
+      if (again) {   // a retry: a later lesson may have saved the same question meanwhile
+        try {
+          const { data } = await ctx.sb.from("open_questions").select("question").eq("topic_title", rows[0].topic_title).is("closed_at", null);
+          rows = rows.filter(r => !data?.some(d => d.question === r.question));
+        } catch (_) { /* better twice than not at all */ }
+        if (!rows.length) return 0;
+      }
       const upsert = (r) => ctx.sb.from("open_questions").upsert(r, { onConflict: "id" });
       let { error } = await upsert(rows);
       // The topic may have been deleted during the lesson: keep the questions without the link.
@@ -339,7 +346,7 @@
       // Nothing else holds them once the reflection is up. Same ids, so none is saved twice, and never
       // into the account of someone who signed in meanwhile.
       const who = onlyFor || ctx?.userId;
-      if (who && retries.length) setTimeout(() => saveOpenQuestions(topic, questions, retries.slice(1), who), retries[0]);
+      if (who && retries.length) setTimeout(() => saveOpenQuestions(topic, questions, retries.slice(1), who, true), retries[0]);
       else window.pokenQuestionsLost = who;   // the Open questions page says so
       return 0;
     }
