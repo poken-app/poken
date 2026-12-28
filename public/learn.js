@@ -1453,7 +1453,7 @@
     const h = document.createElement("div");
     h.className = "learn-topics-title";
     if (!list) {
-      h.textContent = "Couldn't load your topics. Check your connection and try again.";
+      h.textContent = `${notDeleted.length ? "Not everything was deleted. " : ""}Couldn't load your topics. Check your connection and try again.`;
       topicsEl.append(h);
       return;
     }

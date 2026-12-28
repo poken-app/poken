@@ -466,6 +466,11 @@ const checks = {
       if (again) await p.el('learnTopicsBtn').click();
       await pressed; await wait(150);
       assert.match(text(p.el('learnTopics')), /Diary.*Couldn't delete this/, button);
+      if (again) continue;
+      await p.el('learnTopicsBtn').click(); await wait(20); if (!p.el('learnTopics').children.length) { await p.el('learnTopicsBtn').click(); await wait(20); }
+      d.net.fail = () => true;   // the list cannot be read again either
+      await all(p.el('learnTopics')).find(e => e.className === button).fire('click'); await wait(150);
+      assert.match(text(p.el('learnTopics')), /Not everything was deleted.*Couldn't load/);
     }
   },
   'a list that fails to load says so, and what could not be deleted or closed stays': async () => {
