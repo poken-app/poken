@@ -105,7 +105,7 @@ const RESUME_HELD_CHARS    = 30_000; // one shared file and plenty of typing
 // Per connection and minute. The page sends 8 mic chunks a second and a picture every 2 s, and can
 // add 50 s of queued speech after a reconnect.
 const AUDIO_BYTES_PER_MIN = 4.5 * MB, PICTURES_PER_MIN = 45, TYPED_PER_MIN = 40, MESSAGES_PER_MIN = 300;
-const FILES_PER_MIN = 100; // per address, for a class of 30
+const FILES_PER_MIN = 150; // per address: a class of 30, five files each
 // Requests per minute, per instance: one address, then everyone. One address can be a class of 30.
 const API_LIMITS: Record<string, { bytes: number; perIp: number; total: number }> = {
   '/api/cleanup-transcript': { bytes: 64 * 1024, perIp: 3600, total: 7200 }, // about two a second for each person talking
