@@ -16,3 +16,9 @@ Append decisions here as they are made (date, decision, why).
   same tab, unsaved work of the person before is dropped: losing it is better than showing it to a classmate.
 - 2026-12-28: **Back and the logo ask before leaving a lesson that was taught.** They still skip the reflection on
   purpose; the question only stops a stray tap from throwing the lesson away.
+- 2026-12-28: **A YouTube, Drive, Slides or Sheets link is reported as not opened; a Google document is read as text.**
+  Those sites answer with their own menus, and the teacher was told the student had read the page.
+- 2026-12-28: **A switch to English needs a sentence of its own.** Terms and phrases inside a Chinese, Arabic or Hindi
+  sentence never switch the lesson: a wrong switch hides what the teacher says, a late one costs a sentence.
+- 2026-12-28: **No code for pages opened before a deploy.** After a deploy or a rollback, reload open tabs: an old page
+  cannot upload in Learn or send files over about 780 KB to the new server.

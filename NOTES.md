@@ -407,6 +407,17 @@ future model swap goes quiet:
 - The content policy is report-only. Before enforcing it, check sign-in, math, voice detection, file previews and
   generated images in Chrome with no violations in the console.
 
+### Links, files and the keyboard (2026-12-28)
+- `fetchPublicText` returns finished text: HTML cleaned, `text/plain` only tidied. Never pass its result through the
+  HTML cleaner again, or `a < b` and `<stdio.h>` disappear.
+- `<!--` is a comment only when it is closed. A page that merely mentions it lost everything after it.
+- A file's ending decides over the browser's type: Windows calls a .csv an Excel file.
+- What is stored for after a sign-in skips anything still being written.
+- After an `await`, the account may have changed: take the user id before it and compare after it.
+- Each Learn paragraph is a Tab stop, and Enter opens its follow-ups. Redrawing a paragraph must give the focus back.
+- `setStatus` writes only when the text changes, because a screen reader reads every write aloud.
+- An open question makes the rest of the page `inert`. Every way out has to undo that.
+
 ## Mistakes already made (so you don't repeat them)
 
 - **Gemini's `onopen` fires synchronously inside `ai.live.connect()`**, before the awaited
