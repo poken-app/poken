@@ -228,6 +228,12 @@ const checks = {
     await p.learn('Vaccines'); await p.ctx.pokenLearnFromQuestion({ topicId: 'saved', question: 'Why do chlorophyll leaves absorb light?' }); await wait();
     assert.equal(asked, 1);
   },
+  'the question about unsaved work does not put the focus on leaving': async () => {
+    const { d, p } = await signedIn(); d.net.fail = (t, o) => o === 'insert';
+    let opts; p.ctx.pokenConfirm = async (o) => (opts = o, false);
+    await p.learn('Vaccines'); await p.learn('Other'); await wait();
+    assert.equal(opts.focusCancel, true);
+  },
 };
 
 for (const [name, check] of Object.entries(checks)) { await check(); console.log('ok -', name); }

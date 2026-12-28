@@ -472,6 +472,7 @@
         title: "Leave without saving?",
         body: "This topic couldn't be saved. Check your connection. If you leave now, the unsaved part is lost.",
         confirmLabel: "Leave anyway",
+        focusCancel: true,   // it follows an Enter or a click by a moment
       });
     })().finally(() => { dropQuestion = null; }));
   }

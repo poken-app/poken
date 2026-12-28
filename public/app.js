@@ -2438,7 +2438,7 @@ window.pokenScreens.register("setup", () => {
 // Always resolves: cancel, Escape and a click on the backdrop resolve false, and a
 // second call while one is open resolves false immediately instead of stacking.
 let confirmOpen = false;
-window.pokenConfirm = function pokenConfirm({ title = "Are you sure?", body = "", confirmLabel = "Delete", danger = false } = {}) {
+window.pokenConfirm = function pokenConfirm({ title = "Are you sure?", body = "", confirmLabel = "Delete", danger = false, focusCancel = false } = {}) {
   return new Promise((resolve) => {
     const root = document.getElementById("pokenConfirm");
     const okBtn = document.getElementById("pokenConfirmOk");
@@ -2479,7 +2479,8 @@ window.pokenConfirm = function pokenConfirm({ title = "Are you sure?", body = ""
     root.addEventListener("click", onBackdrop);
     document.addEventListener("keydown", onKey, true);
     root.classList.add("visible");
-    try { okBtn.focus(); } catch (_) { /* ignore */ }
+    // focusCancel: for a question that can arrive while Enter is still being pressed.
+    try { (focusCancel ? cancelBtn : okBtn).focus(); } catch (_) { /* ignore */ }
   });
 };
 
