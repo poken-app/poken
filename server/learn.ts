@@ -315,6 +315,8 @@ Style: clean flat-vector textbook illustration on a white background, simple sha
   app.post('/api/learn/material', async (c) => {
     let name = c.req.header('x-file-name') || '';
     try { name = decodeURIComponent(name); } catch { /* use it as sent */ }
+    // A very long name is shortened before its ending, which may be all that says what kind of file it is.
+    if (name.length > 200) name = name.replace(/^(.{90}).*(\.\w{1,8})$/su, '$1$2');
     name = clean(name, 200) || 'upload';
     const mimeType = clean(c.req.header('content-type')?.split(';')[0], 100) || 'application/octet-stream';
     const buf = Buffer.from(await c.req.arrayBuffer());

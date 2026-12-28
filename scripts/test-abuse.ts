@@ -247,6 +247,8 @@ const checks: [string, () => Promise<void>][] = [
     reqs.forEach(q => q.r.destroy());
     await wait(100);
     assert.equal(await post('/api/learn/material', 'hello', { headers: { 'content-type': 'text/plain', 'x-file-name': '%E0%A4%A' } }), 200);
+    // A name too long to keep whole keeps its ending: without a type from the browser, that names the kind.
+    assert.equal(await post('/api/learn/material', 'a,b', { headers: { 'content-type': 'application/octet-stream', 'x-file-name': 'x'.repeat(250) + '.csv' } }), 200);
   }],
   ['PDFs from someone who left cost nothing', async () => {
     const before = prompts.length, bad = Buffer.from('%PDF-1.4 broken');
