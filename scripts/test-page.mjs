@@ -575,6 +575,22 @@ const checks = {
       assert.equal(topics.length, saved, `${first} then ${next}, through Google: ${viaGoogle}: ${topics}`);
     }
   },
+  'Learn: an uploaded file does not go along with the next person\'s topic': async () => {
+    for (const late of [false, true]) {
+      const b = browser(), c = b.ctx, asked = []; let answer;
+      c.pokenStore = { onAuthChange: cb => { c.auth = cb; }, listTopics: async () => [], createTopic: async () => 't1', saveNode: async () => true };
+      c.URL = { createObjectURL: () => 'blob:x', revokeObjectURL() {} };
+      c.fetch = (url, o) => (url.includes('material') ? new Promise(r => { answer = () => r({ ok: true, json: async () => ({ text: 'A PRIVATE LETTER' }) }); }) : (asked.push(o.body), Promise.resolve({ ok: false, status: 500, json: async () => ({}) })));
+      b.load('learn.js'); c.auth({ id: 'u' });
+      b.el('learnFile').files = [{ name: 'letter.txt', type: 'text/plain', size: 10 }]; b.el('learnFile').fire('change'); await wait(10);
+      if (!late) { answer(); await wait(10); }
+      c.auth(null); if (late) { answer(); await wait(10); } c.auth({ id: 'someone else' });
+      b.el('learnTopic').value = 'Cells'; await b.el('learnForm').fire('submit'); await wait(20);
+      assert.ok(asked.length, 'the topic was asked for');
+      assert.ok(!asked.join().includes('PRIVATE'), late ? 'a late answer' : 'a finished upload');
+      assert.equal(b.el('learnUploadText').textContent, 'Upload');
+    }
+  },
   'setup tips keep rotating after a lesson': async () => {
     const b = browser(); b.load('app.js'); b.el('ambientCanvas').parentElement = b.el('p');
     b.run('showSetup()');

@@ -340,6 +340,7 @@
   // the saved tree: the explanations it produced are what's worth keeping, not the raw file.
   const MAX_UPLOAD_MB = 8;
   let materialText = "";
+  let uploads = 0;          // bumped when a file is dropped, so its late answer is too
   let materialUrl = "";     // blob URL of the picked file, for the side panel
   let mediaMeta = null;     // { name, mimeType } of the file behind materialUrl
   const viewBtn    = document.getElementById("learnViewBtn");
@@ -387,6 +388,7 @@
   }
 
   function clearUpload() {
+    uploads++;
     hideMedia();
     revokeMaterialUrl();
     mediaMeta = null;
@@ -413,6 +415,7 @@
       return;
     }
     setUpload("busy", "Reading…");
+    const mine = ++uploads;
     try {
       const res = await fetch("/api/learn/material", {
         method: "POST",
@@ -422,6 +425,7 @@
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.text) throw new Error(data.error || `HTTP ${res.status}`);
+      if (mine !== uploads) return;
       materialText = data.text;
       revokeMaterialUrl();
       materialUrl = URL.createObjectURL(file);
@@ -435,6 +439,7 @@
       if (!topicEl.value.trim()) topicEl.value = file.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim();
     } catch (err) {
       console.warn("[Poken][Learn] upload failed:", err);
+      if (mine !== uploads) return;
       failUpload(err.name === "TimeoutError" ? "Took too long, try again" : err.message?.slice(0, 40) || "Couldn't read that", 5000);
     }
   }
@@ -1487,12 +1492,13 @@
       if (stash?.rows?.length) { rebuild(stash.topic, stash.language, stash.rows); owner = stash.owner ?? null; }
     }
     if (user) {
-      if (owner && owner !== user.id) { reset(); topic = ""; topicEl.value = ""; }
+      if (owner && owner !== user.id) { reset(); clearUpload(); topic = ""; topicEl.value = ""; }
       owner = user.id;
     }
     if (user && !wasSignedIn) saveAll();
     if (!user && wasSignedIn) {
       topicReady = null; topicId = null;   // stop saving
+      clearUpload();   // their file must not go along with the next person's topic
       // A saved tree leaves the screen. One with unsaved work stays, under new ids: the next sign-in
       // saves it as a new topic, and the old ids would move the rows out of the first one.
       if (!hasUnsavedWork()) { reset(); topic = ""; topicEl.value = ""; }
