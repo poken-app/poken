@@ -256,6 +256,24 @@ const checks: [string, () => Promise<void>][] = [
     assert.ok(Date.now() - t < 5_000, `waited ${Date.now() - t} ms`);
     assert.ok(prompts.length - before <= 4, `${prompts.length - before} Gemini calls`);
   }],
+  ['a PDF whose own text is garbled is read by looking at it, and radicals become characters', async () => {
+    // One line of text; the font's ToUnicode map decides what each letter comes out as.
+    const pdf = (to: string) => {
+      const cmap = `begincmap 1 begincodespacerange <00> <FF> endcodespacerange 1 beginbfchar <41> <${to}> endbfchar endcmap`;
+      const page = `BT /F 1 Tf 50 700 Td (${'A'.repeat(300)}) Tj ET`;
+      const objs = ['<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Kids[3 0 R]/Count 1>>',
+        '<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Contents 4 0 R/Resources<</Font<</F 5 0 R>>>>>>',
+        `<</Length ${page.length}>>\nstream\n${page}\nendstream`,
+        '<</Type/Font/Subtype/Type1/BaseFont/Helvetica/ToUnicode 6 0 R>>', `<</Length ${cmap.length}>>\nstream\n${cmap}\nendstream`];
+      let out = '%PDF-1.7\n', xref = 'xref\n0 7\n0000000000 65535 f \n';
+      objs.forEach((o, i) => { xref += String(out.length).padStart(10, '0') + ' 00000 n \n'; out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+      return Buffer.from(`${out}${xref}trailer<</Size 7/Root 1 0 R>>\nstartxref\n${out.length}\n%%EOF`, 'latin1');
+    };
+    const ai: any = { models: { generateContent: async () => ({ text: 'seen by vision' }) } };
+    assert.match((await readPdf(ai, pdf('5C0F'), 'a.pdf')).text, /小小小/);
+    assert.match((await readPdf(ai, pdf('2F29'), 'a.pdf')).text, /小小小/);
+    assert.match(JSON.stringify(await readPdf(ai, pdf('FE95'), 'a.pdf')), /seen by vision/);
+  }],
   ['an explanation Gemini cut short is kept and says so', async () => {
     const res = await fetch(H + '/api/learn/explain', { method: 'POST', headers: { origin: OK, 'x-forwarded-for': freshIp() }, body: JSON.stringify({ topic: 'CUTME' }) });
     const body = await res.text();

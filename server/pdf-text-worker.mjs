@@ -66,7 +66,10 @@ try {
   const stamp = /scanned (by|with)[^\n]*|camscanner|扫描全能王[^\n]*|\bpage\b|\bof\b/gi;
   const blank = (r?.pages ?? []).filter(p => /^[\s/|–-]*(\d{1,4}[\s/|–-]*){0,2}$/.test(p.text.replace(stamp, '').trim())).map(p => p.num);
   // The server keeps 120,000 characters at most; the cap stops a hostile PDF from filling its memory.
-  process.stdout.write(JSON.stringify({ text: (r?.text ?? '').slice(0, 2_000_000), pages: r?.total ?? 0, blank }));
+  // Many Chinese PDFs spell 小, 二 and the like with look-alike radical characters. Only those: NFKC
+  // over everything would turn CO₂ into CO2 and mc² into mc2.
+  const text = (r?.text ?? '').slice(0, 2_000_000).replace(/[\u2F00-\u2FDF\uF900-\uFAFF]/g, c => c.normalize('NFKC'));
+  process.stdout.write(JSON.stringify({ text, pages: r?.total ?? 0, blank }));
 } finally {
   await parser.destroy().catch(() => {});
 }

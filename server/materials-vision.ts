@@ -81,7 +81,10 @@ Format your response with clear section headers.`;
 export async function readPdf(ai: GoogleGenAI, buf: Buffer, filename: string, alive: () => boolean = () => true): Promise<VisionAnalysisResult> {
   try {
     const { text, pages, blank } = await pdfTextLayer(buf, alive);
-    if (pages > 0 && text.replace(/\s/g, '').length / pages >= MIN_TEXT_CHARS_PER_PAGE) {
+    // Letters lost (Hindi) or stored as drawn shapes, back to front (Arabic, where 5–10 reads 10–5):
+    // the text layer is there but wrong, so the page has to be looked at.
+    const broken = text.match(/[\u0000\uFFFD\uFB50-\uFDF1\uFE70-\uFEFC]/g)?.length ?? 0;
+    if (pages > 0 && broken <= text.length / 500 && text.replace(/\s/g, '').length / pages >= MIN_TEXT_CHARS_PER_PAGE) {
       const missing = blank.length ? `[Pages with little or no readable text, perhaps scans or pictures: ${blank.slice(0, 50).join(', ')}${blank.length > 50 ? ` and ${blank.length - 50} more` : ''}]\n\n` : '';
       return { text: missing + text.trim(), visualElements: [], filename, type: 'pdf', pageCount: pages };
     }
