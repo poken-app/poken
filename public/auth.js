@@ -107,6 +107,8 @@
     } catch (err) {
       warn("signIn failed", err);
       takeReturn();   // never left, so the record would be stale
+      // Reload: the browser may remember that the sign-in script did not load.
+      window.alert("Couldn't start Google sign-in. Check your connection, then reload the page and try again.");
       return false;
     }
   }

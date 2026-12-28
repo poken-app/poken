@@ -1317,6 +1317,7 @@ wbToolBtns.forEach(btn => {
 });
 
 wbSwatches.forEach(swatch => {
+  keyboardButton(swatch);
   swatch.addEventListener("click", () => selectWbColor(swatch.dataset.color, swatch, "transparent"));
 });
 
@@ -2509,9 +2510,9 @@ function renderAccountControls(user) {
       b.type = "button";
       b.className = "learn-google";
       b.textContent = "Sign in with Google";
-      b.addEventListener("click", () => {
-        if (typeof window.pokenStashForSignIn === "function") window.pokenStashForSignIn();
-        window.pokenAuth.signIn(screen);
+      b.addEventListener("click", async () => {
+        window.pokenStashForSignIn?.();
+        if (!(await window.pokenAuth.signIn(screen))) window.pokenStayedAtSignIn?.();
       });
       mount.append(b);
       continue;

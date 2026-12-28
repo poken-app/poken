@@ -595,6 +595,26 @@ const checks = {
     const b = browser(); b.ctx.Intl = {}; b.load('learn.js');
     assert.equal(b.run('pokenLearnIndex("x").length'), 0);
   },
+  'a Google sign-in that cannot start says so': async () => {
+    const b = browser(), said = []; b.ctx.alert = m => said.push(m); b.load('auth.js'); // the script cannot be fetched here
+    assert.equal(await b.run('pokenAuth.signIn("landing")'), false);
+    assert.match(said.join(), /^Couldn't start Google sign-in/);
+  },
+  'after a sign-in that could not start, closing the tab still warns about unsaved work': async () => {
+    const on = {}, made = [];
+    const b = browser({ addEventListener: (t, f) => { on[t] = f; } }), c = b.ctx;
+    c.pokenStore = { onAuthChange: cb => { c.auth = cb; } };
+    c.fetch = async () => new Response('data: {"text":"Cells are small."}\n\ndata: {"done":true}\n\n');
+    b.load('app.js'); b.load('learn.js'); c.auth(null);
+    b.el('learnTopic').value = 'Cells'; await b.el('learnForm').fire('submit'); await wait(30);
+    const warns = () => { let asked = false; on.beforeunload({ preventDefault() { asked = true; } }); return asked; };
+    assert.ok(warns(), 'an unsaved topic is guarded');
+    c.pokenAuth = { signIn: async () => false };
+    c.document.querySelectorAll = () => [{ getAttribute: () => 'learn', replaceChildren() {}, append: e => made.push(e) }];
+    b.run('renderAccountControls(null)'); await made[0].fire('click'); await wait(5);
+    assert.ok(warns(), 'and still is after a failed sign-in');
+    assert.equal(c.sessionStorage.getItem('poken_learn_stash'), null);
+  },
   'setup tips keep rotating after a lesson': async () => {
     const b = browser(); b.load('app.js'); b.el('ambientCanvas').parentElement = b.el('p');
     b.run('showSetup()');
@@ -718,6 +738,10 @@ const checks = {
     p.run('window.innerWidth = 360'); await p.el('wbToggleBtn').fire('click');
     assert.equal(p.run('transcriptCollapsed && coachingCollapsed'), true);
     p.run('disconnect(true)');
+  },
+  'large text wraps the Learn box, and the pen colours work from the keyboard': async () => {
+    assert.match(fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8'), /\.learn-form \{[^}]*flex-wrap: wrap;/);
+    assert.match(fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8'), /wbSwatches\.forEach\(swatch => \{\s*keyboardButton\(swatch\)/);
   },
   'large text does not push a student choice under the next column': async () => {
     assert.match(fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8'), /\.persona-grid \{[^}]*auto-fit/);

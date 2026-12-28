@@ -1486,17 +1486,14 @@
   async function signIn() {
     const s = store();
     if (!s) return;
-    stashTree();
-    leavingForSignIn = true;
-    if (!(await s.signInWithGoogle())) {
-      leavingForSignIn = false;
-      takeStash();   // didn't leave after all; the tree is still on screen
-      alert("Couldn't start Google sign-in. Please try again.");
-    }
+    window.pokenStashForSignIn();
+    if (!(await s.signInWithGoogle())) window.pokenStayedAtSignIn();
   }
 
   // Any sign-in anywhere may navigate away, so the tree has to be stashed first.
   window.pokenStashForSignIn = () => { stashTree(); leavingForSignIn = true; };
+  // Didn't leave after all: the tree is still on screen, and closing the tab must warn again.
+  window.pokenStayedAtSignIn = () => { leavingForSignIn = false; takeStash(); };
 
   // The control itself is rendered by app.js for every [data-poken-account] mount.
   function renderAccount() {
