@@ -130,3 +130,7 @@ assert.equal(blocksOf('| a | b |\n|---|---|\n| 1 | 2 |')[0].kind, 'table');
   for (const e of ['😀', '☝🏽', '✌🏻', '✍🏿', '⛹🏽‍♀️', '🕵🏾', '🏃‍♀', '🧑‍⚕', '🇫🇷', '✔️', '👨‍👩‍👧']) assert.equal(read(`a ${e} b`), 'a b', e);
   for (const t of ['✔', '↔', '♀', '☀', '✔ ♂']) assert.equal(blocksOf(`Above.\n\n${t}\n\nBelow.`).length, 2, t);
 }
+
+// The lesson page's bold (coaching tips, reflection gaps) must not eat the stars of f(**kw).
+const LESSON_BOLD = eval(fs.readFileSync(new URL("../public/app.js", import.meta.url), "utf8").match(/const BOLD = (\/.*\/g);/)[1]);
+assert.equal("f(**kw), g(**kw) is **not** bold".replace(LESSON_BOLD, "$1<$2>"), "f(**kw), g(**kw) is <not> bold");
