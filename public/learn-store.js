@@ -220,7 +220,7 @@
       // would change the query's shape. The caller already keeps letters and digits only; this
       // is belt and braces.
       const safe = (Array.isArray(words) ? words : [])
-        .map(w => String(w).replace(/[^\p{L}\p{N}]/gu, ""))
+        .map(w => String(w).replace(/[^\p{L}\p{M}\p{N}]/gu, ""))
         .filter(w => w.length > 2)
         .slice(0, 6);
       if (!ctx || !safe.length) return [];

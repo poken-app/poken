@@ -256,25 +256,38 @@ const LANGUAGE_ALIASES: [string, string][] = [
   ['hindi', 'Hindi'], ['हिंदी', 'Hindi'], ['हिन्दी', 'Hindi'], ['印地语', 'Hindi'],
   ['arabic', 'Arabic'], ['العربية', 'Arabic'], ['عربي', 'Arabic'], ['阿拉伯语', 'Arabic'],
 ];
-// All of these see the text without spaces, because Gemini's speech recognition splits words ("swi tch to chi nese").
-// The cue must lead straight to the language name ("switch to", "can you speak", "say that in"), and the name must end
-// the clause: "explain how the French Revolution started" and "why we write Arabic numerals" are lessons, not requests.
-const SWITCH_CUE = /(switch|change|speak|talk|say|continue|goon|carryon|respond|reply|answer|explain|teach|do(this|it)|let['’]?s(try|do|go))(?!ed|dto|ing)[^.,?!;:]{0,40}?(in|to|into|using)(the)?$/;
-const SPEAK_CUE = /(^|[.,?!;:]|canyou|couldyou|willyou|wouldyou|canwe|couldwe|please|let['’]?s|now|just|tryto|you(can|should|could)|i['’]?(dlike|want)(you)?to)(speak|talk|try)$/;
-const HOW_TO_SAY = /how(do|does|would|can|could|to)?(you|we|i|they|one)?say[^.?!]*$/;
-const AFTER_NAME = /^(language|please|now|instead|again|today|then|too|ok|okay|if|from(now|here)|for|with|so|because|since|i|we|and(then|keep|continue|let|start))|^[^\p{L}\p{N}]|^$/u;
-const SWITCH_CUE_CJK = /(用|说|讲|换成|改用|切换到|切换成|改成|换到)$/;
-const AFTER_NAME_CJK = /^(吗|吧|呢|好|了|讲|说|回|继续|解释|聊|教|来|可|行|跟|给|谢)|^[^\p{L}\p{N}]|^$/u;
+// Two shapes count as a request. "switch to French", "can you guys speak French", "explain it in simple French": only
+// filler words sit between the verb and the language. Read without spaces, because Gemini's speech recognition splits
+// words ("swi tch to chi nese"). "Explain photosynthesis in French, please": anything may sit between, but the language
+// must end the clause. "Explain how the French Revolution started" is neither.
+const FILLER = '(?:it|that|this|again|everything|something|me|us|to|back|over|now|please|language|the|just|only|all|slowly|with|you|our|your|lesson|conversation|answers?|questions?|speaking|talking|teaching|explaining|going|instead|from|'
+  + LANGUAGE_ALIASES.map(([alias]) => alias.replace(/\s/g, '')).filter(a => /^[a-z]+$/.test(a)).join('|') + ')';
+const VERB = "(?:switch|change|speak|talk|(?<!how(?:do|does|would|can|could|to)?(?:you|we|i|they)?(?:all)?)say|continue|go ?on|carry ?on|respond|reply|answer|explain|teach|do (?:this|it)|let['’]?s ?(?:try|do|go|continue))";
+const REQUEST = new RegExp(`${VERB.replace(/ \??/g, '')}${FILLER}{0,6}(?:in|to|into|using)(?:simple|plain|easy|basic|only|just)?$`);
+const SPEAK = /(?:^|[^\p{L}\p{N}]|you(?:guys|all|both|please|to)?|we|us|let['’]?s|please|ok|okay|now|just|everyone|everybody|class|and|then|can|(?:want|like|try|have|need|start)to)(?:speak|talk|try)$/u;
+const REQUEST_IN_CLAUSE = new RegExp(`\\b${VERB.replace('(?<!how(?:do|does|would|can|could|to)?(?:you|we|i|they)?(?:all)?)', '(?<!\\bhow (?:\\w+ ){0,3})')}\\b[^.,?!;:]{0,60}\\s(?:in|to|into|using)\\s+$`);
+const CLAUSE_ENDS = /^\s*(?:$|[^\p{L}\p{N}\s-]|(?:please|now|instead|again|today|then|too|ok|okay|if|from now|for (?:me|us|a)|so|because|since|right now|one more time|thanks?|to (?:me|us))(?![\p{L}\p{N}]))/u;
+// What makes a language name an adjective: "talk in Spanish literature class", "switch to French history".
+const ABOUT_A_PEOPLE = /^(?:-|language(?:s|family)|revolution|war|empire|histor|cultur|people|numeral|invasion|immigra|soldier|forces|colon|king|queen|emperor|government|econom|art|food|cuisine|porcelain|literature|student|settler|troop|army|navy|territor|border|alphabet|grammar|word|version|unification|painter|composer|philosoph|scientist|mathemat|remainder|newyear|class|speaking|side|market|trade)/;
+const REQUEST_CJK = /(?<!(?:[他她它人民国家]们?|学生们?)(?:都|会|也|只|能|可以|常)*)(?:用|说|讲|换成|改用|切换到|切换成|改成|换到)$/;
+const ABOUT_A_PEOPLE_CJK = /^(?:的|人|字|历史|书|写|单词|语法)/;
 
-/** The language the teacher asked to switch to, or null. Survives Gemini's fragmented ASR ("swi tch to chi nese"). */
+/** The language the teacher asked to switch to, or null. */
 export function detectLanguageSwitchRequest(text: string): string | null {
-  const stripped = text.toLowerCase().replace(/\s+/g, '');
+  const lower = text.toLowerCase();
+  // `at[i]` is where character i of the text without spaces sits in the original.
+  const at: number[] = [];
+  for (let i = 0; i < lower.length; i++) if (!/\s/.test(lower[i])) at.push(i);
+  const stripped = at.map(i => lower[i]).join('');
   for (const [alias, lang] of LANGUAGE_ALIASES) {
-    const a = alias.replace(/\s+/g, '');
-    for (let at = stripped.indexOf(a); at >= 0; at = stripped.indexOf(a, at + 1)) {
-      const before = stripped.slice(Math.max(0, at - 70), at), after = stripped.slice(at + a.length, at + a.length + 12);
-      if ((SWITCH_CUE.test(before) || SPEAK_CUE.test(before)) && !HOW_TO_SAY.test(before) && AFTER_NAME.test(after)) return lang;
-      if (SWITCH_CUE_CJK.test(before) && AFTER_NAME_CJK.test(after)) return lang;
+    const name = alias.replace(/\s+/g, '');
+    for (let i = stripped.indexOf(name); i >= 0; i = stripped.indexOf(name, i + 1)) {
+      const before = stripped.slice(Math.max(0, i - 70), i), after = stripped.slice(i + name.length, i + name.length + 20);
+      if (REQUEST_CJK.test(before) && !ABOUT_A_PEOPLE_CJK.test(after)) return lang;
+      if (ABOUT_A_PEOPLE.test(after)) continue;
+      if (REQUEST.test(before) || SPEAK.test(before)) return lang;
+      const end = at[i + name.length - 1] + 1;
+      if (REQUEST_IN_CLAUSE.test(lower.slice(Math.max(0, at[i] - 90), at[i])) && CLAUSE_ENDS.test(lower.slice(end, end + 30))) return lang;
     }
   }
   return null;
@@ -1099,7 +1112,7 @@ function buildServer(): http.Server {
     let teacherTurns = 0;
 
     // Blackout: buffer instead of discard, flush in order when the window lifts.
-    const blackoutBuffer: string[] = [];
+    const blackoutBuffer: string[] = []; // '' marks the end of the teacher's turn
     let heldAudioChars = 0;
     function holdAudio(base64: string) {
       blackoutBuffer.push(base64);
@@ -1143,7 +1156,9 @@ function buildServer(): http.Server {
     function sendToSession(input: types.LiveSendRealtimeInputParameters) {
       try { session?.sendRealtimeInput(input); } catch (_) {}
     }
+    const heldTexts: string[] = [];
     function sendText(text: string) {
+      if (!session && rejoining) return void heldTexts.push(text); // the Gemini session is being swapped
       tokenEstimate.textChars += text.length;
       sendToSession({ text });
     }
@@ -1387,11 +1402,11 @@ function buildServer(): http.Server {
 
     function flushBlackout() {
       blackoutFlushTimer = null;
-      if (!blackoutBuffer.length) return;
+      if (!session || !blackoutBuffer.length) return; // startSolo() sets the timer again
       const chunks = blackoutBuffer.splice(0, blackoutBuffer.length);
       heldAudioChars = 0;
       sendDebug('info', `Blackout lifted — flushing ${chunks.length} buffered audio chunks`);
-      for (const b64 of chunks) sendAudio(b64);
+      for (const b64 of chunks) { if (b64) sendAudio(b64); else sendToSession({ audioStreamEnd: true }); }
     }
 
     function onTeacherAudio(data: Buffer) {
@@ -1428,7 +1443,8 @@ function buildServer(): http.Server {
       // Goes through onTeacherAudio so a session still in its blackout queues the silence like any audio.
       onTeacherAudio(Buffer.from(silencePcmBase64(AUDIO_TAIL_SILENCE_MS), 'base64'));
       // gemini-3.1-flash-live-preview only closes the teacher's turn on an explicit stream end; 2.5 tolerates it.
-      sendToSession({ audioStreamEnd: true });
+      if (blackoutBuffer.length) holdAudio(''); // after the audio it ends
+      else sendToSession({ audioStreamEnd: true });
     }
 
     async function onTeacherSpeechEnd(media?: { camera?: boolean; whiteboard?: boolean; screen?: boolean }) {
@@ -1655,6 +1671,7 @@ function buildServer(): http.Server {
         if (tearingDown) { try { sess.close(); } catch (_) {} return; } // the teacher left while it was opening
         session = sess;
         sessionReady = true;
+        for (const text of heldTexts.splice(0)) sendText(text);
         // Audio held during a swap goes out once the new session's blackout window lifts.
         if (blackoutBuffer.length && !blackoutFlushTimer) blackoutFlushTimer = setTimeout(flushBlackout, AUDIO_BLACKOUT_MS);
       } catch (e: any) {

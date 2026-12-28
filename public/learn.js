@@ -48,7 +48,7 @@
   let topic = "";
   // node: { id (uuid), seq, createdAt, parentId, kind, label, question, afterBlock, text, el, streaming,
   //         terms?, suggestions?, suggestEl?, imagePath?, imageData? }   label = selection or question
-  // imageData = { base64, mimeType } of a diagram drawn while signed out, uploaded on sign-in.
+  // imageData = { base64, mimeType } of a diagram drawn on this page, uploaded when signed in.
   let nodes = [];
   let seq = 0;             // creation order ("oldest first" when trimming teaching notes)
   let topicId = null;      // this tree's learn_topics row, once saved
@@ -317,7 +317,7 @@
   const plainBlocksOf = (text) => blocksOf(text).map(b => b.text);
 
   function reset() {
-    nodes = []; seq = 0; pending = null; streamingCount = 0;
+    nodes = []; seq = 0; pending = null;   // not streamingCount: a request still running takes itself off
     topicId = null; topicReady = null;
     treeEl.innerHTML = "";
     hideToolbar();
@@ -460,7 +460,6 @@
     for (const node of [...nodes].sort((a, b) => a.seq - b.seq)) {
       if (node.imageData && !node.imagePath) {
         node.imagePath = await s.uploadDiagram(node.id, node.imageData.base64, node.imageData.mimeType);
-        if (node.imagePath) node.imageData = null;
       }
       await persist(node);
     }
@@ -805,7 +804,7 @@
       if (!res.ok || !res.body) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
       const reader = res.body.getReader();
       const dec = new TextDecoder();
-      let buf = "";
+      let buf = "", finished = false;
       for (;;) {
         const { value, done } = await reader.read();
         if (done) break;
@@ -817,15 +816,18 @@
           if (!line) continue;
           const msg = JSON.parse(line.slice(5));
           if (msg.error) throw new Error(msg.error);
+          if (msg.done) finished = true;
           if (msg.text) { stopThinking(); node.text += msg.text; renderBlocks(node); }
         }
       }
       if (!node.text) throw new Error("No explanation came back. Try again.");
+      if (!finished) throw new Error("The explanation was cut off. Try again.");
       persist(node);
       updateBanner();
       addExtras(node);   // not awaited: the explanation is usable now
     } catch (e) {
-      node.text = "";     // a half-written explanation isn't saved
+      node.text = "";     // a half-written explanation isn't saved, and what isn't saved can't have branches
+      renderBlocks(node);
       showError(node, e, "Explanation failed.");
     } finally {
       stopThinking();
@@ -884,7 +886,7 @@
     };
     // Dragging selects characters, not words: widen a boundary that splits a word ("detec|ts")
     // to the whole word. Not for Han characters — no spaces, so "the word" would be the sentence.
-    const inWord = (c) => !!c && /[\p{L}\p{N}]/u.test(c) && !/\p{Script=Han}/u.test(c);
+    const inWord = (c) => !!c && /[\p{L}\p{M}\p{N}]/u.test(c) && !/\p{Script=Han}/u.test(c);
     const parts = blocks.map(b => {
       if (b.dataset.latex != null) return b.dataset.latex;   // an equation is taken whole, as LaTeX
       const full = b.textContent;
@@ -954,12 +956,11 @@
       showFigure(node, `data:${data.mimeType};base64,${data.base64}`, `Diagram: ${body.selection}`);
       // Save the picture too, so it's there when the tree is reopened. Signed out, keep the
       // bytes so saveAll() can upload them after sign-in.
+      node.imageData = { base64: data.base64, mimeType: data.mimeType };
       const s = store();
       if (s && topicReady && await topicReady) {
         node.imagePath = await s.uploadDiagram(node.id, data.base64, data.mimeType);
         persist(node);
-      } else {
-        node.imageData = { base64: data.base64, mimeType: data.mimeType };
       }
       updateBanner();
     } catch (e) {
@@ -1048,7 +1049,8 @@
   // After a teaching session: what the reflection flagged is shaky, what it didn't is a level
   // better. Only explanations that were actually taught (in the index we sent) move.
   // Mastery only: the reflection page itself offers the way back, one button per concept.
-  window.pokenLearnReflection = (data) => {
+  window.pokenLearnReflection = (data, sessionTopic) => {
+    if (!isThisTopic(sessionTopic)) return;   // the lesson was about something else
     const taught = nodes.filter(n => n.text.trim());
     if (!taught.length) return;
     const shaky = new Set((data?.gapNodes || []).map(g => g?.nodeId).filter(Boolean));
@@ -1077,7 +1079,7 @@
     "can could should would will shall may might do does did done have has had you your we our i").split(" "));
 
   const wordsOf = (s) => String(s || "").toLowerCase().replace(/\*+/g, " ")
-    .split(/[^\p{L}\p{N}]+/u).filter(w => w.length > 2 && !STOPWORDS.has(w));
+    .split(/[^\p{L}\p{M}\p{N}]+/u).filter(w => w.length > 2 && !STOPWORDS.has(w));
 
   // How many of the wanted (distinct) words the text contains, longer words weighing more —
   // "photolysis" identifies a paragraph, "process" does not.

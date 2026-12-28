@@ -278,6 +278,51 @@ const checks = {
     assert.deepEqual(p.sockets[0].sent.map(m => m.type).filter(t => /material/.test(t)), []);
     p.run('disconnect(true)');
   },
+  'a sentence and a file that arrive while Gemini is swapped reach the new session': async () => {
+    const p = await lesson();
+    await wait(1_700); // past the start-up audio hold
+    const n = live.length; cfg.openDelay = 700;
+    p.gem.socket.send(JSON.stringify({ goAway: { timeLeft: '5s' } })); await wait(100);
+    p.run(`wsSend(JSON.stringify({ type: 'material_file', name: 'notes.txt', mimeType: 'text/plain', base64: btoa('SWAPFILE antibodies') }));
+      beginTeacherTurn(); wsSend(new Int16Array(1600).buffer); endTeacherTurn()`);
+    const kinds = () => (live[n]?.got || []).map(m => m.realtimeInput?.audioStreamEnd ? 'end' : m.realtimeInput?.audio ? 'audio' : '').filter(Boolean).join(' ');
+    await until('the held turn', () => /end/.test(kinds()));
+    assert.equal(kinds(), 'audio audio end');
+    assert.match(JSON.stringify(live[n].got), /SWAPFILE/);
+    p.run('disconnect(true)');
+  },
+  'a late live cleanup does not replace the final one': async () => {
+    const b = browser(), replies = [];
+    b.load('app.js');
+    b.ctx.fetch = () => new Promise(r => replies.push(text => r({ json: async () => ({ cleaned: text }) })));
+    b.run('var e = { id: 1, speaker: "You", rawText: "the cat sat", textEl: document.createElement("p") }; refineLiveTranscript(e); e.rawText = "the cat sat and left"; cleanupEntry(e)');
+    replies[1]('The cat sat and left.'); await wait(10); replies[0]('The cat sat.'); await wait(10);
+    assert.equal(b.run('e.textEl.textContent'), 'The cat sat and left.');
+  },
+  'Learn: broken explanations are not kept, other topics are not marked, and signing out mid-answer does not freeze it': async () => {
+    const b = browser(), c = b.ctx, streams = [], saved = [], made = [];
+    c.pokenStore = { onAuthChange: cb => { c.auth = cb; }, listTopics: async () => [], createTopic: async () => 't1', saveNode: async r => (saved.push({ ...r }), true) };
+    const make = c.document.createElement; c.document.createElement = t => { const e = make(t); made.push(e); return e; };
+    c.fetch = async url => {
+      if (!url.includes('explain')) return { ok: false, json: async () => ({}) };
+      const q = []; let wake; const push = v => { q.push(v); wake?.(); };
+      streams.push({ send: m => push({ value: new TextEncoder().encode(`data: ${JSON.stringify(m)}\n\n`) }), end: () => push({ done: true }) });
+      return { ok: true, body: { getReader: () => ({ read: async () => { while (!q.length) await new Promise(r => { wake = r; }); return q.shift(); } }) } };
+    };
+    b.el('learn-screen').style.display = 'block'; b.load('learn.js'); c.auth({ id: 'u' });
+    const learn = async t => { b.el('learnTopic').value = t; b.el('learnForm').fire('submit'); await wait(20); };
+    await learn('Cut off'); streams[0].send({ text: 'Half a sent' }); streams[0].end(); await wait(20);
+    assert.equal(saved.length, 0);
+    assert.ok(made.some(e => /cut off/.test(e.textContent)));
+    await learn('Cells'); streams[1].send({ text: 'Cells divide.' }); streams[1].send({ done: true }); streams[1].end(); await wait(20);
+    b.run('pokenLearnReflection({ gapNodes: [] }, "Vaccines")'); await wait(10);
+    assert.equal(saved.at(-1).mastery, 'read');
+    b.run('pokenLearnReflection({ gapNodes: [] }, "cells")'); await wait(10);
+    assert.equal(saved.at(-1).mastery, 'taught');
+    await learn('Signed out'); c.auth(null); streams[2].send({ text: 'x' }); streams[2].send({ done: true }); streams[2].end(); await wait(20);
+    await learn('Next');
+    assert.equal(streams.length, 4);
+  },
   'a file the student had not read when the connection dropped is reported': async () => {
     const p = await lesson();
     p.type('hi'); await until('token', () => p.run('!!resumeToken'));

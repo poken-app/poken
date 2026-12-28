@@ -11,21 +11,32 @@ assert.equal(detectLanguageSwitchRequest('swi tch to chi nese'), 'Simplified Chi
 assert.equal(detectLanguageSwitchRequest('let\'s continue in Spanish'), 'Spanish');
 assert.equal(detectLanguageSwitchRequest('可以用中文吗'), 'Simplified Chinese');
 assert.equal(detectLanguageSwitchRequest('please respond in English from now on'), 'English');
-for (const [text, language] of [
-  ['Can you speak French?', 'French'], ['speak Spanish please', 'Spanish'], ['Could you explain that in German?', 'German'],
-  ['OK. Switch from English to Hindi', 'Hindi'], ['change the language to Arabic, I am tired', 'Arabic'], ['please say that again in Portuguese', 'Portuguese'],
-  ['switch to Chinese because I like it', 'Simplified Chinese'], ["Let's try French", 'French'], ['用英语讲', 'English'], ['我们说中文吧', 'Simplified Chinese'],
-] as const) assert.equal(detectLanguageSwitchRequest(text), language, text);
+for (const [language, texts] of Object.entries({
+  'Simplified Chinese': ['switch to Chinese because I like it', 'Can you guys speak Chinese?', 'okay speak chinese', 'Switch to Chinese only', 'Switch to Chinese mode',
+    'switch to chinese right now', 'switch to chinese thank you', 'Can you explain that in Chinese to me?', 'Switch to Chinese and speak slowly',
+    'i dont know how to say it so please switch to chinese', 'I am not sure how you say this, can you speak in Chinese?', '我们说中文吧', '你会说中文吗', '用中文再说一遍',
+    '请用中文再解释一下', '能不能说中文啊', '请用中文和我说话', '我们用中文交流吧', '用中文告诉我', '说中文就行', '用中文对话', '请用中文提问'],
+  English: ['用英语讲', '用英语再解释一次'],
+  Spanish: ['speak Spanish please', 'Can you all speak Spanish please', 'Explain it in Spanish one more time', 'Can you explain photosynthesis in Spanish?'],
+  French: ['Can you speak French?', "Let's try French", 'everyone speak French', 'Speak in simple French', 'Can you say that in French one more time?', 'explain the last part in French, please'],
+  German: ['Could you explain that in German?'], Hindi: ['OK. Switch from English to Hindi'],
+  Arabic: ['change the language to Arabic, I am tired'], Portuguese: ['please say that again in Portuguese'],
+})) for (const text of texts) assert.equal(detectLanguageSwitchRequest(text), language, text);
 // not requests: a lesson that mentions a language or a people
 for (const text of [
   'Let me explain how the French Revolution started in 1789.', "I'll explain the Chinese remainder theorem in three steps.",
   'Can you explain why we write Arabic numerals in place value order?', 'So say the French and Indian War ended in 1763.',
   'I want to talk about Spanish colonies in the Americas.', "Let's go to the German unification of 1871.", 'People in Brazil speak Portuguese.',
-  'How do you say water in French?', 'They answered the king in French.', '法国人说法语和一点英语的历史很长', 'Teach me to use English units',
+  'How do you say water in French?', 'How do you say it in French?', 'They answered the king in French.', '法国人说法语和一点英语的历史很长', '他们都说英语',
+  'Teach me to use English units', 'Explain the reasons that led to the French invasion', 'Explain what happened to the Chinese immigrants',
+  'Let me explain what happened to the Spanish soldiers', 'Explain why people in English-speaking countries drive differently',
+  'Let me explain again the French forces', 'Explain how trade in Chinese porcelain worked.', 'the Chinese remainder theorem', "Let's continue in French history",
 ]) assert.equal(detectLanguageSwitchRequest(text), null, text);
-assert.equal(detectLanguageSwitchRequest('the word for water in Spanish is agua'), null);
-assert.equal(detectLanguageSwitchRequest('Chinese porcelain was traded along the Silk Road'), null);
-assert.equal(detectLanguageSwitchRequest('so the water evaporates'), null);
+{
+  const started = Date.now();
+  for (const piece of ['switch it to ', 'explain french ', 'to to to in ', '用中文的', 'how do you say ']) detectLanguageSwitchRequest(piece.repeat(8_000 / piece.length));
+  assert.ok(Date.now() - started < 500, 'slow on long input');
+}
 // script detection
 assert.equal(dominantScript('光合作用是植物制造养分的过程'), 'Han');
 assert.equal(dominantScript('the water cycle'), 'Latin');

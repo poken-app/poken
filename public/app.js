@@ -978,6 +978,7 @@ function appendToEntry(entry, chunk, options) {
   const live = options && options.live !== false;
   const predict = options && options.predict === true;
   entry.rawText += chunk;
+  entry.final = false;
   entry.textEl.textContent = live ? entry.rawText : "\u2026";
   if (predict && live) scheduleLiveCleanup(entry);
   transcriptBody.scrollTop = transcriptBody.scrollHeight;
@@ -1022,7 +1023,7 @@ async function refineLiveTranscript(entry) {
   const sourceText = entry.rawText;
   try {
     const cleaned = await requestTranscriptCleanup(entry, sourceText, "live", { context: buildTranscriptContext() });
-    if (!isSaneCleanup(cleaned, sourceText)) return;
+    if (entry.final || !isSaneCleanup(cleaned, sourceText)) return; // the final cleanup had more to go on
     // If newer chunks arrived, preserve the newer suffix while applying corrected prefix.
     if (entry.rawText !== sourceText) {
       const latest = entry.rawText;
@@ -1048,6 +1049,7 @@ async function cleanupEntry(entry, showCleaningState = true) {
     clearTimeout(t);
     liveCleanupTimers.delete(entry.id);
   }
+  entry.final = true;
   if (showCleaningState) entry.textEl.classList.add("cleaning");
   try {
     const cleaned = await requestTranscriptCleanup(entry, entry.rawText, "final", {
@@ -2488,7 +2490,7 @@ window.addEventListener("DOMContentLoaded", () => {
 function showReflection(data) {
   lastError = null; // the lesson got over it
   // Learn Mode marks the explanations behind any gaps as shaky, so the tree shows what to dig into.
-  try { if (!data.failed) window.pokenLearnReflection?.(data); } catch (e) { console.warn("[Poken] learn reflection hook:", e); }
+  try { if (!data.failed) window.pokenLearnReflection?.(data, sessionTopic); } catch (e) { console.warn("[Poken] learn reflection hook:", e); }
   // Open questions: save what this session left hanging, and close the one it was started to
   // answer. Both are fire-and-forget — a storage failure must never block the reflection.
   try {
