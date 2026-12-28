@@ -1,6 +1,6 @@
 Poken: "learn by teaching" web app; the user teaches AI students powered by Gemini Live.
 
-verify: npm run verify   (typecheck, `node --check` on public/{app,learn,auth}.js, 4 offline script tests; no network or secrets)
+verify: npm run verify   (typecheck, `node --check` on public/{app,learn,auth}.js, offline script tests, attacks on a local server with a fake Gemini; no network or secrets)
 run: npm run dev   (tsx watch on :8000; needs GEMINI_API_KEY in .env)
 deploy: by hand, never from an agent: gcloud builds submit --config cloudbuild.yaml --project poken-app-260919
 

@@ -8,6 +8,7 @@ import { BlockList, isIP } from 'node:net';
 // ── Who is calling ───────────────────────────────────────────────────────────
 const ORIGINS = new Set([
   'https://poken.live', 'https://www.poken.live', // both are Cloud Run domain mappings
+  'https://poken-7skula3n3a-uc.a.run.app',        // the service's own address, listed in README.md
   ...(process.env.ALLOWED_ORIGINS || '').split(',').map(s => s.trim()).filter(Boolean),
 ]);
 export function originAllowed(origin: string | undefined): boolean {

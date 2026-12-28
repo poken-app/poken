@@ -343,6 +343,18 @@ future model swap goes quiet:
 - `process.exit(1)` on a missing key would kill the whole process (and every session on the
   instance); it throws instead.
 
+## Limits and private data (2026-12-27)
+
+- `server/guard.ts` holds the shared checks, `API_LIMITS` and the constants beside it hold the numbers, and
+  `public/app.js` mirrors the upload limits so people see a reason. Change both together.
+- A page on a new domain can load but not teach until its origin is in `guard.ts` or `ALLOWED_ORIGINS`.
+- `ai.live.connect()` never settles if Google refuses the connection. Always go through `openLive()`, which
+  rejects on an early close, an error or 15 seconds.
+- `npm run verify` runs `scripts/test-abuse.ts`, which attacks a local server backed by a fake Gemini. Add a check
+  there with any new message type or paid route.
+- The content policy is report-only. Before enforcing it, check sign-in, math, voice detection, file previews and
+  generated images in Chrome with no violations in the console.
+
 ## Mistakes already made (so you don't repeat them)
 
 - **Gemini's `onopen` fires synchronously inside `ai.live.connect()`**, before the awaited
