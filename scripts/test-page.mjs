@@ -261,6 +261,22 @@ const checks = {
     await until('the typed answer', () => JSON.stringify(live.at(-1).got).includes('TYPEDANSWER'));
     p.run('disconnect(true)');
   },
+  '"Resume last session" keeps the open question, and leaves the Learn notes out of the notes box': async () => {
+    const p = await lesson();
+    p.run("sessionMaterials = 'LEARNNOTES'; window.pokenSeedQuestion = { id: 'q1', question: 'WHYWALLS' }");
+    p.type('hi'); await until('token', () => p.run('!!resumeToken'));
+    p.run('resumeFailures = RESUME_MAX_FAILURES - 1; beginClientHandover(null, "test")');
+    await until('new socket', () => p.sockets[1]?.readyState === 1); p.sockets[1].terminate();
+    await until('giving up', () => p.run('ws === null'));
+    assert.equal(p.run('window.pokenSeedQuestion'), null); // not carried into some other lesson
+    p.run('clearTimeout(setupTimer)');
+    await p.el('resumeSessionBtn').click();
+    assert.equal(p.run('window.pokenSeedQuestion?.id'), 'q1');
+    assert.equal(p.run('materialsEl.value'), '');
+    await until('the lesson back', () => p.run('sessionReady && !handoverInProgress')); // or the next test gets this session
+    await wait(800);
+    p.run('disconnect(true)');
+  },
   'a handover waits for the sentence to end': async () => {
     const p = await lesson();
     p.type('pausetest');

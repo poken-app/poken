@@ -252,7 +252,8 @@ function storeSessionForResume() {
     sessionStorage.setItem(STORED_SESSION_KEY, JSON.stringify({
       token: resumeToken,
       materialsContext,
-      settings: { topic: sessionTopic, language: sessionLanguage, persona: selectedPersona, materials: sessionMaterials },
+      // materials is the box only: Learn notes are not the teacher's typing, and materialsContext already has them.
+      settings: { topic: sessionTopic, language: sessionLanguage, persona: selectedPersona, materials: materialsEl.value, seed: window.pokenSeedQuestion },
       savedAt: Date.now(),
     }));
   } catch (_) {}
@@ -1095,7 +1096,7 @@ async function cleanupEntry(entry, showCleaningState = true) {
   try {
     const cleaned = await requestTranscriptCleanup(entry, entry.rawText, "final", {
       context: buildTranscriptContext(entry),
-      materials: (sessionMaterials || "").substring(0, 2000),
+      materials: (sessionMaterials || materialsContext).substring(0, 2000),
     });
     if (entry.rawText !== sent) return;   // more words arrived meanwhile: a tidier old text must not replace them
     const text = isSaneCleanup(cleaned, entry.rawText) ? cleaned : entry.rawText;
@@ -2479,6 +2480,7 @@ if (resumeSessionBtn) {
     if (customTopic) customTopic.value = s.topic || "";
     if (sessionLanguageEl && s.language) sessionLanguageEl.value = s.language;
     if (materialsEl) materialsEl.value = s.materials || "";
+    window.pokenSeedQuestion = s.seed || null; // or answering it now leaves it open
     resumeToken = stored.token;
     materialsContext = stored.materialsContext || "";
     await connect({ resume: true });
@@ -3008,13 +3010,13 @@ async function connect(opts = {}) {
     if (handoverInProgress || awaitingReflection || brief) resumeFailures++;
     if (Math.max(resumeFailures, shortSessions) >= RESUME_MAX_FAILURES) {
       lastError = lastError || (awaitingReflection ? "The connection was lost before your reflection was written." : "Could not reconnect to the session.");
-      const held = [resumeToken, materialsContext];
+      const held = [resumeToken, materialsContext, window.pokenSeedQuestion];
       const typed = handoverQueue.filter(f => typeof f === "string" && f.includes('"type":"text_input"'));
       disconnect();
-      [resumeToken, materialsContext] = held;
+      [resumeToken, materialsContext, window.pokenSeedQuestion] = held;
       storeSessionForResume(); // the setup screen offers to resume it
       handoverQueue = typed;   // sent if they do
-      resumeToken = null; materialsContext = "";
+      resumeToken = null; materialsContext = ""; window.pokenSeedQuestion = null;
     } else {
       scheduleResume(`connection closed (code ${ev.code}), ${resumeFailures} failed attempts`);
     }
