@@ -269,6 +269,21 @@ const checks = {
       assert.deepEqual(d.t.learn_topics.map(t => t.id), change ? ['b'] : []);
     }
   },
+  '"Delete all" is only about what was there when it asked': async () => {
+    for (const change of [false, true]) {
+      const { d, p } = await signedIn();
+      for (let i = 0; i < 3; i++) d.t.learn_topics.push({ id: 'a' + i, user_id: 'A', title: 'T' + i, updated_at: '2026-01-01' });
+      await p.el('learnTopicsBtn').click(); await wait(50);
+      const all = e => [e, ...(e.children || []).flatMap(all)], clear = all(p.el('learnTopics')).find(e => e.className === 'learn-topics-clear');
+      p.ctx.pokenConfirm = async () => {   // meanwhile: another account signs in, or another tab starts a topic
+        if (change) { d.t.learn_topics = [{ id: 'b', user_id: 'B', title: 'Mine' }]; d.auth('B'); await wait(50); }
+        else d.t.learn_topics.push({ id: 'new', user_id: 'A', title: 'New', updated_at: '2026-02-01' });
+        return true;
+      };
+      await clear.fire('click'); await wait(400);
+      assert.deepEqual(d.t.learn_topics.map(t => t.id), [change ? 'b' : 'new']);
+    }
+  },
   'the question about unsaved work does not put the focus on leaving': async () => {
     const { d, p } = await signedIn(); d.net.fail = (t, o) => o === 'insert';
     let opts; p.ctx.pokenConfirm = async (o) => (opts = o, false);
