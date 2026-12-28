@@ -37,7 +37,7 @@ function pdfSlot(): Promise<void> {
  * node needs ~75 MB, freed when the child exits. The heap cap and timeout mean a pathological PDF
  * kills only the child, and the caller falls back to vision.
  */
-export async function pdfTextLayer(buf: Buffer, alive: () => boolean = () => true): Promise<{ text: string; pages: number }> {
+export async function pdfTextLayer(buf: Buffer, alive: () => boolean = () => true): Promise<{ text: string; pages: number; blank: number[] }> {
   await pdfSlot();
   try {
     if (!alive()) throw new Error('the visitor left');
@@ -48,7 +48,7 @@ export async function pdfTextLayer(buf: Buffer, alive: () => boolean = () => tru
   }
 }
 
-function runPdfWorker(buf: Buffer): Promise<{ text: string; pages: number }> {
+function runPdfWorker(buf: Buffer): Promise<{ text: string; pages: number; blank: number[] }> {
   return new Promise((resolve, reject) => {
     // spawn, not fork: nothing of the parent's tsx loader flags is inherited.
     const child = spawn(process.execPath, ['--max-old-space-size=256', PDF_WORKER], {

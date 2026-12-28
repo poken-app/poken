@@ -52,6 +52,7 @@ console.log = console.warn = console.error = () => {}; // quiet; the server's wr
 
 const server = (await import('../api/server.js')).default;
 const { pdfTextLayer } = await import('../server/materials-extract.js');
+const { readPdf } = await import('../server/materials-vision.js');
 await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
 const port = (server.address() as any).port;
 const H = `http://127.0.0.1:${port}`, OK = 'http://localhost:8000';
@@ -484,19 +485,23 @@ const checks: [string, () => Promise<void>][] = [
     c.ws.close();
   }],
   ['a PDF is read, and a small one that unpacks to 600 MB is stopped early', async () => {
-    const pdf = (page: Buffer) => {
+    const pdf = (page: Buffer, blanks = 0) => {
       const stream = deflateSync(deflateSync(page));
-      const objs = ['<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Kids[3 0 R]/Count 1>>',
+      const objs = ['<</Type/Catalog/Pages 2 0 R>>', `<</Type/Pages/Kids[3 0 R${Array.from({ length: blanks }, (_, i) => ` ${6 + i} 0 R`).join('')}]/Count ${1 + blanks}>>`,
         '<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Contents 4 0 R/Resources<</Font<</F 5 0 R>>>>>>',
         `<</Length ${stream.length}/Filter[/FlateDecode/FlateDecode]>>\nstream\n${stream.toString('latin1')}\nendstream`,
-        '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>'];
-      let out = '%PDF-1.7\n', xref = 'xref\n0 6\n0000000000 65535 f \n';
+        '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>', ...Array(blanks).fill('<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]>>')];
+      let out = '%PDF-1.7\n', xref = `xref\n0 ${6 + blanks}\n0000000000 65535 f \n`;
       objs.forEach((o, i) => { xref += String(out.length).padStart(10, '0') + ' 00000 n \n'; out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
-      return Buffer.from(`${out}${xref}trailer<</Size 6/Root 1 0 R>>\nstartxref\n${out.length}\n%%EOF`, 'latin1');
+      return Buffer.from(`${out}${xref}trailer<</Size ${6 + blanks}/Root 1 0 R>>\nstartxref\n${out.length}\n%%EOF`, 'latin1');
     };
     const read = await pdfTextLayer(pdf(Buffer.from('BT /F 12 Tf 50 700 Td (Cells divide) Tj ET')));
     assert.match(read.text, /Cells divide/);
     assert.equal(read.pages, 1);
+    // A typed cover on scanned pages: the text is used, and the pages nobody could read are named.
+    const typed = Buffer.from(`BT /F 1 Tf 50 700 Td (${'Cells divide. '.repeat(80)}) Tj ET`);
+    assert.match((await readPdf({} as any, pdf(typed, 4), 'a.pdf')).text, /^\[Pages with little or no readable text, perhaps scans or pictures: 2, 3, 4, 5\]\n\nCells/);
+    assert.match((await readPdf({} as any, pdf(typed), 'a.pdf')).text, /^Cells/);
     // Windows reports a killed process as "exited 1".
     await assert.rejects(pdfTextLayer(pdf(Buffer.alloc(600 * MB, 0x20))), /PDF text worker (killed|exited 1$)/);
   }],

@@ -76,13 +76,14 @@ Format your response with clear section headers.`;
  * Nearly every handout, exported deck and paper carries real text, and reading it locally takes
  * milliseconds and returns all of it. Vision has to re-type the whole document as model output
  * (~20 s for 8 pages), so it is kept for scanned and image-only PDFs, which have no text layer.
- * The trade: a text-layer PDF no longer gets its figures described.
+ * The trade: a text-layer PDF no longer gets its figures described, and scanned pages among typed ones are only named.
  */
 export async function readPdf(ai: GoogleGenAI, buf: Buffer, filename: string, alive: () => boolean = () => true): Promise<VisionAnalysisResult> {
   try {
-    const { text, pages } = await pdfTextLayer(buf, alive);
+    const { text, pages, blank } = await pdfTextLayer(buf, alive);
     if (pages > 0 && text.replace(/\s/g, '').length / pages >= MIN_TEXT_CHARS_PER_PAGE) {
-      return { text: text.trim(), visualElements: [], filename, type: 'pdf', pageCount: pages };
+      const missing = blank.length ? `[Pages with little or no readable text, perhaps scans or pictures: ${blank.slice(0, 50).join(', ')}${blank.length > 50 ? ` and ${blank.length - 50} more` : ''}]\n\n` : '';
+      return { text: missing + text.trim(), visualElements: [], filename, type: 'pdf', pageCount: pages };
     }
   } catch (e: any) {
     if (!alive()) throw e; // nobody is waiting, so don't pay for vision

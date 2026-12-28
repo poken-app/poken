@@ -1,4 +1,4 @@
-// Reads one PDF on stdin and prints {"text", "pages"} as JSON on stdout, then exits.
+// Reads one PDF on stdin and prints {"text", "pages", "blank"} as JSON on stdout, then exits.
 // Spawned as a plain-node child by pdfTextLayer() in materials-extract.ts, which explains why.
 import { once } from 'node:events';
 import { Worker } from 'node:worker_threads';
@@ -16,8 +16,12 @@ for await (const chunk of process.stdin) chunks.push(chunk);
 const parser = new PDFParse({ data: new Uint8Array(Buffer.concat(chunks)) });
 try {
   const r = await parser.getText({ pageJoiner: '' });
+  // A page with nothing of its own. Short is not the same: "Thank you", "1 + 1 = 2" and a five-word Chinese
+  // slide were read in full. A page number ("3", "3 / 12") and a scanner stamp are all many scans carry.
+  const stamp = /scanned (by|with)[^\n]*|camscanner|扫描全能王[^\n]*|\bpage\b|\bof\b/gi;
+  const blank = (r?.pages ?? []).filter(p => /^[\s/|–-]*(\d{1,4}[\s/|–-]*){0,2}$/.test(p.text.replace(stamp, '').trim())).map(p => p.num);
   // The server keeps 120,000 characters at most; the cap stops a hostile PDF from filling its memory.
-  process.stdout.write(JSON.stringify({ text: (r?.text ?? '').slice(0, 2_000_000), pages: r?.total ?? 0 }));
+  process.stdout.write(JSON.stringify({ text: (r?.text ?? '').slice(0, 2_000_000), pages: r?.total ?? 0, blank }));
 } finally {
   await parser.destroy().catch(() => {});
 }
