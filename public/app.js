@@ -1591,7 +1591,7 @@ function renderDocInto(container, doc) {
     el = document.createElement("img");
     el.alt = doc.name;
   } else if (doc.mimeType.includes("officedocument")) {
-    container.textContent = "No preview for this file type. Your student has read it.";
+    container.textContent = "No preview for this file type."   // whether the student read it, the notice says;
     return;
   } else {
     el = document.createElement("iframe");
@@ -2781,7 +2781,10 @@ function disconnect(keepScreen = false) {
   if (!keepScreen) {
     // An error stays on screen long enough to read before returning to setup.
     if (lastError) setStatus(lastError, "error");
-    setupTimer = setTimeout(showSetup, lastError ? 4000 : 800);
+    setupTimer = setTimeout(() => {
+      showSetup();
+      if (lastError) { showSessionToast(lastError, "error"); hideSessionToastIn(8000); }   // setup does not say why otherwise
+    }, lastError ? 4000 : 800);
   }
 }
 

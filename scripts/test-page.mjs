@@ -892,6 +892,18 @@ const checks = {
     const modal = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8').match(/<div id="timeoutModal"[^>]*>/)[0];
     assert.ok(!modal.includes('aria-live'), 'the countdown is not read out every second');
   },
+  'words: the viewer makes no claim about reading, and setup still says why a lesson did not start': async () => {
+    const p = page(port);
+    p.run("openDocViewer({ name: 'a.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', url: 'blob:x' })");
+    assert.equal(p.run('docViewerBody.textContent'), 'No preview for this file type.');
+    p.run('showSetup = () => {}');   // the stub cannot draw the setup screen
+    const real = p.ctx.setTimeout;
+    p.ctx.setTimeout = (f, ms) => real(f, ms === 4000 ? 0 : ms);   // the four seconds the error stays on the lesson screen
+    p.run("lastError = 'Could not start.'; disconnect()");
+    await wait(50);
+    assert.equal(p.run('sessionToast.textContent'), 'Could not start.');
+    p.run('clearTimeout(setupTimer); clearInterval(proTipInterval)');
+  },
 };
 
 let failed = 0;
