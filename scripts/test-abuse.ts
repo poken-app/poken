@@ -404,6 +404,29 @@ const checks: [string, () => Promise<void>][] = [
       for (const c of [gone, quiet, slow, idle]) c.ws.terminate();
     } finally { globalThis.setInterval = real; }
   }],
+  ['a typed lesson is summarised for a fresh session, like a spoken one', async () => {
+    const { c } = await lesson();
+    for (let i = 0; i < 10; i++) c.send({ type: 'text_input', text: `TYPEDLINE${i} about cells` });
+    await until('the summary request', () => prompts.some(p => p.includes('summarize what has been covered') && p.includes('TYPEDLINE0')));
+    c.ws.terminate();
+  }],
+  ['a reconnect tells the student each line once', async () => {
+    let { c } = await lesson();
+    c.send({ type: 'text_input', text: 'ONLYFACT about water' });
+    await until('the token', () => c.of('session_state').length);
+    for (let i = 0; i < 2; i++) {
+      const token = c.of('session_state').at(-1).resumeToken, n = live.length;
+      c.ws.terminate();
+      c = await connect();
+      c.send({ type: 'resume', token: { ...token, handles: {} } });
+      c.send({ type: 'ready_to_start' });
+      await until('the resume note', () => live[n]?.got.length >= 2);
+      assert.equal(live[n].got.map(m => m.realtimeInput?.text ?? '').find(t => t.startsWith('[RESUME]'))!.split('ONLYFACT').length - 1, 1);
+      c.send({ type: 'set_persona', persona: 'skeptic' }); // pushes a fresh token
+      await until('the next token', () => c.of('session_state').length);
+    }
+    c.ws.terminate();
+  }],
   ['oversized audio is ignored; normal messages pass', async () => {
     const { c, gem } = await lesson();
     c.ws.send(Buffer.alloc(0.9 * MB));

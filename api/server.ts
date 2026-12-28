@@ -1254,7 +1254,7 @@ function buildServer(): http.Server {
         handles,
         handleAt: handleIssuedAt,
         lastExchangeAt,
-        digest: buildDigest(),
+        digest: digestSummary, // the recent lines travel in logTail; a digest holding them too told them again
         logTail,
         elapsedMs,
         issuedAt: Date.now(),
@@ -1579,6 +1579,7 @@ function buildServer(): http.Server {
       sendText(userText);
       logTurn('teacher', 'Teacher', userText);
       lastExchangeAt = Date.now();
+      if (++teacherTurns % 10 === 0) refreshDigestSummary().catch(() => {}); // a typed lesson needs its summary too
       pushSessionState();
       if (isVisionRefreshRequest(userText)) {
         console.log('[Poken] Vision refresh requested via text_input');
