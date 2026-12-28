@@ -202,6 +202,11 @@ export async function fetchPublicText(raw: string, { maxBytes = 2_000_000, timeo
 export function htmlToReadableText(html: string): string {
   return html
     .replace(/<(script|style)\b[\s\S]*?(?:<\/\1\s*>|$)/gi, ' ')
+    // A long menu used to be all that fit. Only a closed <nav> goes: from its last opening tag to its end.
+    .split(/<\/nav\s*>/i).map((part, i, parts) => {
+      const open = i < parts.length - 1 ? Math.max(part.lastIndexOf('<nav'), part.lastIndexOf('<NAV')) : -1;
+      return open >= 0 && /[\s>]/.test(part[open + 4] ?? '') ? part.slice(0, open) : part;
+    }).join(' ')
     .replace(/<[^<>]+>/g, ' ')
     .replace(/&nbsp;/gi, ' ')
     .replace(/&lt;/gi, '<')

@@ -62,6 +62,11 @@ for (const u of ['http://127.0.0.1/', 'http://localhost/', 'http://2130706433/',
 }
 
 assert.equal(htmlToReadableText('<style>a{}</style><h1>Cells&nbsp;&amp; DNA</h1><script>x("</p>")</script><p>a&lt;b &amp;lt;</p>'), 'Cells & DNA a<b &lt;');
+// Menus go, and a page is never lost with them.
+for (const [page, text] of [
+  ['<nav class="a">Menu</nav><p>Cells</p>', 'Cells'], ['<main><h1>Mitosis</h1><nav>Skip</nav><p>Phases</p></main>', 'Mitosis Phases'],
+  ['<nav-bar></nav-bar><div>Cells</div>', 'Cells'], ['<script>a="<nav>"</script>Cells<script>b="</nav>"</script>', 'Cells'], ['İİİİ<nav>Menu</nav> Cells', 'İİİİ Cells'], ['<nav><p>Cells</p>', 'Cells'], ['<nav>Menu</nav><div>Cells</div></nav>', 'Cells'],
+]) assert.equal(htmlToReadableText(page), text);
 for (const evil of ['<', '<script', '<style ', '<a ']) {
   const t = Date.now();
   htmlToReadableText(evil.repeat(2_000_000 / evil.length));
@@ -121,6 +126,14 @@ reserveUpload(100 * MB)!();
   assert.equal(most, 30);
   assert.equal(ran, 13);
   assert.equal(all.at(-1)!.status, 'rejected');
+}
+// A scanned PDF's description reaches the student whole.
+{
+  const { readPdf, formatForContext } = await import('../server/materials-vision.js');
+  const reply = '## TEXT CONTENT\nLab 3\n\n## VISUAL ELEMENTS\n- **[Table] Table 1 (Page 2):**\n  | 5 | 50 |\n- **[Chart] Rate (Michaelis) (Page 3):** Vmax = 60.';
+  const ai: any = { models: { generateContent: async () => ({ text: reply }) } };
+  const out = formatForContext(await readPdf(ai, Buffer.from('not a pdf'), 's.pdf'));
+  assert.ok(out.includes('| 5 | 50 |') && out.includes('Vmax = 60'));
 }
 // A stream of small files cannot keep a large one waiting.
 {

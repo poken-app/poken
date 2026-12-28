@@ -358,7 +358,7 @@ const PERSONA_TRAITS: Record<string, string> = {
 function getStudentInstruction(topic: string, persona: string, materials: string, video: boolean, language: string): string {
   const personaTrait = PERSONA_TRAITS[persona] || PERSONA_TRAITS.eager;
 
-  const hasVisualElements = materials.includes('### Visual Elements') || materials.includes('### Visual Summary');
+  const hasVisualElements = /^#{2,3} visual (elements|summary)/im.test(materials);
   const materialsSection = materials.trim()
     ? `You have the teacher's notes and documents below (PDFs, slides, videos, etc. — kept as reference). You've gone through them but didn't fully understand everything — some parts confused you or didn't stick:\n\n---\n${materials.trim()}\n---\n\nRefer to these naturally as **your notes**: "In the handout it said… but I didn't get…" or "The slide about X — is that the same as what you're saying?" Do not recite long passages; treat them as something you half-understood and want the teacher to clarify.${hasVisualElements ? '\nWhen referencing visual elements from the materials, use the exact labels (e.g., "Figure 3 on page 5", "the chart showing...") so the teacher knows what you\'re referring to.' : ''}`
     : `You have general background knowledge from school and everyday life, but you haven't formally studied this topic. You may have vague familiarity with some terms or ideas, but your understanding is patchy and you have real gaps.`;
@@ -1549,11 +1549,13 @@ function buildServer(): http.Server {
       const urls = sharedUrls(userText);
       if (urls.length) {
         (async () => {
+          const unread: string[] = [];
           for (const u of urls) {
-            if (!allow(`link:${ip}`, 30)) return;
-            const note = await fetchUrlContextNote(u);
+            const note = allow(`link:${ip}`, 30) ? await fetchUrlContextNote(u) : null;
             if (note) sendText(note);
+            else unread.push(clip(u, 60));
           }
+          if (unread.length) sendJson({ type: 'notice', message: `Your student couldn't open ${unread.join(' or ')}. Paste the text or upload the file.` });
         })();
       }
       maybeCoach(userText);

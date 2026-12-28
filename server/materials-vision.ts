@@ -120,8 +120,8 @@ async function analyzePdfWithVision(ai: GoogleGenAI, buf: Buffer, filename: stri
   const raw = (gen.text || '').trim();
   // Throw, never return an empty result: the callers would add a heading and report the file as read.
   if (!raw) throw new Error('No text came back for that PDF.');
-  const { text, visualElements } = parseVisionResponse(raw);
-  return { text: text || raw, visualElements, filename, type: 'pdf' };
+  // Kept whole: picking it apart dropped table rows and any figure labelled a little differently.
+  return { text: raw, visualElements: [], filename, type: 'pdf' };
 }
 
 /** Full visual understanding of an image, not just OCR. */
@@ -197,32 +197,4 @@ export async function waitForFileActive(
 
 function classify(s: string, rules: [VisualType, string[]][], fallback: VisualType): VisualType {
   return rules.find(([, words]) => words.some(w => s.includes(w)))?.[0] ?? fallback;
-}
-
-function parseVisionResponse(raw: string): { text: string; visualElements: VisualElement[] } {
-  const textMatch = raw.match(/##\s*TEXT\s*CONTENT\s*\n([\s\S]*?)(?=##\s*VISUAL\s*ELEMENTS|$)/i);
-  const visualMatch = raw.match(/##\s*VISUAL\s*ELEMENTS\s*\n([\s\S]*?)$/i);
-  const visualElements: VisualElement[] = [];
-
-  if (visualMatch) {
-    // **[Type] Label (Page N):** Description
-    const elementRegex = /\*\*\[(\w+)\]\s*([^(]+?)(?:\(Page\s*(\d+)\))?\s*:\*\*\s*(.+)/gi;
-    for (const m of visualMatch[1].trim().matchAll(elementRegex)) {
-      visualElements.push({
-        page: m[3] ? parseInt(m[3], 10) : undefined,
-        label: m[2].trim(),
-        type: classify(m[1].toLowerCase(), [
-          ['figure', ['figure']],
-          ['chart', ['chart', 'graph']],
-          ['table', ['table']],
-          ['equation', ['equation', 'formula']],
-          ['diagram', ['diagram']],
-          ['photo', ['photo']],
-        ], 'other'),
-        description: m[4].trim(),
-      });
-    }
-  }
-
-  return { text: textMatch ? textMatch[1].trim() : raw, visualElements };
 }
