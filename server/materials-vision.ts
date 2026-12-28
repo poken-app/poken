@@ -134,6 +134,9 @@ async function analyzePdfWithVision(ai: GoogleGenAI, buf: Buffer, filename: stri
 }
 
 export const CUT_MARK = '[This file was too long to read in full, or reading it stopped early. The rest of it is missing here.]';
+/** A full quota, a fault at Gemini or no answer from it: not the file's fault, and worth another try. */
+export const isBusy = (e: any) => e?.status === 429 || e?.status >= 500 || /abort|fetch failed/i.test(e?.message);
+
 /** Gemini can stop part-way (length, safety, recitation) without an error: what came is not the whole file. */
 export function cutMark(gen: { text?: string; candidates?: { finishReason?: string }[] }): string {
   const why = gen.candidates?.[0]?.finishReason;

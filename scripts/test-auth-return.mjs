@@ -61,4 +61,28 @@ function load({ search = '', hash = '', store = {} } = {}) {
   auth.writeReturn('setup');
   assert.equal(typeof auth.takeReturn, 'function');
 }
+// what goes wrong is said
+/** auth.js with a stand-in for supabase-js; returns what it told the person. */
+async function said({ search = '', sb }) {
+  const alerts = [], window = { alert: m => alerts.push(m), addEventListener() {} };
+  const ctx = { window, console: { warn() {} }, sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    location: { origin: 'https://poken.live', pathname: '/', search, hash: '' }, history: { replaceState() {}, state: null },
+    URLSearchParams, URL, load: async () => ({ createClient: () => sb }) };
+  vm.createContext(ctx);
+  vm.runInContext(readFileSync(new URL('../public/auth.js', import.meta.url), 'utf8').replace('import(SUPABASE_JS_URL)', 'load()'), ctx);
+  await new Promise(r => setTimeout(r, 20));
+  return { alerts, auth: window.pokenAuth };
+}
+{
+  const sb = kept => ({ auth: { onAuthStateChange() {}, signOut: async () => ({ error: new Error('offline') }), getSession: async () => ({ data: { session: kept }, error: null }),
+    initialize: async () => ({ error: null }) } });
+  for (const [kept, n] of [[{}, 1], [null, 0]]) {
+    const { alerts, auth } = await said({ sb: sb(kept) });
+    assert.equal(await auth.signOut(), false);
+    assert.equal(alerts.length, n, 'a sign-out that left the session is said');
+  }
+  for (const [search, n] of [['?error=server_error', 1], ['?error=access_denied', 0]])
+    assert.equal((await said({ search, sb: sb(null) })).alerts.length, n, search);
+}
+
 console.log('auth return-intent checks OK');

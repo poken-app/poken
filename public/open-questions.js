@@ -75,6 +75,7 @@
 
   function render() {
     listEl.replaceChildren();
+    if (user && window.pokenQuestionsLost === user.id) listEl.append(el("div", "q-empty", "Questions from a recent lesson couldn't be saved, so they are not here."));
     if (!rows.length) {
       listEl.append(el("div", "q-empty", "Nothing open. Teach something and see what your students ask."));
       return;

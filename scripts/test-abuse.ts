@@ -390,6 +390,10 @@ const checks: [string, () => Promise<void>][] = [
     httpReply = () => null;
     const busy = await to('/api/learn/material', new Uint8Array([1, 2, 3]), 'image/png');
     assert.equal(busy.status, 503);
+    const { c: z } = await lesson();
+    share(z, 'a.png', Buffer.from([1, 2, 3]), 'image/png'); await until('processed', () => z.of('material_processed').length);
+    assert.match(z.of('material_processed')[0].reason, /again in a minute/);
+    z.ws.close();
     httpReply = () => ''; // no answer at all: the connection drops
     assert.equal((await to('/api/learn/material', new Uint8Array([1, 2, 3]), 'image/png')).status, 503);
     httpReply = undefined; fileReply = was;

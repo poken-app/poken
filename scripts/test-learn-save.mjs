@@ -376,6 +376,23 @@ const checks = {
     await p.el('learnFile').fire('change'); await wait();
     assert.equal(p.el('learnUploadText').textContent, said);
   },
+  'questions that could not be saved after every try are said to be missing': async () => {
+    const { d, p } = await signedIn(); p.load('open-questions.js'); d.auth('A'); await wait();
+    d.net.fail = (t, o) => t === 'open_questions' && o !== 'select';
+    await p.ctx.pokenStore.saveOpenQuestions({ title: 'Plants' }, [{ id: 'q', question: 'Why?', reason: 'skipped' }], [1]); await wait(40);
+    p.el('openQuestionsLink').fire('click'); await wait(200);
+    const all = e => [e, ...(e.children || []).flatMap(all)];
+    assert.match(all(p.el('questionsList')).map(e => e.textContent).join(' '), /couldn't be saved/);
+  },
+  'fifty topics are all of them, and only a fifty-first says the list stops': async () => {
+    for (const [n, stops] of [[50, false], [51, true]]) {
+      const { d, p } = await signedIn();
+      for (let i = 0; i < n; i++) d.t.learn_topics.push({ id: 't' + i, user_id: 'A', title: 'T' + i, language: 'English', updated_at: '2026-01-01' });
+      await p.el('learnTopicsBtn').click(); await wait();
+      const all = e => [e, ...(e.children || []).flatMap(all)];
+      assert.equal(/50 newest/.test(all(p.el('learnTopics')).map(e => e.textContent).join(' ')), stops, `${n} topics`);
+    }
+  },
   'the question about unsaved work does not put the focus on leaving': async () => {
     const { d, p } = await signedIn(); d.net.fail = (t, o) => o === 'insert';
     let opts; p.ctx.pokenConfirm = async (o) => (opts = o, false);

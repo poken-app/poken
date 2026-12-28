@@ -121,6 +121,10 @@
       return true;
     } catch (err) {
       warn("signOut failed", err);
+      // A failed sign-out usually forgets the session all the same. With an expired one and no network it
+      // does not, and the next person at this computer would still be signed in.
+      const still = await client().then(sb => sb.auth.getSession()).catch(error => ({ error }));
+      if (still.error || still.data?.session) window.alert("Couldn't sign out. Check your connection and try again.");
       return false;
     }
   }
@@ -203,6 +207,8 @@
       if (urlError) throw new Error(urlError);
     } catch (err) {
       warn("sign-in callback failed", err);
+      // Not after a cancel on Google's page: they know.
+      if ((query.get("error") || hash.get("error")) !== "access_denied") window.alert("Google sign-in didn't finish. Try again.");
     } finally {
       cleanAuthUrl();
     }

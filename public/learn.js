@@ -1392,7 +1392,9 @@
     const run = ++topicsRun;
     const s = store();
     if (!s || !user) { topicsEl.replaceChildren(); return; }
-    const list = await s.listTopics();
+    let list = await s.listTopics();
+    const more = list?.length > 50;
+    if (more) list = list.slice(0, 50);
     if (run !== topicsRun) return;               // a newer call owns the list now
     topicsEl.replaceChildren();
     if (nodes.length || (list && !list.length)) return;   // a tree opened meanwhile, or nothing saved yet
@@ -1413,7 +1415,7 @@
       const n = list.length;
       const ok = await ask({
         // The list stops at the newest 50. Only what it shows is deleted: older topics show up next.
-        title: n < 50 ? `Delete all ${n} topic${n === 1 ? "" : "s"}?` : `Delete the ${n} topics listed?`,
+        title: !more ? `Delete all ${n} topic${n === 1 ? "" : "s"}?` : `Delete the ${n} topics listed?`,
         body: "Everything you explored in them will be removed. This can't be undone.",
         confirmLabel: "Delete all",
       });
@@ -1424,7 +1426,7 @@
     });
     h.append(hText, clearAll);
     topicsEl.append(h);
-    if (list.length >= 50) {   // learn-store lists no more, and the older ones are not gone
+    if (more) {   // only 50 are listed, and the older ones are not gone
       const note = document.createElement("small");
       note.textContent = "Only your 50 newest topics are listed.";
       topicsEl.append(note);

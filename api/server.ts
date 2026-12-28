@@ -20,6 +20,7 @@ import {
   formatForContext,
   cutMark,
   CUT_MARK,
+  isBusy,
 } from '../server/materials-vision.js';
 import {
   processVideoMaterial,
@@ -851,12 +852,17 @@ function buildServer(): http.Server {
     }
   }
 
+  const couldNotRead = (name: string, busy?: boolean) => busy
+    ? `Couldn't read "${name}" just now. Your student hasn't seen it. Share it again in a minute.`
+    : `Couldn't read "${name}". Your student hasn't seen it.`;
+
   /** Vision analysis for PDFs, images and videos; plain text extraction (plus OCR for images) otherwise or on failure. */
-  async function extractMaterialTextWithFallback(name: string, buf: Buffer, mimeType: string, alive: () => boolean): Promise<{ content: string; error?: string }> {
+  async function extractMaterialTextWithFallback(name: string, buf: Buffer, mimeType: string, alive: () => boolean): Promise<{ content: string; error?: string; busy?: boolean }> {
     const isPdf = mimeType === 'application/pdf' || name.toLowerCase().endsWith('.pdf');
     const isImage = isImageLikeFile(mimeType, name);
     const isVideo = isVideoMime(mimeType);
 
+    let busy = false;
     if (isPdf || isImage || isVideo) {
       try {
         const formatted = isVideo
@@ -865,6 +871,7 @@ function buildServer(): http.Server {
         return { content: formatted };
       } catch (e: any) {
         if (!alive()) throw e;
+        busy = isBusy(e);
         console.error('[Poken] Vision analysis failed, falling back to text:', e.message);
       }
     }
@@ -878,7 +885,7 @@ function buildServer(): http.Server {
       }
     }
     const trimmed = text.trim();
-    if (!trimmed) return { content: '', error: isImage || isVideo ? 'Could not analyze it. Try again.' : error };
+    if (!trimmed) return { content: '', busy, error: isImage || isVideo ? 'Could not analyze it. Try again.' : error };
     return { content: trimmed };
   }
 
@@ -1546,7 +1553,7 @@ function buildServer(): http.Server {
     async function processMaterialFile({ name, buf, mimeType }: SharedFile): Promise<string> {
       sendJson({ type: 'material_processing', filename: name });
       try {
-        let { content, error } = await takeTurn(buf.length, alive, () => extractMaterialTextWithFallback(name, buf, mimeType, alive));
+        let { content, error, busy } = await takeTurn(buf.length, alive, () => extractMaterialTextWithFallback(name, buf, mimeType, alive));
         const cut = content.length > 20_000 || content.includes(CUT_MARK);
         content = shorten(content, 20_000);
         if (content) {
@@ -1563,7 +1570,7 @@ function buildServer(): http.Server {
         }
         sendJson({ type: 'material_processed', filename: name, ...(content
           ? cut && { reason: `"${name}" was not read in full. Your student only has the first part of it.` }
-          : { failed: true, reason: `Couldn't read "${name}". Your student hasn't seen it.` }) });
+          : { failed: true, reason: couldNotRead(name, busy) }) });
         if (content) return `[The teacher has shared a study material: "${name}".]\n\nContent:\n${content}`;
         return `[The teacher has shared a file: "${name}".]${error ? ` (${error})` : ''}`;
       } catch (e: any) {
@@ -1687,8 +1694,8 @@ function buildServer(): http.Server {
           pendingMaterialFiles.splice(0).map(async (f, idx) => {
             sendJson({ type: 'material_progress', filename: f.name, status: 'processing', current: idx + 1, total });
             try {
-              const { content } = await takeTurn(f.buf.length, alive, () => extractMaterialTextWithFallback(f.name, f.buf, f.mimeType, alive));
-              return { name: f.name, content };
+              const { content, busy } = await takeTurn(f.buf.length, alive, () => extractMaterialTextWithFallback(f.name, f.buf, f.mimeType, alive));
+              return { name: f.name, content, busy };
             } finally {
               f.release();
               sendJson({ type: 'material_progress', filename: f.name, status: 'done', current: idx + 1, total });
@@ -1701,7 +1708,7 @@ function buildServer(): http.Server {
             fullMaterials += '\n\n---\n[From file: ' + name + ']\n' + shorten(content, MAX_MATERIALS_CHARS);
             if (content.includes(CUT_MARK) || content.length > MAX_MATERIALS_CHARS || fullMaterials.length > MAX_MATERIALS_CHARS * 2) cut.push(`"${name}"`);
           } else if (r.status === 'fulfilled') {
-            notices.push(`Couldn't read "${r.value.name}". Your student hasn't seen it.`);
+            notices.push(couldNotRead(r.value.name, r.value.busy));
           }
         }
       }

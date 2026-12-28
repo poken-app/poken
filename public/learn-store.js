@@ -62,7 +62,7 @@
         .from("learn_topics")
         .select("id, title, language, updated_at")
         .order("updated_at", { ascending: false })
-        .limit(TOPIC_LIST_LIMIT);
+        .limit(TOPIC_LIST_LIMIT + 1);   // one more than is shown, to know there are more
       if (error) throw error;
       return data || [];
     } catch (err) {
@@ -329,6 +329,7 @@
       // into the account of someone who signed in meanwhile.
       const who = onlyFor || ctx?.userId;
       if (who && retries.length) setTimeout(() => saveOpenQuestions(topic, questions, retries.slice(1), who), retries[0]);
+      else window.pokenQuestionsLost = who;   // the Open questions page says so
       return 0;
     }
   }
