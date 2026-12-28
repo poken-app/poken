@@ -645,9 +645,9 @@ const reflectionFailed = (topic: string) =>
 function cleanQuestionText(raw: string): string {
   return raw
     // A space, not nothing: the asterisks are often the only word boundary ("actually*cells*").
-    .replace(/\*{1,3}(?=\p{L})([^*]*(?!\*)[\p{L}\p{P}])\*{1,3}(?![A-Za-z0-9*])/gu, ' $1 ') // only around words: 3*4 and x**2 stay
+    .replace(/(?<!(?<!\p{L})[A-Za-z])\*{1,3}(?=\p{L})([^*]*(?!\*)[\p{L}\p{P}])\*{1,3}(?![A-Za-z0-9*])/gu, ' $1 ') // only around words: 3*4 and x**2 stay
     .replace(/(?<![\p{L}\p{N}*])\*\*(?=[^\s*])([^*]*[^\s*])\*\*(?![\p{L}\p{N}*])/gu, '$1') // **pH 7**
-    .replace(/(?<=\p{L})\*+(?=[?.!,;:]|$)|^\s*\*+(?:\s+|$)/gu, '') // a stray one, or nothing but asterisks
+    .replace(/(?<=\p{L}{2})\*+(?=[?.!,;:]|$)|^\s*\*+(?:\s+|$)/gu, '') // a stray one, or nothing but asterisks
     .replace(/\s+/g, ' ')
     .replace(/\s+([,.;:!?])/g, '$1')
     .trim()

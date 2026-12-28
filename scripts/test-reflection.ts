@@ -244,3 +244,9 @@ for (const [asked, saved] of [['Why is **pH 7** neutral?', 'Why is pH 7 neutral?
   assert.equal(coerceReflection({ summary: 's', openQuestions: [{ question: asked, reason: 'skipped' }] }, [], 't').openQuestions[0].question, saved);
 }
 console.log('test-reflection: maths questions kept');
+
+// A star after a single letter is mathematics (f*g, g*), not markdown.
+assert.equal(
+  coerceReflection({ openQuestions: [{ question: 'Is f*g the convolution of f and g*?', reason: 'wrong' }] }, []).openQuestions[0].question,
+  'Is f*g the convolution of f and g*?',
+);
