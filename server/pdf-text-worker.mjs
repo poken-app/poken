@@ -15,7 +15,7 @@ const chunks = [];
 for await (const chunk of process.stdin) chunks.push(chunk);
 const parser = new PDFParse({ data: new Uint8Array(Buffer.concat(chunks)) });
 try {
-  const r = await parser.getText();
+  const r = await parser.getText({ pageJoiner: '' });
   // The server keeps 120,000 characters at most; the cap stops a hostile PDF from filling its memory.
   process.stdout.write(JSON.stringify({ text: (r?.text ?? '').slice(0, 2_000_000), pages: r?.total ?? 0 }));
 } finally {

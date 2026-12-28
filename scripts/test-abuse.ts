@@ -16,6 +16,7 @@ async function until(what: string, ok: () => unknown, ms = 5_000) {
 }
 
 // ── Fake Gemini ──────────────────────────────────────────────────────────────
+let fileReply = 'fine';
 let opened = 0, closed = 0, refuseLive = false, streamed = 0;
 const live: { socket: WebSocket; got: any[] }[] = [];
 const prompts: string[] = [];
@@ -30,7 +31,7 @@ const gemini = http.createServer((req, res) => {
       return void res.on('close', () => clearInterval(t));
     }
     res.setHeader('content-type', 'application/json');
-    res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'fine' }] } }] }));
+    res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: fileReply }] } }] }));
   });
 });
 new WebSocketServer({ server: gemini, verifyClient: (_i: any, cb: any) => setTimeout(() => (refuseLive ? cb(false, 429) : cb(true)), 150) })
@@ -95,6 +96,24 @@ const received = (all: Client[]) => Promise.all(all.map(c => new Promise(r => { 
 const notice = async (c: Client, what: string) => { await until(`the notice about ${what}`, () => c.of('notice').length); return c.of('notice')[0].message as string; };
 
 const checks: [string, () => Promise<void>][] = [
+  ['leaving Learn during the source lookup does not start an explanation', async () => {
+    const realFetch = globalThis.fetch;
+    let looking = false;
+    globalThis.fetch = (async (u: any, o: any) => {
+      if (!String(u).includes('wikipedia.org')) return realFetch(u, o);
+      looking = true; await wait(300); return new Response('{}');
+    }) as any;
+    try {
+      const before = prompts.length;
+      const r = http.request(H + '/api/learn/explain', { method: 'POST', headers: { origin: OK, 'x-forwarded-for': freshIp(), 'content-type': 'application/json' } });
+      r.on('error', () => {});
+      r.end('{"topic":"walkaway"}');
+      await until('the lookup', () => looking);
+      r.destroy();
+      await wait(800);
+      assert.equal(prompts.length, before);
+    } finally { globalThis.fetch = realFetch; }
+  }],
   ['1. only our own pages can connect', async () => {
     for (const origin of [undefined, 'null', 'https://evil.example', 'https://poken.live.evil.example']) {
       const r = await new Promise<string>(resolve => {
@@ -401,6 +420,8 @@ const checks: [string, () => Promise<void>][] = [
     await assert.rejects(pdfTextLayer(pdf(Buffer.alloc(600 * MB, 0x20))), /PDF text worker (killed|exited 1$)/);
   }],
   ['8-9. Gemini routes: origin, size and rate', async () => {
+    for (const [path, body] of [['/api/learn/explain', { topic: 't', language: 9 }], ['/api/learn/extras', { topic: 't', text: 'x', language: {} }], ['/api/cleanup-transcript', { text: 'hi', language: 9 }]] as const)
+      assert.notEqual(await post(path, JSON.stringify(body)), 500, path);
     const paths = { '/api/cleanup-transcript': 65, '/api/learn/explain': 257, '/api/learn/extras': 65, '/api/learn/visual': 65, '/api/learn/material': 8 * 1024 + 1 };
     for (const [path, kb] of Object.entries(paths)) {
       assert.equal(await post(path, '{}', { origin: 'https://evil.example' }), 403, path);
@@ -458,6 +479,19 @@ const checks: [string, () => Promise<void>][] = [
     const loop: any = new Error('boom'); loop.self = loop; loop.req = { socket: loop };
     console.error('crash handler', loop);
   }],
+  ['a file Gemini could not read is reported as failed, not attached', async () => {
+    fileReply = '';
+    const headers = { 'content-type': 'image/png', 'x-file-name': 'scan.png' };
+    assert.equal(await post('/api/learn/material', 'pixels', { headers }), 422);
+    assert.equal(await post('/api/learn/material', 'not a pdf', { headers: { 'content-type': 'application/pdf' } }), 422);
+    const { c } = await lesson({}, c => share(c, 'before.png', Buffer.from('pixels'), 'image/png'));
+    assert.match(await notice(c, 'the unread file'), /before\.png/);
+    share(c, 'during.png', Buffer.from('pixels'), 'image/png');
+    await until('material_processed', () => c.of('material_processed').length);
+    assert.equal(c.of('material_processed')[0].failed, true);
+    fileReply = 'fine';
+    c.ws.close();
+  }],
   ['Word and slides are read; a zip bomb is refused', async () => {
     const { extractFromBuffer } = await import('../server/materials-extract.js');
     const zip = (entries: Record<string, string>) => {
@@ -469,6 +503,12 @@ const checks: [string, () => Promise<void>][] = [
     assert.equal((await extractFromBuffer(doc, '', 'a.docx')).text, 'Cells & DNA\nSecond\tIt’s\n中');
     const deck = await zip({ 'ppt/slides/slide10.xml': '<a:t>ten</a:t>', 'ppt/slides/slide2.xml': '<a:tbl><a:t>two</a:t></a:tbl>', 'ppt/other.xml': '<a:t>no</a:t>' });
     assert.equal((await extractFromBuffer(deck, '', 'a.pptx')).text, 'two\nten');
+    const math = '<m:oMath><m:r><m:t>E=mc</m:t></m:r><m:sSup><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup><m:f><m:num><m:r><m:t>1</m:t></m:r></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f></m:oMath>';
+    assert.equal((await extractFromBuffer(await zip({ 'word/document.xml': `<w:p>${math}</w:p>` }), '', 'a.docx')).text, 'E=mc^21/2');
+    assert.match((await extractFromBuffer(await zip({ 'ppt/slides/slide1.xml': math }), '', 'a.pptx')).text, /E=mc\s*\^\s*2\s*1\s*\/\s*2/);
+    const runs = '<a:p><a:r><a:t>Water is H</a:t></a:r><a:r><a:rPr baseline="-25000"/><a:t>2</a:t></a:r><a:r><a:t>O.</a:t></a:r><a:br><a:rPr/></a:br><a:r><a:t>Next</a:t></a:r></a:p><a:p><a:r><a:t>Last</a:t></a:r></a:p>';
+    assert.equal((await extractFromBuffer(await zip({ 'ppt/slides/slide1.xml': runs }), '', 'a.pptx')).text, 'Water is H2O.\nNext\nLast');
+    assert.equal((await extractFromBuffer(Buffer.from('d0cf11e0a1b11ae1', 'hex'), '', 'locked.docx')).error, 'Locked, damaged or old-format file.');
     const bomb = await zip({ 'ppt/slides/slide1.xml': 'a'.repeat(60 * MB) });
     assert.ok(bomb.length < 1 * MB);
     assert.match((await extractFromBuffer(bomb, '', 'a.pptx')).error!, /too much data/);

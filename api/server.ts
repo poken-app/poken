@@ -11,7 +11,7 @@ import { GoogleGenAI, Modality } from '@google/genai';
 import * as types from '@google/genai';
 import { WebSocketServer, WebSocket } from 'ws';
 import { Converter } from 'opencc-js';
-import { allow, clientIp, clip, fetchPublicText, htmlToReadableText, originAllowed, reserveUpload, takeTurn } from '../server/guard.js';
+import { allow, clientIp, clip, fetchPublicText, htmlToReadableText, originAllowed, sharedUrls, reserveUpload, takeTurn } from '../server/guard.js';
 import { registerLearnRoutes } from '../server/learn.js';
 import { extractFromBuffer } from '../server/materials-extract.js';
 import {
@@ -147,7 +147,6 @@ const TOPICS = [
 
 type SessionEntry = { role: 'teacher' | 'student'; name: string; text: string; time: number };
 type MediaFlags = { camera?: boolean; whiteboard?: boolean; screen?: boolean };
-const SHARED_URL_REGEX = /https?:\/\/[^\s<>"')\]]+/gi;
 
 // ── Prompt builders ──────────────────────────────────────────────────────────
 
@@ -174,8 +173,8 @@ const ALLOWED_SESSION_LANGUAGES = new Set([
   'Simplified Chinese',
 ]);
 
-function normalizeSessionLanguage(raw: string | null): string {
-  const value = (raw || '').trim();
+function normalizeSessionLanguage(raw: unknown): string {
+  const value = typeof raw === 'string' ? raw.trim() : '';
   return ALLOWED_SESSION_LANGUAGES.has(value) ? value : 'English';
 }
 
@@ -828,13 +827,9 @@ function buildServer(): http.Server {
       }
     }
     const trimmed = text.trim();
-    if (!trimmed) return { content: '', error };
+    if (!trimmed) return { content: '', error: isImage || isVideo ? 'Could not analyze it. Try again.' : error };
     const content = trimmed.slice(0, maxChars) + (trimmed.length > maxChars ? '\n\n[… truncated …]' : '');
     return { content };
-  }
-
-  function extractSharedUrls(text: string): string[] {
-    return [...new Set(text.match(SHARED_URL_REGEX) || [])].slice(0, 2);
   }
 
   async function fetchUrlContextNote(url: string): Promise<string | null> {
@@ -1447,7 +1442,7 @@ function buildServer(): http.Server {
       sendJson({ type: 'material_processing', filename: name });
       try {
         const { content, error } = await takeTurn(buf.length, alive, () => extractMaterialTextWithFallback(name, buf, mimeType, 20_000, alive));
-        sendJson({ type: 'material_processed', filename: name });
+        sendJson({ type: 'material_processed', filename: name, ...(content ? {} : { failed: true, reason: `Couldn't read "${name}". Your student hasn't seen it.` }) });
         if (content) return `[The teacher has shared a study material: "${name}".]\n\nContent:\n${content}`;
         return `[The teacher has shared a file: "${name}".]${error ? ` (${error})` : ''}`;
       } catch (e: any) {
@@ -1522,7 +1517,7 @@ function buildServer(): http.Server {
         console.log('[Poken] Vision refresh requested via text_input');
         sendJson({ type: 'request_screenshot' });
       }
-      const urls = extractSharedUrls(userText);
+      const urls = sharedUrls(userText);
       if (urls.length) {
         (async () => {
           for (const u of urls) {
@@ -1559,6 +1554,8 @@ function buildServer(): http.Server {
         for (const r of results) {
           if (r.status === 'fulfilled' && r.value.content) {
             fullMaterials += '\n\n---\n[From file: ' + r.value.name + ']\n' + r.value.content.slice(0, MAX_MATERIALS_CHARS);
+          } else if (r.status === 'fulfilled') {
+            notices.push(`Couldn't read "${r.value.name}". Your student hasn't seen it.`);
           }
         }
       }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import dns from 'node:dns';
 import http from 'node:http';
 import { gzipSync } from 'node:zlib';
-import { allow, clientIp, fetchPublicText, htmlToReadableText, isPublicIp, originAllowed, reserveUpload, clip, takeTurn } from '../server/guard.js';
+import { decodeText, sharedUrls, allow, clientIp, fetchPublicText, htmlToReadableText, isPublicIp, originAllowed, reserveUpload, clip, takeTurn } from '../server/guard.js';
 
 for (const ip of ['127.0.0.1', '10.1.2.3', '169.254.169.254', '172.31.0.1', '192.168.1.1', '100.64.0.1', '0.0.0.0', '::1', '::', 'fe80::1', 'fd00::1', '::ffff:127.0.0.1', '64:ff9b::a00:1', '2002:7f00:1::', 'nope'])
   assert.equal(isPublicIp(ip), false, ip);
@@ -23,6 +23,7 @@ for (const u of ['http://127.0.0.1/', 'http://localhost/', 'http://2130706433/',
     if (req.url === '/hop') return void res.writeHead(302, { location: '/page' }).end();
     if (req.url === '/gzip') return void res.writeHead(200, { 'content-type': 'text/html', 'content-encoding': 'gzip' }).end(gzipSync('<p>hi</p>'));
     if (req.url === '/image') return void res.writeHead(200, { 'content-type': 'image/png' }).end('x');
+    if (req.url === '/gbk') return void res.writeHead(200, { 'content-type': 'text/html' }).end(Buffer.concat([Buffer.from('<meta charset="gbk">'), Buffer.from('b9e2', 'hex')]));
     res.writeHead(200, { 'content-type': 'text/html' });
     if (req.url === '/slow') return void res.write('<p>first'); // never ends
     if (req.url === '/huge') { const go = () => { while (res.write('a'.repeat(64_000))); res.once('drain', go); }; return go(); }
@@ -47,6 +48,7 @@ for (const u of ['http://127.0.0.1/', 'http://localhost/', 'http://2130706433/',
     await assert.rejects(at('/loop'), /too many redirects/);
     await assert.rejects(at('/gzip'), /unusable/);
     await assert.rejects(at('/image'), /unusable/);
+    assert.equal(await at('/gbk'), '<meta charset="gbk">光');
     assert.equal((await at('/huge', { maxBytes: 100_000 })).length, 100_000);
     const t = Date.now();
     await assert.rejects(at('/slow', { timeoutMs: 300 }));
@@ -67,6 +69,14 @@ for (const evil of ['<', '<script', '<style ', '<a ']) {
 for (const o of ['https://poken.live', 'https://www.poken.live', 'https://poken-7skula3n3a-uc.a.run.app', 'https://poken-619178789674.us-central1.run.app', 'http://localhost:8000']) assert.equal(originAllowed(o), true, o);
 for (const o of [undefined, 'null', 'https://evil.example', 'https://poken.live.evil.example', 'http://poken.live']) assert.equal(originAllowed(o), false, String(o));
 
+assert.deepEqual(sharedUrls('Read https://en.wikipedia.org/wiki/Osmosis. Or (https://example.com/a),'), ['https://en.wikipedia.org/wiki/Osmosis', 'https://example.com/a']);
+assert.deepEqual(sharedUrls('看看https://example.com/a。你觉得呢'), ['https://example.com/a']);
+assert.deepEqual(sharedUrls('https://en.wikipedia.org/wiki/Mercury_(planet)!'), ['https://en.wikipedia.org/wiki/Mercury_(planet)']);
+assert.deepEqual(sharedUrls('https://zh.wikipedia.org/wiki/光合作用?x=1.2'), ['https://zh.wikipedia.org/wiki/光合作用?x=1.2']);
+
+assert.deepEqual(sharedUrls('من https://ex.org/x، ثم **https://ex.org/y** यह https://ex.org/h। और'), ['https://ex.org/x', 'https://ex.org/y']);
+assert.deepEqual(sharedUrls('هل https://ex.org/x؟ https://ex.org/h॥'), ['https://ex.org/x', 'https://ex.org/h']);
+
 const ipOf = (xff?: string, remoteAddress = '1.1.1.1') => clientIp({ headers: xff ? { 'x-forwarded-for': xff } : {}, socket: { remoteAddress } } as any);
 assert.equal(ipOf('6.6.6.6, 9.9.9.9'), '9.9.9.9');
 assert.equal(ipOf(), '1.1.1.1');
@@ -80,6 +90,18 @@ assert.deepEqual([1, 2, 3].map(() => allow('k', 2, 50)), [true, true, false]);
 await new Promise(r => setTimeout(r, 60));
 assert.equal(allow('k', 2, 50), true);
 assert.deepEqual([60, 30, 20].map(n => allow('chars', 100, 1_000, n)), [true, true, false]);
+
+// Files and pages that are not UTF-8.
+assert.equal(decodeText(Buffer.from('\ufeffKrebs cycle', 'utf16le')), 'Krebs cycle');
+assert.equal(decodeText(Buffer.from('b9e2bacfd7f7d3c32c41', 'hex')), '光合作用,A');
+assert.equal(decodeText(Buffer.from('caf\xe9 \x93na\xefve\x94, \xe9t\xe9', 'latin1')), 'café “naïve”, été');
+for (const western of ['Il dit \xab\xa0oui\xa0\xbb, puis \xab\xa0non\xa0\xbb.', 'Cr\xe9\xe9 en 1990, agr\xe9\xe9 ensuite.', 'Water boils at 100\xa0\xb0C and freezes at 0\xa0\xb0C.'])
+  assert.equal(decodeText(Buffer.from(western, 'latin1')), western);
+assert.equal(decodeText(Buffer.from('d0d4b1f02cc4d00a', 'hex')), '性别,男\n'); // a short Chinese CSV
+assert.equal(decodeText(Buffer.from('光合作用 café')), '光合作用 café');
+assert.equal(decodeText(Buffer.from('光合作用').subarray(0, 11)), '光合作\ufffd'); // cut mid-character: still UTF-8
+assert.equal(decodeText(Buffer.from('b9e2', 'hex'), 'gbk'), '光');
+assert.equal(decodeText(Buffer.from('plain'), 'no-such-charset'), 'plain');
 
 const MB = 1024 * 1024;
 const a = reserveUpload(60 * MB)!, b = reserveUpload(30 * MB)!;

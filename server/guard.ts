@@ -83,7 +83,45 @@ export async function takeTurn<T>(bytes: number, alive: () => boolean, work: () 
   }
 }
 
+// ── Reading text bytes ───────────────────────────────────────────────────────
+/** Text from a file or page that may not be UTF-8: UTF-16 (Notepad, Excel), GBK (Chinese Windows and many
+ *  Chinese sites) or Windows-1252. `charset` is what the sender declared, if anything.
+ *  ponytail: a guess for two families; other legacy encodings (Cyrillic, Arabic) need a declared charset. */
+export function decodeText(buf: Buffer, charset = ''): string {
+  if (buf[0] === 0xff && buf[1] === 0xfe) charset = 'utf-16le';
+  else if (buf[0] === 0xfe && buf[1] === 0xff) charset = 'utf-16be';
+  else if (buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) charset = 'utf-8';
+  if (charset) { try { return new TextDecoder(charset).decode(buf); } catch { /* unknown label: guess */ } }
+  const utf8 = new TextDecoder().decode(buf);
+  // A few bad bytes in real UTF-8 (a cut-off page, one stray quote) must not change how the rest is read.
+  const bad = utf8.match(/\ufffd/g)?.length ?? 0;
+  if (!bad || bad <= (utf8.match(/[^\x00-\x7f\ufffd]/g)?.length ?? 0)) return utf8;
+  // Chinese comes in words, so its high bytes run four or more in a row (two characters). Accented Western
+  // text reaches two or three: "é é", or a guillemet or degree sign beside a non-breaking space.
+  let high = 0, inWords = 0, run = 0;
+  for (let i = 0; i <= buf.length; i++) {
+    if (buf[i] >= 0x80) { run++; continue; }
+    high += run;
+    if (run >= 4) inWords += run;
+    run = 0;
+  }
+  return new TextDecoder(inWords * 2 > high ? 'gb18030' : 'windows-1252').decode(buf);
+}
+
 // ── Fetching a link a user typed ─────────────────────────────────────────────
+// A link ends at a space, or at Chinese, Arabic (، ؛ ؟ ۔) or Hindi (। ॥) punctuation.
+const URL_IN_TEXT = /https?:\/\/[^\s<>"'\]\u2018-\u201f\u2026\u3000-\u303f\uff00-\uff65\u060c\u061b\u061f\u06d4\u0964\u0965]+/gi;
+
+/** The first two links in a typed message, without the punctuation of the sentence around them. */
+export function sharedUrls(text: string): string[] {
+  const count = (s: string, ch: string) => s.split(ch).length;
+  return [...new Set((text.match(URL_IN_TEXT) || []).map(url => {
+    // A ")" stays when the link opened it, as in /wiki/Mercury_(planet).
+    while (/[.,;:!?}*]$/.test(url) || (url.endsWith(')') && count(url, ')') > count(url, '('))) url = url.slice(0, -1);
+    return url;
+  }))].slice(0, 2);
+}
+
 const blockedV4 = new BlockList();
 for (const [net, bits] of [
   ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16],
@@ -145,7 +183,10 @@ export async function fetchPublicText(raw: string, { maxBytes = 2_000_000, timeo
       chunks.push(chunk as Buffer);
       if ((size += chunk.length) >= maxBytes) break; // leaving the loop destroys the stream
     }
-    return Buffer.concat(chunks).subarray(0, maxBytes).toString('utf8');
+    const body = Buffer.concat(chunks).subarray(0, maxBytes);
+    const charset = /charset=["']?([\w-]+)/i.exec(String(res.headers['content-type']))?.[1]
+      || /<meta[^<>]+charset=["']?([\w-]+)/i.exec(body.subarray(0, 4096).toString('latin1'))?.[1];
+    return decodeText(body, charset);
   }
   throw new Error('too many redirects');
 }

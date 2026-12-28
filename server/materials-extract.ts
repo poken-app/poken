@@ -2,6 +2,7 @@
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import JSZip from 'jszip';
+import { decodeText } from './guard.js';
 
 const MAX_FILE_BYTES = 12 * 1024 * 1024;
 const MAX_EXTRACT_CHARS = 120_000;
@@ -109,19 +110,15 @@ const unescapeXml = (s: string) => s.replace(/&(?:lt|gt|quot|apos|amp|#\d{1,7}|#
 
 // `[^<>]*`, not `[^>]*`: the latter is quadratic on a file that repeats an unclosed tag. Matches are
 // taken one at a time and stop at the text limit: 20 MB of "<a:t/>" is millions of them.
-function slideText(xml: string): string {
-  let out = '';
-  for (const [, run] of xml.matchAll(/<a:t(?:\s[^<>]*)?>([^<]*)<\/a:t>/g)) {
-    const text = unescapeXml(run).trim();
-    if (text) out += (out && '\n') + text;
-    if (out.length > MAX_EXTRACT_CHARS) break;
-  }
-  return out;
-}
-function wordText(xml: string): string {
+// Office equations are <m:t> runs. Without the signs, E=mc² reads as "E=mc2" and a half as "12".
+const MATH_SIGN: Record<string, string> = { '</m:num>': '/', '<m:sup>': '^', '<m:sub>': '_' };
+// Slides (<a:>) and Word (<w:>) share one shape: runs of text in paragraphs. An app starts a new run at
+// each bold word or subscript, so runs are joined and only a paragraph or a break ends a line.
+function officeText(xml: string): string {
   let out = '', midLine = false;
-  for (const m of xml.matchAll(/<w:t(?:\s[^<>]*)?>([^<]*)<\/w:t>|<w:(tab|br)(?:\s[^<>]*)?\/>|<\/w:p>/g)) {
-    if (m[1]) { out += unescapeXml(m[1]); midLine = true; }
+  for (const m of xml.matchAll(/<(?:a|w|m):t(?:\s[^<>]*)?>([^<]*)<\/(?:a|w|m):t>|<(?:a|w):(tab|br)(?:\s[^<>]*)?\/?>|<\/(?:a|w):p>|(<\/m:num>|<m:su[pb]>)/g)) {
+    if (m[3]) out += MATH_SIGN[m[3]];
+    else if (m[1]) { out += unescapeXml(m[1]); midLine = true; }
     else if (m[2]) { if (midLine) out += m[2] === 'br' ? '\n' : '\t'; }
     else if (m[1] === undefined && midLine) { out += '\n'; midLine = false; }
     if (out.length > MAX_EXTRACT_CHARS) break;
@@ -141,7 +138,7 @@ export async function extractFromBuffer(
   }
 
   if (mime.startsWith('text/') || /\.(txt|md|csv)$/.test(lower)) {
-    return { text: truncate(buf.toString('utf-8')) };
+    return { text: truncate(decodeText(buf)) };
   }
 
   if (mime === 'application/pdf' || lower.endsWith('.pdf')) {
@@ -158,12 +155,14 @@ export async function extractFromBuffer(
   if (isSlides || isWord) {
     try {
       const text = isSlides
-        ? await zipXmlText(buf, /^ppt\/slides\/slide\d+\.xml$/i, slideText)
-        : await zipXmlText(buf, /^word\/document\.xml$/i, wordText);
+        ? await zipXmlText(buf, /^ppt\/slides\/slide\d+\.xml$/i, officeText)
+        : await zipXmlText(buf, /^word\/document\.xml$/i, officeText);
       if (!text) return { text: '', error: `No text found in ${isSlides ? 'slides' : 'the document'} (may be image-only).` };
       return { text: truncate(text) };
     } catch (e) {
-      return { text: '', error: e instanceof Error ? e.message : 'Could not read that file.' };
+      // The zip library's own words mean nothing to a person. Learn shows the first 40 characters.
+      const tooBig = e instanceof Error && /too much data/.test(e.message);
+      return { text: '', error: tooBig ? (e as Error).message : 'Locked, damaged or old-format file.' };
     }
   }
 

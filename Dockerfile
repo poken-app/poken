@@ -14,4 +14,5 @@ COPY public ./public/
 ENV NODE_ENV=production
 EXPOSE 8000
 
-CMD ["npm", "start"]
+# node directly: npm and the tsx command would stay running beside the server, on a 512 MB instance.
+CMD ["node", "--import", "tsx", "main.ts"]

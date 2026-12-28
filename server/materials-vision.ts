@@ -111,19 +111,16 @@ async function analyzePdfWithVision(ai: GoogleGenAI, buf: Buffer, filename: stri
     ? { fileData: { fileUri, mimeType: 'application/pdf' } }
     : { inlineData: { mimeType: 'application/pdf', data: buf.toString('base64') } };
 
-  try {
-    const gen = await ai.models.generateContent({
-      model: FAST_MODEL,
-      contents: [{ role: 'user', parts: [filePart, { text: PDF_ANALYSIS_PROMPT }] }],
-      config: NO_THINKING,
-    });
-    const raw = (gen.text || '').trim();
-    const { text, visualElements } = parseVisionResponse(raw);
-    return { text: text || raw, visualElements, filename, type: 'pdf' };
-  } catch (e: any) {
-    console.error('[Vision] PDF analysis failed:', e.message);
-    return { text: '', visualElements: [], filename, type: 'pdf' };
-  }
+  const gen = await ai.models.generateContent({
+    model: FAST_MODEL,
+    contents: [{ role: 'user', parts: [filePart, { text: PDF_ANALYSIS_PROMPT }] }],
+    config: NO_THINKING,
+  });
+  const raw = (gen.text || '').trim();
+  // Throw, never return an empty result: the callers would add a heading and report the file as read.
+  if (!raw) throw new Error('No text came back for that PDF.');
+  const { text, visualElements } = parseVisionResponse(raw);
+  return { text: text || raw, visualElements, filename, type: 'pdf' };
 }
 
 /** Full visual understanding of an image, not just OCR. */
@@ -133,37 +130,31 @@ export async function analyzeImageWithVision(
   mimeType: string,
   filename: string,
 ): Promise<VisionAnalysisResult> {
-  const empty = (text: string): VisionAnalysisResult => ({ text, visualElements: [], filename, type: 'image' });
-  if (buf.length > MAX_IMAGE_BYTES) return empty(`[Image too large: ${filename}]`);
+  if (buf.length > MAX_IMAGE_BYTES) throw new Error('That image is too large.');
 
-  try {
-    const gen = await ai.models.generateContent({
-      model: FAST_MODEL,
-      contents: [{
-        role: 'user',
-        parts: [
-          { inlineData: { mimeType: mimeType || 'image/jpeg', data: buf.toString('base64') } },
-          { text: IMAGE_ANALYSIS_PROMPT },
-        ],
-      }],
-      config: NO_THINKING,
-    });
+  const gen = await ai.models.generateContent({
+    model: FAST_MODEL,
+    contents: [{
+      role: 'user',
+      parts: [
+        { inlineData: { mimeType: mimeType || 'image/jpeg', data: buf.toString('base64') } },
+        { text: IMAGE_ANALYSIS_PROMPT },
+      ],
+    }],
+    config: NO_THINKING,
+  });
 
-    const raw = (gen.text || '').trim();
-    if (!raw || raw === '[no text]') return empty(`[Image: ${filename} — no extractable content]`);
+  const raw = (gen.text || '').trim();
+  if (!raw || raw === '[no text]') throw new Error('No text came back for that image.');
 
-    const type = classify(raw.toLowerCase(), [
-      ['chart', ['chart', 'graph']],
-      ['diagram', ['diagram', 'flow']],
-      ['table', ['table']],
-      ['equation', ['equation', 'formula']],
-      ['photo', ['photo']],
-    ], 'figure');
-    return { text: raw, visualElements: [{ label: filename, type, description: raw.slice(0, 500) }], filename, type: 'image' };
-  } catch (e: any) {
-    console.error('[Vision] Image analysis failed:', e.message);
-    return empty(`[Could not analyze image: ${filename}]`);
-  }
+  const type = classify(raw.toLowerCase(), [
+    ['chart', ['chart', 'graph']],
+    ['diagram', ['diagram', 'flow']],
+    ['table', ['table']],
+    ['equation', ['equation', 'formula']],
+    ['photo', ['photo']],
+  ], 'figure');
+  return { text: raw, visualElements: [{ label: filename, type, description: raw.slice(0, 500) }], filename, type: 'image' };
 }
 
 /** A VisionAnalysisResult as a markdown block for a Gemini system instruction. */

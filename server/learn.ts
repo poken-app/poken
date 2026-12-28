@@ -239,7 +239,9 @@ export function registerLearnRoutes(app: Hono, ai: GoogleGenAI, normalizeLanguag
 
     // Cancels the Gemini request when the learner leaves, so nobody pays for the rest.
     const left = new AbortController();
-    (c.env as { outgoing: ServerResponse }).outgoing.once('close', () => left.abort());
+    const out = (c.env as { outgoing: ServerResponse }).outgoing;
+    out.once('close', () => left.abort());
+    if (out.destroyed) left.abort(); // gone while the request body was being read
     return streamSSE(c, async (stream) => {
       try {
         // Sources: the topic for a root explanation, the highlighted span for a branch (a question
@@ -253,6 +255,8 @@ export function registerLearnRoutes(app: Hono, ai: GoogleGenAI, normalizeLanguag
           if (!sources.length && chain.length) sources = await wikipediaSources(topic, language);
         }
 
+        // They may have left during the lookup, and Gemini ignores a signal that has already fired.
+        if (left.signal.aborted) return;
         const result = await ai.models.generateContentStream({
           model: LEARN_MODEL,
           contents: [{ role: 'user', parts: [{ text: userPrompt(topic, chain, selection, parentText, question, simplify) + materialBlock(material) + sourcesBlock(sources) }] }],
