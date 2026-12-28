@@ -545,6 +545,19 @@ const checks = {
     assert.ok(b.run('proTipInterval'));
     b.run('stopSetupHardware(); ambientViz.stop()');
   },
+  'Learn: a save that lands after sign-out does not mark the renamed node saved': async () => {
+    const b = browser(), c = b.ctx, saved = [], held = [];
+    c.pokenStore = { onAuthChange: cb => { c.auth = cb; }, listTopics: async () => [], createTopic: async () => 't' + saved.length, saveNode: r => (saved.push({ ...r }), new Promise(done => held.push(done))) };
+    c.fetch = async url => url.includes('explain')
+      ? new Response('data: {"text":"Cells divide."}\n\ndata: {"done":true}\n\n') : { ok: false, json: async () => ({}) };
+    b.el('learn-screen').style.display = 'block'; b.load('learn.js'); c.auth({ id: 'u' });
+    b.el('learnTopic').value = 'Cells'; b.el('learnForm').fire('submit'); await wait(40);
+    c.auth(null); held.splice(0).forEach(done => done(true)); await wait(20);
+    c.auth({ id: 'u' }); await wait(40);
+    assert.equal(saved.length, 2);
+    assert.notEqual(saved[1].id, saved[0].id);
+    held.splice(0).forEach(done => done(true));
+  },
   'Learn: a saved topic that loads late does not replace a new explanation': async () => {
     const b = browser(), c = b.ctx; let releaseTree, releaseStream, explains = 0;
     c.pokenStore = { onAuthChange: cb => { c.auth = cb; }, listTopics: async () => [{ id: 't1', title: 'Old', language: 'English', updated_at: new Date().toISOString() }],

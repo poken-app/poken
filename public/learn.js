@@ -507,7 +507,8 @@
         extras: extrasOf(n),
         image_path: n.imagePath || null,
       });
-      if (ok) n.saved = true;
+      // Signed out meanwhile: this node now has a new id, which this save did not write.
+      if (ok && tid === topicId) n.saved = true;
     }
     updateBanner();
   }
