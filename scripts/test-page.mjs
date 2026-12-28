@@ -336,6 +336,11 @@ const checks = {
     assert.ok(p.run('!!loadStoredSession()'));
     p.run('clearTimeout(setupTimer)');
   },
+  'Resume works again after the wait for it was given up': async () => {
+    const b = browser(); b.load('app.js'); b.el('resumeSessionBtn').disabled = true;
+    b.run('updateResumeButton()');
+    assert.equal(b.el('resumeSessionBtn').disabled, false);
+  },
   'M mutes, but not with Cmd or Ctrl held or in a dropdown': async () => {
     const b = browser(); b.load('app.js'); b.el('session-screen').style.display = 'flex'; b.run('_startupPlayed = true'); // the first key press plays a sound
     const press = e => b.ctx.document.fire('keydown', { key: 'm', target: { tagName: 'BODY' }, ...e });

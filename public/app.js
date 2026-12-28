@@ -2523,6 +2523,7 @@ const resumeSessionBtn = document.getElementById("resumeSessionBtn");
 function updateResumeButton() {
   if (!resumeSessionBtn) return;
   const stored = loadStoredSession();
+  resumeSessionBtn.disabled = false; // a press that was given up on never came back to say so
   resumeSessionBtn.style.display = stored ? "block" : "none";
   if (stored) resumeSessionBtn.textContent = `Resume last session — ${stored.settings?.topic || "untitled"}`;
 }
