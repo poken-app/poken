@@ -479,6 +479,21 @@ const checks = {
     assert.equal(p.el('sessionToast').textContent, 'Switched to Hindi');
     p.run('disconnect(true)');
   },
+  'a file the student does not have is not listed, and one shared before the lesson is ready is refused': async () => {
+    const p = await lesson();
+    p.ctx.Blob = Blob;
+    p.run('readFileBase64 = async () => "ICA="; URL.createObjectURL = () => "blob:x"; URL.revokeObjectURL = () => {}');
+    p.ctx.blank = Object.assign(new Blob(['  '], { type: 'text/plain' }), { name: 'blank.txt' });
+    await p.run('sendSessionMaterialFile(blank)');
+    await until('the answer', () => got(p, 'material_processed').length); await wait(50);
+    assert.equal(p.run('sessionDocs.length'), 0);
+    assert.match(p.el('sessionToast').textContent, /Couldn't read "blank\.txt"/);
+    p.run('sessionReady = false; hideSessionToast()');
+    await p.run('sendSessionMaterialFile(blank)');
+    assert.equal(p.run('materialAnalysesInFlight + sessionDocs.length'), 0);
+    assert.match(p.el('sessionToast').textContent, /"blank\.txt" was not shared/);
+    p.run('disconnect(true)');
+  },
   'a file the student had not read when the connection dropped is reported': async () => {
     const p = await lesson();
     p.type('hi'); await until('token', () => p.run('!!resumeToken'));

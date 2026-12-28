@@ -1852,7 +1852,8 @@ async function sendSessionMaterialFile(file) {
   }
 
   // Not queued: the queue is for speech, and the server is not ready for a file until the lesson is back.
-  if (handoverInProgress || !wsOpen()) {
+  // Not sessionReady: the first connection is still preparing, and the server answers no file sent then.
+  if (handoverInProgress || !sessionReady || !wsOpen()) {
     showProblem(`"${file.name}" was not shared. Try again once you're reconnected.`);
   } else {
     try {
@@ -3139,6 +3140,11 @@ async function connect(opts = {}) {
         materialAnalysesInFlight--;
         const read = sessionDocs.find(d => d.reading && d.name.slice(0, 200) === msg.filename);
         if (read) read.reading = false;
+        if (read && msg.failed) { // the student does not have it, so it is not among the lesson's files
+          URL.revokeObjectURL(read.url);
+          sessionDocs.splice(sessionDocs.indexOf(read), 1);
+          if (viewMaterialBtn) viewMaterialBtn.hidden = !sessionDocs.length;
+        }
         if (msg.failed || msg.reason) {
           showProblem(msg.reason || `Couldn't read "${msg.filename}".`);
         } else if (materialAnalysesInFlight === 0) {
