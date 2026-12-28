@@ -3,6 +3,7 @@
 import { once } from 'node:events';
 import { Worker } from 'node:worker_threads';
 import { PDFParse } from 'pdf-parse';
+import { raisedMark } from './raised.mjs';
 
 // The heap flag does not count the buffers pages unpack into, and a 2 KB PDF can unpack to gigabytes.
 // Unpacking blocks this thread, so another one watches the memory and ends the process.
@@ -14,29 +15,48 @@ watch.unref(); // after the wait: with nothing else to do, the process would end
 const chunks = [];
 for await (const chunk of process.stdin) chunks.push(chunk);
 const parser = new PDFParse({ data: new Uint8Array(Buffer.concat(chunks)) });
-// A small raised number is a power: without the mark 10⁻⁷ reads "10-7". Numbers and signs only ("5th" stays),
-// level text only, straight after a letter, number or bracket (so not the citation after a full stop).
-function markPowers(content) {
-  let base, end = 0, raised = false;
+// Raised text: smaller than its neighbour and clearly above its baseline, touching it, on level text.
+// raised.mjs decides what that means; a heading's mixed sizes sit on one baseline and are left alone.
+function markRaised(content) {
+  let base, end = 0, line = '', run = [], before = '';
+  const flush = after => {
+    // Under half the size is a label set high, not a power.
+    if (run.length) run[0].str = (run[0].height < base.height * 0.5 ? ' ' : raisedMark(before, run.map(i => i.str).join('').trim(), after)) + run[0].str;
+    run = [];
+  };
+  const restart = () => { flush(''); base = undefined; line = ''; };
   for (const i of content.items) {
-    if (!i.str?.trim()) continue;
+    if (i.str === undefined) continue;
+    if (!i.str.trim()) {
+      if (i.str) { flush(''); line += ' '; }
+      if (i.hasEOL) restart();
+      continue;
+    }
     const [a, b, c, d, x, y] = i.transform;
-    if (b || c || a <= 0 || d <= 0) { base = undefined; raised = false; continue; } // rotated or slanted
-    const small = !!base && i.height < base.height * 0.8 && Math.abs(x - end) < base.height * 0.3;
+    if (b || c || a <= 0 || d <= 0) { restart(); continue; } // rotated or slanted
+    const gap = base ? Math.abs(x - end) / base.height : 0;
+    const small = !!base && i.height <= base.height * 0.85 && gap < 0.3;
     const rise = small ? (y - base.transform[5]) / base.height : 0;
-    const up = rise > 0.2 && rise < 0.7 && /^(?=.)[+\-−–]?\d{0,4}[+\-−–]?$/.test(i.str) && (raised || /[\p{L}\p{N})\]]$/u.test(base.str));
-    if (up && !raised) i.str = '^' + i.str;
-    raised = up;
-    // A lowered number (H₂O) is not what the next one is raised from, or SO₄²⁻ would lose its charge.
-    if (!up && !(small && rise < -0.05)) base = i;
+    if (gap >= 0.15) { flush(''); line += ' '; }
+    if (small && gap < 0.15 && rise >= 0.25 && rise < 0.8) {
+      if (!run.length) before = line;
+      run.push(i);
+    } else {
+      flush(gap < 0.15 ? i.str : '');
+      // A lowered number (H₂O) is not what the next one is raised from, or SO₄²⁻ would lose its charge.
+      if (!(small && rise < -0.05)) base = i;
+    }
+    line = (line + i.str).slice(-40);
     end = x + i.width;
+    if (i.hasEOL) restart();
   }
+  flush('');
   return content;
 }
 const getPageText = parser.getPageText.bind(parser);
 parser.getPageText = (page, ...rest) => {
   const read = page.getTextContent.bind(page);
-  page.getTextContent = async options => markPowers(await read(options));
+  page.getTextContent = async options => markRaised(await read(options));
   return getPageText(page, ...rest);
 };
 try {

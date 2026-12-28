@@ -118,8 +118,17 @@ assert.deepEqual([60, 30, 20].map(n => allow('chars', 100, 1_000, n)), [true, tr
 // Powers, empty cells and rows survive a web page.
 {
   const h = htmlToReadableText;
-  assert.equal(h('10<sup>-7</sup> M, 1<sup>st</sup>, Acme<sup>TM</sup>, e<sup>n+1</sup>, said<sup class="r"><a href="#1">[1]</a></sup>.'), '10^-7 M, 1st, Acme' + 'TM, e^(n+1), said[1].');
+  assert.equal(h('10<sup>-7</sup> M, 1<sup>st</sup>, Acme<sup>TM</sup>, e<sup>n+1</sup>, said<sup class="r"><a href="#1">[1]</a></sup>.'), '10^-7 M, 1st, Acme' + 'TM, e n+1, said [1].');
   assert.equal(h('x<sup>2</sup > and y<sup><i>&minus;1</i></sup> <sup>open'), 'x^2 and y^\u22121 open');
+  // A number is a power only after something that takes one.
+  for (const [page, read] of [
+    ['<b>10</b><sup>23</sup>, 2<sup>10</sup>, (a+b)<sup>2</sup>, E=mc<sup>2</sup>, 5 km<sup>2</sup>, s<sup>-1</sup>', '10^23, 2^10, (a+b)^2, E=mc^2, 5 km^2, s^-1'],
+    ['Ca<sup>2+</sup> SO<sub>4</sub><sup>2-</sup> Na<sup>+</sup>', 'Ca^2+ SO4^2- Na+'],
+    ['2019<sup>3</sup>, the word<sup>4</sup>, $4<sup>99</sup>, &pound;4<sup>99</sup>', '2019 3, the word 4, $4 99, &pound;4 99'],
+    ['9<sup>00</sup>, 12<sup>50</sup> €', '9 00, 12 50 €'],
+    ['1<sup>1</sup>&frasl;2, 2 <sup>3</sup>/8, (<sup>14</sup>C)', '1 1&frasl;2, 2 3/8, (14C)'],
+    ['5<sup>th</sup> 2<sup>e</sup> 180<sup>o</sup>C M<sup>lle</sup> Mac<sup>Pro</sup>', '5th 2e 180oC Mlle Mac Pro'],
+  ]) assert.equal(h(page), read);
   assert.equal(h('<table><tr><th>Week</th><th>Lab</th><th>Quiz</th></tr>\n<tr><td>2</td> <td></td> <td>yes</td></tr></table>'), 'Week | Lab | Quiz\n2 | | yes');
   for (const c of [...'</>suptdr \n&;#[]|\x00', '<sup>', '</sup', '</sup ', '<sup ', '</td>', '</td ', '</tr ', '&minus;']) {
     const t = Date.now();
@@ -163,6 +172,8 @@ reserveUpload(100 * MB)!();
   const F = (s: number, rise: number, t: string) => `/F ${s} Tf ${rise} Ts (${t}) Tj `;
   const n = (t: string) => F(12, 0, t), up = (t: string) => F(7, 5, t), down = (t: string) => F(7, -2, t);
   const ops = 'BT 72 700 Td ' + n('water is 10') + up('-') + up('7') + n(' M, 5') + up('th') + n(' May, H') + down('2') + n('O, SO') + down('4') + up('2-') + n(' as shown.') + up('3')
+    // A browser's own superscript is 0.83 of the text; a year, a price and a fraction are not powers.
+    + 'ET BT 72 650 Td ' + n('area 5 km') + F(10, 4, '2') + n(', in 2019') + up('3') + n(', \\0444') + up('99') + n(', 1') + up('1') + n('/2 cup, 2 ') + up('3') + n('/8')
     + 'ET BT 0 1 -1 0 300 300 Tm ' + n('side 10') + up('2') + 'ET';
   const objs = ['<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Kids[3 0 R]/Count 1>>',
     '<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<</Font<</F 4 0 R>>>>/Contents 5 0 R>>',
@@ -172,7 +183,8 @@ reserveUpload(100 * MB)!();
   const xref = pdf.length;
   pdf += `xref\n0 6\n0000000000 65535 f \n${at.map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('')}trailer\n<</Size 6/Root 1 0 R>>\nstartxref\n${xref}\n%%EOF`;
   const { text } = await extractFromBuffer(Buffer.from(pdf), 'application/pdf', 'p.pdf');
-  assert.match(text, /water is 10\^-7 M, 5th May, H2O, SO4\^2- as shown\.3/);
+  assert.match(text, /water is 10\^-7 M, 5th May, H2O, SO4\^2- as shown\. 3/);
+  assert.match(text, /area 5 km\^2, in 2019 3, \$4 99, 1 1\/2 cup, 2 3\/8/);
   assert.match(text, /side 10\n2/);
 }
 

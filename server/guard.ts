@@ -4,6 +4,7 @@ import http from 'node:http';
 import https from 'node:https';
 import dns from 'node:dns';
 import { BlockList, isIP } from 'node:net';
+import { raisedMark } from './raised.mjs';
 
 // ── Who is calling ───────────────────────────────────────────────────────────
 const ORIGINS = new Set([
@@ -222,26 +223,31 @@ export function linkNotice(unread: string[], long: string[]): string {
   ].filter(Boolean).join(' ');
 }
 
-// The Office reader's rule for a raised run: "10^-7", "e^(n+1)", but "1st", "x™" and "[1]" stay as written.
-// Split rather than match, so a page of unclosed tags costs no more than any other.
-function markPowers(html: string): string {
+// Raised text on a page, judged by raised.mjs as a PDF's is. Formatting tags around it are dropped, so that
+// "<b>10</b><sup>-7</sup>" still touches. Split rather than match: unclosed tags then cost no more than any other.
+const INLINE_TAG = /<\/?(?:a|b|i|u|em|strong|span|var|font|code|abbr|sub)(?=[\s/>])[^<>]*>/gi;
+function markRaised(html: string): string {
   const parts = html.split(/<\/sup(?=[\s>])/i);
-  return parts.map((part, i) => {
-    const rest = (s: string) => i ? s.slice(s.indexOf('>') + 1) : s; // drop what the split left of "</sup >"
-    if (i === parts.length - 1) return rest(part);
+  const rest = (i: number) => i ? parts[i].slice(parts[i].indexOf('>') + 1) : parts[i]; // drop what the split left of "</sup >"
+  return parts.map((_, i) => {
+    const part = rest(i);
+    if (i === parts.length - 1) return part;
     let open = -1;
     for (const m of part.matchAll(/<sup(?=[\s>])/gi)) open = m.index;
     const inner = open < 0 ? -1 : part.indexOf('>', open) + 1;
-    if (inner <= 0) return rest(part);
-    const s = part.slice(inner).replace(/<[^<>]*>/g, '').replace(/&minus;|&#8722;|&#x2212;/gi, '\u2212').trim();
-    const before = rest(part.slice(0, open));
-    const plain = !before || /\s$/.test(before) || /^(|st|nd|rd|th|er|re|TM|SM|[®©™]|\[.*\]|&.*;)$/i.test(s);
-    return before + (plain ? s : /^([-\u2212+]?\w+[+\-\u2212]?|[+\-\u2212])$/.test(s) ? `^${s}` : `^(${s})`);
+    if (inner <= 0) return part;
+    const run = part.slice(inner).replace(/<[^<>]*>/g, '').replace(/&minus;|&#8722;|&#x2212;/gi, '\u2212');
+    const from = Math.max(0, open - 200);
+    const before = part.slice(from, open).replace(INLINE_TAG, '');
+    const seen = before.replace(/&pound;/gi, '\u00a3').replace(/&euro;/gi, '\u20ac').replace(/&yen;/gi, '\u00a5');
+    const after = rest(i + 1).slice(0, 200).replace(/<[^<>]*>/g, '');
+    const mark = /^\s/.test(run) ? ' ' : raisedMark(seen, run.trim(), after);
+    return part.slice(0, from) + before + mark + run.trim();
   }).join('');
 }
 
 export function htmlToReadableText(html: string): string {
-  return markPowers(html)
+  return markRaised(html)
     .replace(/<(script|style)\b[\s\S]*?(?:<\/\1\s*>|$)/gi, ' ')
     // A long menu used to be all that fit. Only a closed <nav> goes: from its last opening tag to its end.
     .split(/<\/nav\s*>/i).map((part, i, parts) => {
