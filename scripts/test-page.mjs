@@ -239,6 +239,24 @@ const checks = {
     assert.equal(b.el('setupError').hidden, false);
     assert.match(b.el('setupError').textContent, /resumed/);
   },
+  'Learn: an explanation cut from the notes for length is not marked as taught': async () => {
+    const b = browser(), c = b.ctx, saved = [], made = [];
+    const make = c.document.createElement; c.document.createElement = t => { const e = make(t); made.push(e); return e; };
+    c.pokenStore = { onAuthChange: cb => { c.auth = cb; }, listTopics: async () => [], createTopic: async t => t.id, saveNode: async n => (saved.push({ ...n }), true) };
+    c.fetch = async () => new Response('data: {"text":"Cells are small."}\n\ndata: {"done":true}\n\n');
+    b.load('learn.js'); c.auth({ id: 'u' });
+    b.el('learnTopic').value = 'Cells'; await b.el('learnForm').fire('submit'); await wait(30);
+    b.el('learnFollowupInput').value = 'more'; await b.el('learnFollowup').fire('submit'); await wait(30);
+    b.el('learnTree').querySelectorAll = () => made.filter(e => e.dataset.nodeId && e.dataset.mastery);
+    saved.length = 0;
+    b.run('pokenLearnNotes("Cells", 10); pokenLearnReflection({ gapNodes: [] }, "Cells")'); await wait(30);
+    assert.deepEqual(saved.filter(n => n.mastery === 'taught').map(n => n.kind), ['root']);
+    // Past the sixtieth it is in the notes, but no gap could be reported in it.
+    for (let i = 0; i < 60; i++) { b.el('learnFollowupInput').value = 'and ' + i; await b.el('learnFollowup').fire('submit'); await wait(3); }
+    saved.length = 0;
+    b.run('pokenLearnNotes("Cells"); pokenLearnReflection({ gapNodes: [] }, "Cells")'); await wait(30);
+    assert.equal(new Set(saved.filter(n => n.mastery !== 'read').map(n => n.id)).size, 60);
+  },
   'M mutes, but not with Cmd or Ctrl held or in a dropdown': async () => {
     const b = browser(); b.load('app.js'); b.el('session-screen').style.display = 'flex'; b.run('_startupPlayed = true'); // the first key press plays a sound
     const press = e => b.ctx.document.fire('keydown', { key: 'm', target: { tagName: 'BODY' }, ...e });
@@ -581,7 +599,8 @@ const checks = {
     await learn('Cells'); streams[1].send({ text: 'Cells divide.' }); streams[1].send({ done: true }); streams[1].end(); await wait(20);
     b.run('pokenLearnReflection({ gapNodes: [] }, "cells")'); await wait(10);
     assert.equal(saved.at(-1).mastery, 'read', 'no lesson was given it');
-    b.run('pokenLearnIndex("cells"); pokenLearnReflection({ gapNodes: [] }, "Vaccines")'); await wait(10);
+    b.el('learnTree').querySelectorAll = () => made.filter(e => e.dataset?.nodeId && e.dataset.mastery);   // the notes are read from the page
+    b.run('pokenLearnNotes("cells"); pokenLearnReflection({ gapNodes: [] }, "Vaccines")'); await wait(10);
     assert.equal(saved.at(-1).mastery, 'read');
     b.run('pokenLearnReflection({ gapNodes: [] }, "cells")'); await wait(10);
     assert.equal(saved.at(-1).mastery, 'taught');
@@ -1231,7 +1250,7 @@ const checks = {
     c.fetch = async () => new Response('data: {"text":"Cells are small."}\n\ndata: {"done":true}\n\n');
     b.load('learn.js'); c.auth({ id: 'u' });
     b.el('learnTopic').value = 'Cells'; await b.el('learnForm').fire('submit'); await wait(30);
-    topics.clear(); b.run('pokenLearnIndex("Cells"); pokenLearnReflection({ gaps: [], gapNodes: [] }, "Cells")'); await wait(30);
+    topics.clear(); b.run('pokenLearnNotes("Cells"); pokenLearnReflection({ gaps: [], gapNodes: [] }, "Cells")'); await wait(30);
     assert.equal(created, 1);
   },
   'Learn: every row says whose it is, so another tab\'s account cannot receive it': async () => {

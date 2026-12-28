@@ -1157,7 +1157,7 @@
   // dropping the deepest, then oldest, branches first. The root explanation always stays.
   const LEARN_NOTES_BUDGET = 30_000;
 
-  function compileNotes(budget = LEARN_NOTES_BUDGET) {
+  function compileNotes(budget = LEARN_NOTES_BUDGET, given) {
     const depth = (n) => { let d = 0; for (let p = n; p.parentId != null; p = byId(p.parentId)) d++; return d; };
     // Document order: each deep-dive right after the paragraph it came from.
     const ordered = [...treeEl.querySelectorAll(".learn-node")]
@@ -1174,6 +1174,7 @@
       keep.delete(n);
       size -= sections.get(n).length + 2;
     }
+    given?.push(...[...keep].map(n => n.id));
     const dropped = ordered.length - keep.size;
     const header = `What the teacher studied in Learn Mode about "${topic}" (${keep.size} explanation${keep.size === 1 ? "" : "s"}`
       + (dropped ? `; ${dropped} deeper one${dropped === 1 ? "" : "s"} left out for length` : "") + "):";
@@ -1183,7 +1184,11 @@
   const isThisTopic = (sessionTopic) =>
     !!topic && !!sessionTopic && sessionTopic.trim().toLowerCase() === topic.toLowerCase();
 
-  window.pokenLearnNotes = (sessionTopic, budget) => (isThisTopic(sessionTopic) ? compileNotes(budget) : "");
+  let sentIds = [];   // the explanations in the notes the last lesson was given; long trees are cut to fit
+  window.pokenLearnNotes = (sessionTopic, budget) => {
+    sentIds = [];
+    return isThisTopic(sessionTopic) ? compileNotes(budget, sentIds) : "";
+  };
 
   // The saved learn_topics row this session was taught off, so an open question can point back
   // at the tree. Null for a straight-to-teaching session, which is why open_questions.topic_id
@@ -1193,12 +1198,10 @@
   // ── The loop: reflection → mastery → dig back in ──────────────────────
   // Sent when a session starts, so the reflection can tag each gap with the explanation it
   // belongs to. Only explanations with text (a diagram can't be "taught").
-  let sentIds = [];   // what the last lesson was given
-  window.pokenLearnIndex = (sessionTopic) => {
-    const sent = isThisTopic(sessionTopic) ? nodes.filter(n => n.text.trim()).sort((a, b) => a.seq - b.seq).slice(0, 60) : [];
-    sentIds = sent.map(n => n.id);
-    return sent.map(n => ({ id: n.id, label: n.label || topic }));
-  };
+  window.pokenLearnIndex = (sessionTopic) => (isThisTopic(sessionTopic)
+    ? nodes.filter(n => n.text.trim()).sort((a, b) => a.seq - b.seq)
+        .map(n => ({ id: n.id, label: n.label || topic })).slice(0, 60)
+    : []);
 
   function setMastery(node, mastery) {
     if (node.mastery === mastery) return;
@@ -1212,7 +1215,9 @@
   // Mastery only: the reflection page itself offers the way back, one button per concept.
   window.pokenLearnReflection = (data, sessionTopic) => {
     if (!isThisTopic(sessionTopic)) return;   // the lesson was about something else
-    const taught = nodes.filter(n => n.text.trim() && sentIds.includes(n.id));
+    // In the notes, so it could be taught, and in the index, so a gap in it could be reported.
+    const indexed = window.pokenLearnIndex(sessionTopic).map(n => n.id);
+    const taught = nodes.filter(n => sentIds.includes(n.id) && indexed.includes(n.id));
     if (!taught.length) return;
     const shaky = new Set((data?.gapNodes || []).map(g => g?.nodeId).filter(Boolean));
     for (const node of taught) {

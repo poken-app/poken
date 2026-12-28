@@ -194,8 +194,8 @@ let awaitingReflection = false;
 
 // ── Session handover / resume ────────────────────────────────────────────────
 // Cloud Run closes the WebSocket at the request timeout (3600s). The server
-// issues a resume token after every teacher turn; on handover or any
-// unexpected close we reconnect with it and the student picks the lesson back
+// issues a resume token after every turn and whenever else what it holds changes;
+// on handover or any unexpected close we reconnect with it and the student picks the lesson back
 // up. Outgoing frames are queued while the replacement socket connects.
 let resumeToken        = null;
 let materialsContext   = "";   // server-analyzed materials, handed back on resume so vision never re-runs
