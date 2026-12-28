@@ -527,12 +527,13 @@
       // A request that never answers must not leave the click doing nothing.
       await Promise.race([saveAll(), new Promise(r => setTimeout(r, 3000))]);
       if (screen.style.display !== "block") return false;   // they have gone elsewhere meanwhile
+      const who = user?.id;
       return !hasUnsavedWork() || ask({
         title: "Leave without saving?",
         body: "This topic couldn't be saved. Check your connection. If you leave now, the unsaved part is lost.",
         confirmLabel: "Leave anyway",
         focusCancel: true,   // it follows an Enter or a click by a moment
-      });
+      }).then(ok => ok && (!user || user.id === who));   // the answer was about one person's tree
     })().finally(() => { dropQuestion = null; }));
   }
 

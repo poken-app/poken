@@ -191,6 +191,7 @@
     const s = store();
     const list = Array.isArray(data?.openQuestions) ? data.openQuestions : [];
     if (!s || !user || !list.length || !topic?.title) return 0;
+    const uid = user.id;   // the account may change while the list is read
     // A question still open is not saved twice: a seeded one that went unanswered comes back here.
     // Only sentence punctuation is ignored: C++ and C, or x > 0 and x < 0, are different questions.
     const key = (t) => String(t).toLowerCase().replace(/[.,;:?](?=\s|$)|["'“”‘’«»。，、？！；：؟،।…]/gu, " ").replace(/\s+/g, " ").trim();
@@ -198,7 +199,7 @@
     const have = new Set(open.filter(q => q.topicTitle === topic.title.trim()).map(q => key(q.question)));
     const withIds = list.filter(q => !have.has(key(q.question)) && have.add(key(q.question)))
       .map(q => ({ id: crypto.randomUUID(), question: q.question, reason: q.reason }));
-    return s.saveOpenQuestions(topic, withIds, undefined, user.id);
+    return s.saveOpenQuestions(topic, withIds, undefined, uid);
   };
 
   linkEl.addEventListener("click", show);

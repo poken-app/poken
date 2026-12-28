@@ -237,6 +237,13 @@ const checks = {
     await q.p.learn('Vaccines'); await q.p.ctx.pokenLearnFromQuestion({ topicTitle: 'الخلية', question: 'ما هي؟', language: 'Arabic' }); await wait();
     assert.equal(q.p.el('learnLanguage').value, 'English'); // the unsaved English topic is still open
   },
+  '"leave without saving" answered after the account changed starts nothing': async () => {
+    const { d, p } = await signedIn(); d.net.fail = (t, o) => o === 'insert';
+    await p.learn('Vaccines');
+    p.ctx.pokenConfirm = async () => { d.auth(null); await wait(); d.net.fail = () => false; d.auth('B'); await wait(); return true; };
+    await p.learn('Typed by A'); await wait(400);
+    assert.deepEqual(d.t.learn_topics.map(t => t.title), []);
+  },
   'the question about unsaved work does not put the focus on leaving': async () => {
     const { d, p } = await signedIn(); d.net.fail = (t, o) => o === 'insert';
     let opts; p.ctx.pokenConfirm = async (o) => (opts = o, false);

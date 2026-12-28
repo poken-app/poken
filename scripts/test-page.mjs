@@ -776,6 +776,15 @@ const checks = {
     await c.pokenSaveOpenQuestions({ title: 'Cells' }, { openQuestions: [{ question: 'Why?', reason: 'wrong' }, { question: 'How?', reason: 'wrong' }] });
     assert.deepEqual(saved, ['How?']);
   },
+  'open questions are not saved for whoever signs in while they are being compared': async () => {
+    const b = browser(), c = b.ctx, saved = [], heard = []; let who; const auth = u => { who = u.id; heard.forEach(f => f(u)); };
+    const query = { select: () => query, order: () => query, limit: () => query, is: () => query, upsert: async rows => { saved.push(...rows.map(r => r.question)); return {}; }, then: ok => { auth({ id: 'b' }); ok({ data: [] }); } };
+    c.crypto = { randomUUID: () => 'q1' };
+    c.pokenAuth = { client: async () => ({ auth: { getSession: async () => ({ data: { session: { user: { id: who } } } }) }, from: () => query }), onAuthReset: f => heard.push(f), onAuthChange: f => heard.push(f) };
+    b.load('learn-store.js'); b.load('open-questions.js'); auth({ id: 'a' });
+    await c.pokenSaveOpenQuestions({ title: 'Cells' }, { openQuestions: [{ question: 'Why?', reason: 'wrong' }] });
+    assert.deepEqual(saved, []);
+  },
   'open questions that failed to load are not reported as none': async () => {
     const b = browser(), c = b.ctx; let auth;
     const query = { select: () => query, order: () => query, limit: () => query, is: () => query, then: (ok, no) => Promise.resolve({ error: new Error('offline') }).then(ok, no) };
