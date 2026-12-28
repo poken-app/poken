@@ -304,6 +304,11 @@ const checks = {
       // the open questions
       d.auth('A'); await wait(200); p.el('openQuestionsLink').fire('click'); await wait(20); d.auth(next); await wait(200);
       assert.doesNotMatch(text(p.el('questionsList')), /PRIVATE/);
+      // a list still on its way while another screen is open
+      d.auth('A'); await wait(200); p.el('learnTopicsBtn').click(); await wait(20);
+      p.el('learn-screen').style.display = 'none'; d.auth(next); await wait(200);
+      assert.doesNotMatch(text(p.el('learnTopics')), /Diary/);
+      p.el('learn-screen').style.display = 'block';
       // "Learn about it"
       d.auth('A'); await wait(200);
       const learning = p.ctx.pokenLearnFromQuestion({ topicTitle: 'As question', question: 'What did they write there?', language: 'English' });
