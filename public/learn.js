@@ -1389,20 +1389,16 @@
     clearAll.className = "learn-topics-clear";
     clearAll.textContent = "Delete all";
     clearAll.addEventListener("click", async () => {
-      const n = list.length, who = user?.id, newest = list[0].updated_at;   // what the question is about
+      const n = list.length;
       const ok = await ask({
-        title: n < 50 ? `Delete all ${n} topic${n === 1 ? "" : "s"}?` : "Delete all your topics?",   // the list stops at 50
+        // The list stops at the newest 50. Only what it shows is deleted: older topics show up next.
+        title: n < 50 ? `Delete all ${n} topic${n === 1 ? "" : "s"}?` : `Delete the ${n} topics listed?`,
         body: "Everything you explored in them will be removed. This can't be undone.",
         confirmLabel: "Delete all",
       });
-      if (!ok || user?.id !== who) return;
+      if (!ok) return;
       clearAll.disabled = true;
-      // The list holds only the newest 50: go on until none are left, or nothing more can be deleted.
-      // Never the next person's, should the account change meanwhile, nor one started or explored since.
-      for (let batch = list, gone = 1; batch?.length && gone && user?.id === who; batch = await s.listTopics()) {
-        gone = 0;
-        for (const t of batch) if (!(t.updated_at > newest) && await s.deleteTopic(t.id)) gone++;   // failures stay in the list; re-render shows survivors
-      }
+      for (const t of list) await s.deleteTopic(t.id);   // failures stay in the list; re-render shows survivors
       showTopics();
     });
     h.append(hText, clearAll);
