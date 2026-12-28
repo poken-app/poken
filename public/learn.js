@@ -386,10 +386,14 @@
     mediaName.textContent = name;
     mediaName.title = name;
     mediaBody.innerHTML = "";
-    const el = document.createElement(mimeType.startsWith("image/") ? "img" : "iframe");
-    if (el.tagName === "IMG") el.alt = name; else el.title = name;
-    el.src = materialUrl;
-    mediaBody.appendChild(el);
+    // A browser downloads Word and slides instead of showing them.
+    if (/\.(docx|pptx)$/i.test(name)) mediaBody.textContent = "No preview for this file type. It has been read.";
+    else {
+      const el = document.createElement(mimeType.startsWith("image/") ? "img" : "iframe");
+      if (el.tagName === "IMG") el.alt = name; else el.title = name;
+      el.src = materialUrl;
+      mediaBody.appendChild(el);
+    }
     mediaEl.hidden = false;
     screen.classList.add("with-media");
     if (viewBtn) viewBtn.hidden = true;
