@@ -504,6 +504,12 @@ const checks = {
     assert.equal(p.run('left'), 0, 'a reflection that came meanwhile stays');
     p.run('disconnect(true)'); p.run('clearTimeout(setupTimer)');
   },
+  'line breaks kept in the chat box are sent as line breaks': async () => {
+    const p = await lesson();
+    p.el('chatInput').value = 'a\u2028  b'; p.run('sendChatMessage()'); await wait(50);
+    assert.ok(p.sockets[0].sent.some(m => m.text === 'a\n  b'));
+    p.run('disconnect(true)');
+  },
   'turning the camera off leaves the mic on; leaving stops both': async () => {
     const b = browser(), cam = track(), mic = track(); b.load('app.js');
     b.ctx.navigator.mediaDevices.getUserMedia = async c => (assert.ok(c.audio), streamOf([cam], [mic]));

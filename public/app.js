@@ -3309,7 +3309,7 @@ screenToggleBtn.addEventListener("click", async () => {
 });
 
 function sendChatMessage() {
-  const text = chatInput.value.trim();
+  const text = chatInput.value.trim().replace(/\u2028/g, "\n");
   if (!text) return;
   if (!handoverInProgress && !wsOpen()) return;
   hideTimeoutModal();
@@ -3326,6 +3326,8 @@ function sendChatMessage() {
 
 chatSendBtn.addEventListener("click", sendChatMessage);
 chatInput.addEventListener("keydown", e => { if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) sendChatMessage(); }); // an input method's Enter only picks a word
+// A one-line box drops the line breaks of pasted code and table rows. It keeps U+2028, which is sent as one.
+chatInput.addEventListener("paste", e => { const t = e.clipboardData?.getData("text/plain"); if (/[\r\n]/.test(t) && document.execCommand("insertText", false, t.replace(/\r\n?|\n/g, "\u2028"))) e.preventDefault(); });
 
 // Keyboard shortcuts (when not typing)
 document.addEventListener("keydown", e => {
