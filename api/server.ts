@@ -341,8 +341,11 @@ export function dominantScript(text: string): Script | null {
   return n / total >= 0.7 ? script : null;
 }
 
-/** A term or two inside a CJK, Arabic or Hindi lesson is not a switch to English, however long ("photosynthesis"): four words in a row are. */
-export function speaksLatin(text: string): boolean {
+/** A term or two inside a CJK, Arabic or Hindi lesson is not a switch to English, however long ("photosynthesis"),
+ * nor is a phrase inside such a sentence. A sentence with four Latin words in a row and no other script is. */
+export function speaksLatin(heard: string): boolean {
+  const text = heard.split(/[.!?。！？؟।\n]/).filter(s => /\p{L}/u.test(s)).pop() ?? '';
+  if (/[^\P{L}\p{Script=Latin}\p{Script=Greek}]/u.test(text)) return false;
   return (text.match(/\p{Script=Latin}/gu) || []).length >= 12
     && /(?:\p{Script=Latin}[\p{Script=Latin}'’]*(?:[^\p{L}'’]+|$)){4}/u.test(text);
 }
