@@ -94,6 +94,10 @@ for (const evil of ['<', '<script', '<style ', '<a ']) {
 
 for (const o of ['https://poken.live', 'https://www.poken.live', 'https://poken-7skula3n3a-uc.a.run.app', 'https://poken-619178789674.us-central1.run.app', 'http://localhost:8000']) assert.equal(originAllowed(o), true, o);
 for (const o of [undefined, 'null', 'https://evil.example', 'https://poken.live.evil.example', 'http://poken.live']) assert.equal(originAllowed(o), false, String(o));
+process.env.ALLOWED_ORIGINS = 'https://new.example/ , https://two.example';
+const again = '../server/guard.js?again'; // read afresh, with the setting
+const fresh = await import(again);
+for (const o of ['https://new.example', 'https://two.example']) assert.equal(fresh.originAllowed(o), true, o);
 
 assert.deepEqual(sharedUrls('Read https://en.wikipedia.org/wiki/Osmosis. Or (https://example.com/a),'), ['https://en.wikipedia.org/wiki/Osmosis', 'https://example.com/a']);
 assert.deepEqual(sharedUrls('看看https://example.com/a。你觉得呢'), ['https://example.com/a']);
