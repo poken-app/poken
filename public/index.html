@@ -264,9 +264,9 @@
     .setup-lab { grid-column: span 6; }
     .setup-prep { grid-column: span 3; }
     @media (max-width: 1024px) {
-      .setup-growth { grid-column: span 12; }
-      .setup-lab { grid-column: span 12; }
-      .setup-prep { grid-column: span 12; }
+      /* One column: with large text the gaps between twelve are wider than a phone. */
+      .setup-container { grid-template-columns: minmax(0, 1fr); }
+      .setup-growth, .setup-lab, .setup-prep { grid-column: 1; }
     }
     .setup-sidebar-card {
       padding: 1.25rem; margin-bottom: 1rem;
