@@ -1027,6 +1027,16 @@ const checks = {
     c.pokenStashForSignIn();
     assert.doesNotMatch(c.sessionStorage.getItem('poken_learn_stash'), /HALF/);
   },
+  'Learn: a branch dated before the explanation it grew from is still shown': async () => {
+    const b = browser(), c = b.ctx;
+    const row = (id, parent_id, kind) => ({ id, parent_id, kind, label: id, question: '', after_block: 0, body: 'Text.', mastery: 'read' });
+    c.pokenStore = { onAuthChange: cb => { c.auth = cb; }, listTopics: async () => [{ id: 't1', title: 'Old', language: 'English', updated_at: new Date().toISOString() }],
+      loadTree: async () => ({ topic: { title: 'Old', language: 'English' }, nodes: [row('branch', 'root', 'ask'), row('root', null, 'root')] }) };
+    b.el('learn-screen').style.display = 'block'; b.load('learn.js');
+    c.auth({ id: 'u' }); await wait(20);
+    b.el('learnTopics').children.find(x => x.className === 'learn-topic').children[0].click(); await wait(30);
+    assert.equal(b.run('pokenLearnIndex("Old").length'), 2);
+  },
   'Learn: a saved topic that loads late does not replace a new explanation': async () => {
     const b = browser(), c = b.ctx; let releaseTree, releaseStream, explains = 0;
     c.pokenStore = { onAuthChange: cb => { c.auth = cb; }, listTopics: async () => [{ id: 't1', title: 'Old', language: 'English', updated_at: new Date().toISOString() }],

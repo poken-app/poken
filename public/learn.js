@@ -1487,7 +1487,12 @@
     topic = title; topicLang = language;
     topicEl.value = title;
     langEl.value = language;
-    for (const row of rows) {
+    // A parent goes in before its branches whatever the dates say: they come from the clock of whichever
+    // computer made each one, and one that is slow dates a branch before the explanation it grew from.
+    const byRowId = new Map(rows.map(r => [r.id, r])), ordered = new Set();
+    const place = (r) => { if (r && !ordered.has(r)) { place(byRowId.get(r.parent_id)); ordered.add(r); } };
+    rows.forEach(place);
+    for (const row of ordered) {
       if (row.parent_id && !byId(row.parent_id)) continue;   // orphan (shouldn't happen)
       const node = createNode(row.parent_id, row.label, row.after_block, row.question, { id: row.id, kind: row.kind, createdAt: row.created_at, mastery: row.mastery });
       node.el.querySelector(".learn-thinking")?.remove();
