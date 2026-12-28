@@ -1037,8 +1037,9 @@ const checks = {
     p.ctx.getComputedStyle = () => ({ display: 'none' }); p.run('noteRoom()'); assert.equal(had(), true);
     p.ctx.getComputedStyle = () => ({ display: 'flex' }); p.run('noteRoom()'); assert.equal(had(), true);    // made small
     const css = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
-    const gate = css.slice(css.indexOf('@media (pointer: coarse) and (max-width: 37.5rem)')).split('#mobile-block .pk-blob')[0];
+    const gate = css.slice(css.indexOf('@media (pointer: coarse) and (max-width: 600px), (pointer: coarse) and (max-height: 500px)')).split('#mobile-block .pk-blob')[0];
     assert.equal(gate.match(/body:not\(\.had-room\) >/g)?.length, 2);
+    assert.match(css, /#landing-screen \{[^}]*justify-content: center; justify-content: safe center; overflow: hidden auto/);   // a short page with large text
   },
   'full-screen board: a question is seen and takes the focus, and the panels go back as they were': async () => {
     const p = page(port), stay = p.el('timeoutStayBtn');

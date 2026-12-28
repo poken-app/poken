@@ -51,7 +51,7 @@
     #landing-screen {
       position: fixed; inset: 0; background: #FAF9F5;
       display: flex; flex-direction: column; align-items: center;
-      justify-content: center; gap: 2.75rem; z-index: 100;
+      justify-content: center; justify-content: safe center; overflow: hidden auto; gap: 2.75rem; z-index: 100;   /* large text: Sign out scrolls into reach */
     }
     /* ── Poken mascot: .pk-blob ──────────────────────────────────────────
        One shape whose outline morphs; the aura is the same silhouette scaled
@@ -1628,7 +1628,7 @@
        locked out. The app still loads underneath; it just isn't shown or reachable.
        A tablet that had the room keeps the app when split screen makes it small: see noteRoom() in app.js. */
     #mobile-block { display: none; }
-    @media (pointer: coarse) and (max-width: 37.5rem), (pointer: coarse) and (max-height: 31.25rem) {
+    @media (pointer: coarse) and (max-width: 600px), (pointer: coarse) and (max-height: 500px) {   /* px: rem grows with the chosen font size, and shut laptops out */
       body:not(.had-room) > :not(#mobile-block) { display: none !important; }
       body:not(.had-room) > #mobile-block {
         display: flex; position: fixed; inset: 0; z-index: 2147483647;
