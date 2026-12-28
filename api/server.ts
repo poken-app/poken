@@ -952,11 +952,11 @@ function buildServer(): http.Server {
       if (body.text.length > MAX_CLEANUP_CHARS) return c.json({ error: 'That text is too long.' }, 413);
       fallback = body.text;
       text = body.text.trim();
-      const topic = String(body.topic || '').slice(0, 200);
+      const topic = clip(body.topic, 200);
       language = normalizeSessionLanguage(body?.language || null);
       const mode = body?.mode === 'live' ? 'live' : 'final';
-      const speaker = String(body.speaker || '').trim().slice(0, 100) || 'Speaker';
-      const context = String(body.context || '').trim().slice(0, 2000);
+      const speaker = clip(body.speaker, 100).trim() || 'Speaker';
+      const context = clip(body.context, 2000).trim();
       if (!text) return c.json({ cleaned: fallback });
       const ip = clientIp((c.env as { incoming: IncomingMessage }).incoming);
       if (!allow(`cleanup-chars:${ip}`, CLEANUP_CHARS_PER_MIN.perIp, 60_000, text.length) || !allow('cleanup-chars', CLEANUP_CHARS_PER_MIN.total, 60_000, text.length)) {
@@ -1626,6 +1626,7 @@ function buildServer(): http.Server {
 
     /** Typed teacher input. */
     const pendingLinks = new Set<string>();
+    const typedEarly: string[] = []; // typed while the lesson was still being prepared: the page shows it as sent
     async function readLinks(urls: string[], skipped: string[] = []) {
       const unread: string[] = [];
       const long: string[] = [];
@@ -1708,7 +1709,9 @@ function buildServer(): http.Server {
       if (socket.readyState !== WebSocket.OPEN) return;
 
       await startSolo(fullMaterials);
+      if (!sessionReady) return; // it did not open
       void readLinks([...pendingLinks]); // what the last connection was still fetching
+      for (const t of typedEarly.splice(0)) onTextInput(t);
     }
 
     /** ai.live.connect only settles when the socket opens, so a refused handshake (bad key, no quota)
@@ -1866,6 +1869,10 @@ function buildServer(): http.Server {
 
       // Pre-session: only the messages below; everything else is dropped.
       if (!sessionReady) {
+        if (parsed.type === 'text_input' && typeof parsed.text === 'string' && parsed.text.trim() && typedEarly.length < 20) {
+          typedEarly.push(clip(parsed.text.trim(), MAX_TEXT_INPUT_CHARS));
+          return;
+        }
         if (parsed.type === 'materials_text' && typeof parsed.text === 'string') {
           materials = clip(parsed.text, MAX_MATERIALS_CHARS * 2 + 1); // one over shows it was cut
           const links = typeof parsed.pasted === 'string' ? sharedUrls(parsed.pasted, Infinity) : [];

@@ -331,6 +331,11 @@ const checks: [string, () => Promise<void>][] = [
     assert.equal(texts()[1], 'TYPEDMIDSWAP');
     c.ws.terminate();
   }],
+  ['what is typed before the lesson is ready still reaches the student', async () => {
+    const { c, gem } = await lesson({}, c => c.send({ type: 'text_input', text: 'TYPEDEARLY' }));
+    await until('it', () => gem.got.some(m => m.realtimeInput?.text === 'TYPEDEARLY'));
+    c.ws.terminate();
+  }],
   ['the token the page holds includes the last reply', async () => {
     const { c, gem } = await lesson();
     gem.socket.send(JSON.stringify({ serverContent: { outputTranscription: { text: 'LASTREPLY' } } }));
@@ -784,6 +789,7 @@ const checks: [string, () => Promise<void>][] = [
     assert.equal(long.filter(s => s === 200).length, 187); // 1.5 million characters
     assert.equal(await post('/api/cleanup-transcript', JSON.stringify({ text: 'a'.repeat(8_001) })), 413);
     assert.equal(await post('/api/cleanup-transcript', JSON.stringify({ text: 'a cell', topic: 5, speaker: {}, context: [] })), 200);
+    assert.equal(await post('/api/cleanup-transcript', JSON.stringify({ text: 'a cell', topic: { toString: 1 }, speaker: { toString: 1 }, context: { toString: 1 } })), 200);
     const preflight = await fetch(H + '/api/learn/visual', { method: 'OPTIONS', headers: { origin: 'https://evil.example', 'access-control-request-method': 'POST' } });
     assert.equal(preflight.headers.get('access-control-allow-origin'), null);
   }],
