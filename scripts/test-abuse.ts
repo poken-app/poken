@@ -331,6 +331,17 @@ const checks: [string, () => Promise<void>][] = [
     assert.ok(c.of('session_context').at(-1).materialsContext.includes('HANDOUTFACT'));
     c.ws.terminate();
   }],
+  ['long files shared when the context is already full are still kept', async () => {
+    const { c } = await lesson();
+    for (const n of [1, 2, 3, 4, 5]) {
+      share(c, `notes${n}.txt`, Buffer.from(`FILE-${n} ` + 'a'.repeat(20_000)));
+      await until('it to be read', () => c.of('material_processed').length === n);
+    }
+    const kept = c.of('session_context').at(-1).materialsContext;
+    assert.deepEqual(kept.match(/FILE-\d/g), ['FILE-4', 'FILE-5'], 'the newest files make way for older ones');
+    assert.ok(kept.length <= 60_000);
+    c.ws.terminate();
+  }],
   ['oversized audio is ignored; normal messages pass', async () => {
     const { c, gem } = await lesson();
     c.ws.send(Buffer.alloc(0.9 * MB));

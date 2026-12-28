@@ -1457,7 +1457,8 @@ function buildServer(): http.Server {
         const { content, error } = await takeTurn(buf.length, alive, () => extractMaterialTextWithFallback(name, buf, mimeType, 20_000, alive));
         if (content) {
           // A later Gemini session without a resumption handle learns of the file only from here.
-          materialsContext = (materialsContext + '\n\n---\n[From file: ' + name + ']\n' + content).slice(0, MAX_MATERIALS_CHARS * 2);
+          // When it is full the oldest text goes: the files just shared are the ones being talked about.
+          materialsContext = (materialsContext + '\n\n---\n[From file: ' + name + ']\n' + content).slice(-MAX_MATERIALS_CHARS * 2);
           sendJson({ type: 'session_context', materialsContext });
         }
         sendJson({ type: 'material_processed', filename: name, ...(content ? {} : { failed: true, reason: `Couldn't read "${name}". Your student hasn't seen it.` }) });
