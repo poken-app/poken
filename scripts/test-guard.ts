@@ -98,6 +98,9 @@ assert.deepEqual(sharedUrls('هل https://ex.org/x؟ https://ex.org/h॥'), ['ht
   assert.equal(long.cut, true);
   assert.match(long.text, /only have this first part/);
   assert.equal(linkNotice([], []), '');
+  const five = sharedUrls([1, 2, 3, 4, 5].map(i => `http://a.com/${i}`).join(' '), Infinity);
+  assert.equal(five.length, 5);
+  assert.equal(linkNotice([], [], five.slice(2)), 'Only two links in a message are read, so not http://a.com/3, http://a.com/4 and 1 more.');
   assert.equal(linkNotice(['x'], ['a', 'b']), "Your student couldn't open x. Paste the text or upload the file. Your student only has the first part of a and b.");
 }
 

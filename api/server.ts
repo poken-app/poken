@@ -1592,7 +1592,7 @@ function buildServer(): http.Server {
         console.log('[Poken] Vision refresh requested via text_input');
         sendJson({ type: 'request_screenshot' });
       }
-      const urls = sharedUrls(userText);
+      const all = sharedUrls(userText, Infinity), urls = all.slice(0, 2);
       if (urls.length) {
         (async () => {
           const unread: string[] = [];
@@ -1610,7 +1610,7 @@ function buildServer(): http.Server {
               sendJson({ type: 'session_context', materialsContext });
             }
           }
-          const message = linkNotice(unread, long);
+          const message = linkNotice(unread, long, all.slice(2));
           if (message) sendJson({ type: 'notice', message });
         })();
       }

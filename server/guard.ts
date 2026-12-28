@@ -120,14 +120,14 @@ export function decodeText(buf: Buffer, charset = ''): string {
 const URL_IN_TEXT = /https?:\/\/[^\s<>"'\]\u2018-\u201f\u2026\u3000-\u303f\uff00-\uff65\u060c\u061b\u061f\u06d4\u0964\u0965]+/gi;
 
 /** The first two links in a typed message, without the punctuation of the sentence around them. */
-export function sharedUrls(text: string): string[] {
+export function sharedUrls(text: string, max = 2): string[] {
   const count = (s: string, ch: string) => s.split(ch).length;
   return [...new Set((text.match(URL_IN_TEXT) || []).map(url => {
     // A ")" stays when the link opened it, as in /wiki/Mercury_(planet).
     let extra = count(url, ')') - count(url, '('), end = url.length;
     while ('.,;:!?}*'.includes(url[end - 1]) || (url[end - 1] === ')' && extra-- > 0)) end--;
     return url.slice(0, end);
-  }))].slice(0, 2);
+  }))].slice(0, max);
 }
 
 const blockedV4 = new BlockList();
@@ -216,10 +216,12 @@ export function linkText(html: string, max = 6000) {
 }
 
 /** One notice for all the links in a message: the client shows one at a time. */
-export function linkNotice(unread: string[], long: string[]): string {
+export function linkNotice(unread: string[], long: string[], skipped: string[] = []): string {
+  const more = skipped.length > 2 ? ` and ${skipped.length - 2} more` : '';
   return [
     unread.length ? `Your student couldn't open ${unread.join(' or ')}. Paste the text or upload the file.` : '',
     long.length ? `Your student only has the first part of ${long.join(' and ')}.` : '',
+    skipped.length ? `Only two links in a message are read, so not ${skipped.slice(0, 2).map(u => clip(u, 60)).join(', ')}${more}.` : '',
   ].filter(Boolean).join(' ');
 }
 
