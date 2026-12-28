@@ -194,7 +194,9 @@ function isAllowedCharForLanguage(ch: string, language: string): boolean {
 }
 
 // Gemini's input transcription emits Traditional characters even in a Simplified session.
-const toSimplified = Converter({ from: 'tw', to: 'cn' });
+const convert = Converter({ from: 'tw', to: 'cn' });
+// 么 stays: a chunk that holds only this character came out as 幺 (什幺 for 什么).
+const toSimplified = (s: string) => s.split('么').map(convert).join('么');
 
 /**
  * Turns one raw ASR chunk into display text.

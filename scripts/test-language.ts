@@ -87,6 +87,7 @@ assert.equal(transcriptChunk(' water', 'English'), ' water');
 assert.equal(transcriptChunk(' 光', 'Simplified Chinese'), '光');
 assert.equal(transcriptChunk(',', 'English'), ',');
 assert.equal(transcriptChunk(' 陽光', 'English'), '');
+assert.equal(['为什', '么', '麼'].map(c => transcriptChunk(c, 'Simplified Chinese')).join(''), '为什么么'); // 么 alone is not 幺
 // trailing silence sent at speech_end: 16 kHz 16-bit mono zeros (800ms = 25600 bytes)
 const silence = Buffer.from(silencePcmBase64(800), 'base64');
 assert.equal(silence.length, 16000 * 2 * 0.8);

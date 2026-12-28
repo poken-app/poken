@@ -297,7 +297,7 @@ function clearDebugPanel() {
 document.getElementById("debugDismissBtn")?.addEventListener("click", clearDebugPanel);
 // **bold** that hugs words. Python's x**2 and 2**x are not bold. No lookbehind here: before Safari 16.4
 // it is a syntax error, and then no lesson starts.
-const BOLD = /(^|[^A-Za-z0-9_*])\*\*([^\s*](?:.*?[^\s*])?)\*\*/g;
+const BOLD = /(^|[^A-Za-z0-9_*])\*\*([^\s*](?:.*?[^\s*])??)\*\*/g;
 
 function escapeHtml(s) {
   const d = document.createElement("div");

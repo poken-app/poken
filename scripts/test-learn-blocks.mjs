@@ -73,6 +73,7 @@ const app = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8'
 const BOLD = new Function('return ' + app.match(/const BOLD = (.*);/)[1])();
 assert.equal('why x**2 differs from 2**x'.replace(BOLD, '$1<$2>'), 'why x**2 differs from 2**x');
 assert.equal('**The second step** was unclear, 这是**重点**。'.replace(BOLD, '$1<$2>'), '<The second step> was unclear, 这是<重点>。');
+assert.equal('Say **x**. Then **pH 7**! **熵**与**焓** **a** **b**'.replace(BOLD, '$1<$2>'), 'Say <x>. Then <pH 7>! <熵>与<焓> <a> <b>');
 // Before Safari 16.4 a lookbehind is a syntax error in the whole file. Learn already needs that version; the rest must not.
 for (const f of ['app', 'auth', 'open-questions', 'learn-store', 'speech-gate'])
   assert.doesNotMatch(fs.readFileSync(new URL(`../public/${f}.js`, import.meta.url), 'utf8'), /\(\?<[!=]/, `${f}.js has a lookbehind`);
