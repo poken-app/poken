@@ -338,6 +338,7 @@ const checks: [string, () => Promise<void>][] = [
     await until('them', () => gem.got.some(m => m.realtimeInput?.text === 'TYPEDEARLY19'));
     assert.match(await notice(c, 'one too many'), /not sent/);
     assert.ok(!gem.got.some(m => m.realtimeInput?.text === 'TYPEDEARLY20'));
+    await until('every early line answered, or the page sends it again', () => c.of('typed_ok').length === 21);
     c.ws.terminate();
   }],
   ['the token the page holds includes the last reply', async () => {

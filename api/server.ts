@@ -1908,6 +1908,7 @@ function buildServer(): http.Server {
         if (parsed.type === 'text_input' && typeof parsed.text === 'string' && parsed.text.trim()) {
           if (typedEarly.length < 20) typedEarly.push(clip(parsed.text.trim(), MAX_TEXT_INPUT_CHARS));
           else sendJson({ type: 'notice', message: 'That message was not sent. Wait until your student is ready, then try again.', refused: clip(parsed.text.trim(), MAX_TEXT_INPUT_CHARS) });
+          sendJson({ type: 'typed_ok' }); // answered too, or the page sends it again on a later connection
           return;
         }
         if (parsed.type === 'materials_text' && typeof parsed.text === 'string') {
