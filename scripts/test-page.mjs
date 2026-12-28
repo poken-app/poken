@@ -827,6 +827,21 @@ const checks = {
     on.pagehide(); // the message says to reload the page
     assert.match(c.sessionStorage.getItem('poken_learn_stash'), /Cells are small/);
   },
+  'what was typed and attached on setup is still there after sign-in': async () => {
+    const made = [], file = { name: 'a.txt', mimeType: 'text/plain', base64: 'YQ==', size: 1 };
+    const b = browser(), c = b.ctx;
+    b.load('app.js');
+    c.pokenAuth = { signIn: async () => true, takeReturn: () => 'setup' };
+    c.document.querySelectorAll = () => [{ getAttribute: () => 'setup', replaceChildren() {}, append: e => made.push(e) }];
+    b.el('customTopic').value = 'Tides'; b.el('materials').value = 'MY NOTES'; b.el('sessionLanguage').value = 'French';
+    c.file = file;
+    b.run('renderAccountControls(null); uploadedFiles = [file]; selectedPersona = "skeptic"');
+    await made[0].fire('click'); await wait(5);
+    b.run('customTopic.value = materialsEl.value = sessionLanguageEl.value = ""; uploadedFiles = []; selectedPersona = "eager"; restoreScreenAfterSignIn()');
+    assert.deepEqual(JSON.parse(b.run('JSON.stringify([customTopic.value, materialsEl.value, sessionLanguageEl.value, selectedPersona, uploadedFiles])')),
+      ['Tides', 'MY NOTES', 'French', 'skeptic', [file]]);
+    assert.equal(c.sessionStorage.getItem('poken_setup_stash'), null);
+  },
   'a CSV that Windows calls an Excel file is accepted': async () => {
     const p = await lesson(), csv = { name: 'Class.CSV', type: 'application/vnd.ms-excel', size: 9 };
     p.ctx.csv = csv; p.run('readFileBase64 = async () => "YQ=="; URL.createObjectURL = b => { globalThis.shown = b.type; return "blob:x"; }; sessionDocs.length = 0');

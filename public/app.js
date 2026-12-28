@@ -2552,7 +2552,38 @@ window.pokenScreens.register("landing", () => showLanding());
 window.pokenScreens.register("setup", () => {
   landingScreen.style.display = "none";
   setupScreen.style.display = "block";
+  restoreSetup();
 });
+
+// Signing in from setup leaves the page for Google, which would lose what was typed and attached.
+const SETUP_STASH_KEY = "poken_setup_stash";
+function stashSetup() {
+  const s = { topic: customTopic.value, notes: materialsEl.value, language: sessionLanguageEl.value,
+    persona: selectedPersona, files: uploadedFiles };
+  // Over the ~5 MB quota the files are left out, and said so on return.
+  for (const v of [s, { ...s, files: [], filesDropped: uploadedFiles.length > 0 }]) {
+    try { sessionStorage.setItem(SETUP_STASH_KEY, JSON.stringify(v)); return; } catch (_) {}
+  }
+}
+function takeSetupStash() {
+  try {
+    const s = JSON.parse(sessionStorage.getItem(SETUP_STASH_KEY));
+    sessionStorage.removeItem(SETUP_STASH_KEY);
+    return s;
+  } catch (_) { return null; }
+}
+function restoreSetup() {
+  const s = takeSetupStash();
+  if (!s) return;
+  customTopic.value = s.topic;
+  materialsEl.value = s.notes;
+  sessionLanguageEl.value = s.language;
+  selectedPersona = s.persona;
+  uploadedFiles = s.files;
+  markPersona();
+  updateStartButton();
+  renderFileList(s.filesDropped ? "Your files were too big to keep through sign-in. Add them again." : "");
+}
 
 // ── In-app confirm dialog ───────────────────────────────────────────────────
 // window.pokenConfirm({ title, body, confirmLabel, danger }) -> Promise<boolean>.
@@ -2628,7 +2659,8 @@ function renderAccountControls(user) {
       b.textContent = "Sign in with Google";
       b.addEventListener("click", async () => {
         window.pokenStashForSignIn?.();
-        if (!(await window.pokenAuth.signIn(screen))) window.pokenStayedAtSignIn?.();
+        if (screen === "setup") stashSetup();
+        if (!(await window.pokenAuth.signIn(screen))) { window.pokenStayedAtSignIn?.(); takeSetupStash(); }
       });
       mount.append(b);
       continue;

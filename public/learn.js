@@ -1542,12 +1542,18 @@
       extras: extrasOf(n), mastery: n.mastery,
       image_data: n.imageData || null,
     }));
-    const stash = { owner, topic, language: topicLang || langEl.value, rows };
+    // The attached file goes along too: every later explanation is anchored to it.
+    const upload = materialText ? { text: materialText, label: uploadText.textContent, title: uploadEl.title } : null;
+    const stash = { owner, topic, language: topicLang || langEl.value, rows, upload };
     try { sessionStorage.setItem(STASH_KEY, JSON.stringify(stash)); }
     catch (_) {
       // Over the ~5 MB quota (diagrams are big): keep the text, drop the pictures.
-      try { sessionStorage.setItem(STASH_KEY, JSON.stringify({ ...stash, rows: rows.map(r => ({ ...r, image_data: null })) })); }
-      catch (_) { /* can't stash; the leave warning was the last line of defence */ }
+      const small = { ...stash, rows: rows.map(r => ({ ...r, image_data: null })) };
+      try { sessionStorage.setItem(STASH_KEY, JSON.stringify(small)); }
+      catch (_) {
+        try { sessionStorage.setItem(STASH_KEY, JSON.stringify({ ...small, upload: null })); }
+        catch (_) { /* can't stash; the leave warning was the last line of defence */ }
+      }
     }
   }
 
@@ -1613,6 +1619,11 @@
       // Back from Google: rebuild the tree that was on screen. Which screen to open is the
       // return intent's job (app.js), so a sign-in started elsewhere doesn't land in Learn Mode.
       if (stash?.rows?.length) { rebuild(stash.topic, stash.language, stash.rows); owner = stash.owner ?? null; }
+      if (stash?.upload) {   // no preview: the file itself did not survive the trip, only its text
+        materialText = stash.upload.text;
+        setUpload("ready", stash.upload.label);
+        uploadEl.title = stash.upload.title;
+      }
     }
     if (user) {
       if (owner && owner !== user.id) { reset(); clearUpload(); topic = ""; topicEl.value = ""; }

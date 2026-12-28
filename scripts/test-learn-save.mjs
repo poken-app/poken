@@ -80,22 +80,22 @@ function db() {
   return { t, images, net, pokenAuth, auth(id) { uid = id; hooks.forEach(f => f()); authCbs.forEach(f => f(id ? { id } : null)); }, setUid(id) { uid = id; } };
 }
 
-function page(d, { explain } = {}) {
-  const els = {}, listeners = {}, gates = [];
+function page(d, { explain, stash } = {}) {
+  const els = {}, listeners = {}, gates = [], bodies = [];
   const doc = fakeEl('document');
   doc.getElementById = id => (els[id] ||= fakeEl('div', id));
   doc.createElement = t => fakeEl(t);
   doc.createTextNode = t => ({ textContent: t });
   doc.body = fakeEl('body');
-  const store = new Map();
+  const store = new Map(stash ? [["poken_learn_stash", stash]] : []);
   const sse = objs => new TextEncoder().encode(objs.map(o => `data: ${JSON.stringify(o)}\n\n`).join(''));
   const fetch = async (url, o) => {
     if (url === '/api/learn/explain') {
-      let n = 0, done; const body = JSON.parse(o.body); const gate = new Promise(r => done = r); gates.push(done);
+      let n = 0, done; const body = JSON.parse(o.body); bodies.push(body); const gate = new Promise(r => done = r); gates.push(done);
       if (explain !== 'manual') done(`About ${body.selection || body.topic}.`);
       return { ok: true, body: { getReader: () => ({ read: async () => n++ ? { done: true } : { value: sse([{ text: await gate }, { done: true }]), done: false } }) } };
     }
-    return { ok: true, json: async () => (url === '/api/learn/extras' ? {} : { base64: 'AAAA', mimeType: 'image/png' }) };
+    return { ok: true, json: async () => (url === '/api/learn/extras' ? {} : url === '/api/learn/material' ? { text: 'SLIDES' } : { base64: 'AAAA', mimeType: 'image/png' }) };
   };
   const ctx = {
     document: doc, console: { log() {}, info() {}, warn() {}, error: console.error }, fetch, pokenAuth: d.pokenAuth, pokenConfirm: async () => true, alert() {},
@@ -114,7 +114,7 @@ function page(d, { explain } = {}) {
   const followup = async q => { el('learnFollowupInput').value = q; await el('learnFollowup').fire('submit'); await wait(); };
   const fire = (t, e) => (listeners[t] || []).forEach(f => f({ preventDefault() {}, ...e }));
   const leaveWarns = () => { let w = false; fire('beforeunload', { preventDefault() { w = true; } }); return w; };
-  return { ctx, el, load, gates, learn, followup, fire, leaveWarns };
+  return { ctx, el, load, bodies, gates, learn, followup, fire, leaveWarns };
 }
 
 const labels = d => d.t.learn_nodes.map(n => n.label);
@@ -277,6 +277,17 @@ const checks = {
     p.el('learnLanguage').value = 'German';   // the list, changed for the next topic
     p.ctx.pokenStashForSignIn();
     assert.equal(JSON.parse(p.ctx.sessionStorage.getItem('poken_learn_stash')).language, 'French');
+  },
+  'the attached file is still attached after sign-in': async () => {
+    const away = page(db()); await wait();
+    away.el('learnFile').files = [{ name: 'a.png', size: 1, type: 'image/png' }];
+    await away.el('learnFile').fire('change'); await wait();
+    await away.learn('Cells');
+    away.ctx.pokenStashForSignIn();
+    const d = db(), back = page(d, { stash: away.ctx.sessionStorage.getItem('poken_learn_stash') });
+    d.auth('A'); await wait();
+    await back.learn('Mitosis');
+    assert.equal(back.bodies.at(-1).material, 'SLIDES');
   },
   'work that will not save is not dropped without asking': async () => {
     for (const leave of [p => p.learn('Other'), p => p.el('learnTopicsBtn').click(), p => p.ctx.pokenLearnFromQuestion({ topicId: 'saved', question: 'why?' })]) {
