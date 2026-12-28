@@ -851,6 +851,13 @@ const checks = {
     assert.match(p.run('shown'), /^text\/plain/, 'a browser would download a CSV instead of showing it');
     p.run('disconnect(true)');
   },
+  'a font or formula host that never answers cannot leave the page blank': () => {
+    const html = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+    const outside = (html.match(/<link[^>]*>/g) || []).filter(l => /rel="stylesheet"/.test(l) && /href="https:/.test(l));
+    assert.equal(outside.length, 2);
+    for (const l of outside) assert.match(l, /media="print"/);   // a stylesheet for the screen holds back the first paint
+    assert.match(html, /<script id="katexJs" async /);   // "defer" holds back DOMContentLoaded, and with it the sign-in controls
+  },
   'signing out leaves nothing of that person on the setup screen or in the Ask box': async () => {
     let auth;
     const b = browser({ pokenAuth: { onAuthChange: cb => { auth = cb; } }, addEventListener: (t, f) => { if (t === 'DOMContentLoaded') f(); } });
