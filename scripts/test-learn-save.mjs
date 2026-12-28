@@ -249,6 +249,14 @@ const checks = {
     await p.learn('Typed by A'); await wait(400);
     assert.deepEqual(d.t.learn_topics.map(t => t.title), []);
   },
+  'a topic typed just before the account changed is not started for the next person': async () => {
+    const { d, p } = await signedIn(); d.net.fail = (t, o) => o === 'insert';
+    await p.learn('Vaccines');
+    p.ctx.pokenConfirm = async () => true;
+    const typed = p.learn('Typed by A'); d.auth(null); d.net.fail = () => false; d.auth('B');   // while the save is still tried
+    await typed; await wait(400);
+    assert.ok(!d.t.learn_topics.some(t => t.title === 'Typed by A'));
+  },
   'the question about unsaved work does not put the focus on leaving': async () => {
     const { d, p } = await signedIn(); d.net.fail = (t, o) => o === 'insert';
     let opts; p.ctx.pokenConfirm = async (o) => (opts = o, false);
