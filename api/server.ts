@@ -1,14 +1,17 @@
 import http from 'node:http';
 import type { IncomingMessage } from 'node:http';
+import { format } from 'node:util';
 import { getRequestListener } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
-import { cors } from 'hono/cors';
+import { bodyLimit } from 'hono/body-limit';
 import { compress } from 'hono/compress';
+import { secureHeaders } from 'hono/secure-headers';
 import { GoogleGenAI, Modality } from '@google/genai';
 import * as types from '@google/genai';
 import { WebSocketServer, WebSocket } from 'ws';
 import { Converter } from 'opencc-js';
+import { allow, clientIp, fetchPublicText, htmlToReadableText, originAllowed, reserveUpload } from '../server/guard.js';
 import { registerLearnRoutes } from '../server/learn.js';
 import { extractFromBuffer } from '../server/materials-extract.js';
 import {
@@ -35,7 +38,8 @@ process.on('unhandledRejection', (reason) => {
 const LOG_RING_MAX = 500;
 const logRing: { ts: number; level: string; msg: string }[] = [];
 function pushLog(level: string, ...args: any[]) {
-  const msg = args.map(a => typeof a === 'string' ? a : JSON.stringify(a)).join(' ');
+  // format, not JSON.stringify: that throws on circular values, and this runs inside the crash handlers.
+  const msg = format(...args);
   logRing.push({ ts: Date.now(), level, msg });
   if (logRing.length > LOG_RING_MAX) logRing.splice(0, logRing.length - LOG_RING_MAX);
 }
@@ -75,6 +79,30 @@ const HANDOVER_LEAD_MS             = 45_000; // hand the client over this long b
 // SESSION_TIMEOUT_S=120, to rehearse a client handover in two minutes.
 const SESSION_TIMEOUT_MS           = (Number(process.env.SESSION_TIMEOUT_S) || 3600) * 1000;
 const LOGS_KEY                     = process.env.LOGS_KEY || '';
+const LIVE_CONNECT_TIMEOUT_MS      = 15_000;
+
+// ── Abuse limits ─────────────────────────────────────────────────────────────
+const MB = 1024 * 1024;
+const MAX_SOCKETS          = 60;       // per instance; keep below Cloud Run's 80 requests per instance
+const MAX_SOCKETS_PER_IP   = 30;       // a classroom can share one address
+const START_DEADLINE_MS    = 5 * 60_000; // connect → ready_to_start; long enough to send 30 MB at 1 Mbps
+const MAX_FRAME_BYTES      = 17 * MB;  // a 12 MB file is 16 MB as base64, plus JSON
+const MAX_MESSAGE_BYTES    = 2 * MB;   // any JSON message that is not a file; a 1280×720 JPEG frame is ~0.2 MB
+const MAX_AUDIO_BYTES      = 64 * 1024; // one mic chunk is 4 KB
+const MAX_HELD_AUDIO_CHARS = 2.5 * MB; // base64 kept while Gemini reconnects: about 60 s of speech
+const MAX_FILES = 5, MAX_FILE_BYTES = 12 * MB, MAX_FILES_BYTES = 30 * MB; // per connection; public/app.js mirrors these
+const MAX_TEXT_INPUT_CHARS = 8_000;    // chatInput has the same maxlength
+const MAX_CLEANUP_CHARS    = 8_000;
+const MAX_REFLECTION_CHARS = 200_000;  // about two hours of talk
+const MAX_HANDLE_CHARS     = 4_096;
+// Requests per minute, per instance: one address, then everyone.
+const API_LIMITS: Record<string, { bytes: number; perIp: number; total: number }> = {
+  '/api/cleanup-transcript': { bytes: 64 * 1024, perIp: 600, total: 1200 }, // the page asks up to 4 times a second while someone talks
+  '/api/learn/explain':      { bytes: 256 * 1024, perIp: 60, total: 200 },
+  '/api/learn/extras':       { bytes: 64 * 1024, perIp: 60, total: 200 },
+  '/api/learn/visual':       { bytes: 64 * 1024, perIp: 15, total: 40 },
+  '/api/learn/material':     { bytes: 12 * MB, perIp: 15, total: 40 },      // its own 8 MB file limit, as base64
+};
 
 const VISION_SCREENSHOT_NOTE = '[Fresh screenshot attached. Answer the teacher\'s question briefly — just confirm what you can see in 1-2 short sentences. Do NOT describe the whole image. Do NOT repeat yourself if you already answered a similar question.]';
 
@@ -644,7 +672,8 @@ async function generateReflection(
 
   const transcript = sessionLog
     .map(e => `${e.role === 'teacher' ? 'Teacher' : e.name}: ${e.text}`)
-    .join('\n');
+    .join('\n')
+    .slice(-MAX_REFLECTION_CHARS);
   const hasIndex = learnIndex.length > 0;
 
   try {
@@ -754,7 +783,7 @@ function buildServer(): http.Server {
           : formatForContext(isPdf ? await readPdf(ai, buf, name) : await analyzeImageWithVision(ai, buf, mimeType, name));
         return { content: formatted.slice(0, maxChars) };
       } catch (e: any) {
-        console.error(`[Poken] Vision analysis failed for ${name}, falling back to text:`, e.message);
+        console.error('[Poken] Vision analysis failed, falling back to text:', e.message);
       }
     }
 
@@ -776,48 +805,58 @@ function buildServer(): http.Server {
     return [...new Set(text.match(SHARED_URL_REGEX) || [])].slice(0, 2);
   }
 
-  function htmlToReadableText(html: string): string {
-    return html
-      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-      .replace(/<[^>]+>/g, ' ')
-      .replace(/&nbsp;/gi, ' ')
-      .replace(/&amp;/gi, '&')
-      .replace(/&lt;/gi, '<')
-      .replace(/&gt;/gi, '>')
-      .replace(/&#39;/gi, "'")
-      .replace(/&quot;/gi, '"')
-      .replace(/\s+/g, ' ')
-      .trim();
-  }
-
   async function fetchUrlContextNote(url: string): Promise<string | null> {
     try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 8000);
-      const res = await fetch(url, {
-        signal: controller.signal,
-        headers: { 'User-Agent': 'Poken/1.0 (session-link-reader)' },
-      });
-      clearTimeout(timeout);
-      if (!res.ok) return null;
-      const contentType = (res.headers.get('content-type') || '').toLowerCase();
-      if (!contentType.includes('text/html') && !contentType.includes('text/plain')) return null;
-      const plain = htmlToReadableText(await res.text()).slice(0, 6000);
-      if (!plain) return null;
-      return `[The teacher shared a link: ${url}]\nPage context:\n${plain}`;
+      const plain = htmlToReadableText(await fetchPublicText(url)).slice(0, 6000);
+      return plain ? `[The teacher shared a link: ${url}]\nPage context:\n${plain}` : null;
     } catch {
       return null;
     }
   }
 
   const app = new Hono();
-  app.use('/*', cors());
+  app.use('/*', secureHeaders({
+    strictTransportSecurity: 'max-age=15552000',
+    xFrameOptions: 'DENY',
+    referrerPolicy: 'strict-origin-when-cross-origin',
+    permissionsPolicy: { camera: ['self'], microphone: ['self'], displayCapture: ['self'], geolocation: [] },
+    // Report-only: the browser lists violations in its console and blocks nothing.
+    contentSecurityPolicyReportOnly: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'", 'https://cdn.jsdelivr.net', "'wasm-unsafe-eval'"],
+      styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com', 'https://cdn.jsdelivr.net'],
+      fontSrc: ["'self'", 'https://fonts.gstatic.com', 'https://cdn.jsdelivr.net'],
+      imgSrc: ["'self'", 'data:', 'blob:', 'https://*.googleusercontent.com'],
+      connectSrc: ["'self'", 'https://poken.supabase.co'],
+      workerSrc: ["'self'", 'blob:'], mediaSrc: ["'self'", 'blob:'], frameSrc: ["'self'", 'blob:'],
+      objectSrc: ["'none'"], baseUri: ["'self'"], frameAncestors: ["'none'"],
+    },
+  }));
+
+  // The routes that spend Gemini money. Dropping CORS headers alone would not protect them: another
+  // site can still trigger a request whose answer it cannot read.
+  for (const [path, lim] of Object.entries(API_LIMITS)) {
+    app.use(path, async (c, next) => {
+      if (!originAllowed(c.req.header('origin'))) return c.json({ error: 'Forbidden' }, 403);
+      const ip = clientIp((c.env as { incoming: IncomingMessage }).incoming);
+      if (!allow(`${path}:${ip}`, lim.perIp) || !allow(path, lim.total)) {
+        return c.json({ error: 'Too many requests. Try again in a minute.' }, 429);
+      }
+      await next();
+    });
+    app.use(path, bodyLimit({ maxSize: lim.bytes, onError: (c) => c.json({ error: 'That request is too large.' }, 413) }));
+  }
+  app.use('/api/learn/material', async (c, next) => {
+    const release = reserveUpload(Number(c.req.header('content-length')) || API_LIMITS['/api/learn/material'].bytes);
+    if (!release) return c.json({ error: 'Busy. Try again in a minute.' }, 503);
+    try { await next(); } finally { release(); }
+  });
 
   app.get('/api/topics', (c) => c.json({ topics: TOPICS }));
 
   app.get('/api/logs', (c) => {
-    if (LOGS_KEY && c.req.query('key') !== LOGS_KEY) return c.json({ error: 'unauthorized' }, 401);
+    // Closed when the key is missing, and only ever read from a header: URLs end up in request logs.
+    if (!LOGS_KEY || c.req.header('x-poken-logs-key') !== LOGS_KEY) return c.json({ error: 'unauthorized' }, 401);
     const since = Number(c.req.query('since')) || 0;
     return c.json({ logs: since ? logRing.filter(l => l.ts > since) : logRing });
   });
@@ -830,13 +869,16 @@ function buildServer(): http.Server {
     let language = 'English';
     try {
       const body = await c.req.json<{ text: string; topic: string; language?: string; mode?: 'live' | 'final'; speaker?: string; context?: string }>();
-      fallback = body?.text || '';
-      text = (body?.text || '').trim();
-      const topic = body?.topic || '';
+      if (typeof body?.text !== 'string') return c.json({ error: 'text required' }, 400);
+      // Refused, not cut: the page would replace the whole transcript with the shortened one.
+      if (body.text.length > MAX_CLEANUP_CHARS) return c.json({ error: 'That text is too long.' }, 413);
+      fallback = body.text;
+      text = body.text.trim();
+      const topic = String(body.topic || '').slice(0, 200);
       language = normalizeSessionLanguage(body?.language || null);
       const mode = body?.mode === 'live' ? 'live' : 'final';
-      const speaker = (body?.speaker || 'Speaker').trim() || 'Speaker';
-      const context = (body?.context || '').trim().slice(0, 2000);
+      const speaker = String(body.speaker || '').trim().slice(0, 100) || 'Speaker';
+      const context = String(body.context || '').trim().slice(0, 2000);
       if (!text) return c.json({ cleaned: fallback });
       const simplifiedChinese = language === 'Simplified Chinese'
         ? `- You MUST output simplified Chinese characters (简体字) exclusively. Convert any traditional Chinese characters (繁體字) to their simplified equivalents.\n`
@@ -870,7 +912,7 @@ function buildServer(): http.Server {
       const cleanedRaw = (result.text?.trim() || text).replace(/^<<<\s*|\s*>>>$/g, '').replace(/\s+/g, ' ').trim();
       // Flash occasionally echoes the whole prompt back for very short inputs; never let that reach a bubble.
       if (cleanupLooksBroken(text, cleanedRaw)) {
-        console.warn(`[Poken] cleanup rejected (${cleanedRaw.length} chars for ${text.length} in): "${cleanedRaw.slice(0, 80)}"`);
+        console.warn(`[Poken] cleanup rejected (${cleanedRaw.length} chars for ${text.length} in)`);
         return c.json({ cleaned: text });
       }
       const cleaned = enforceTranscriptLanguage(cleanedRaw, language);
@@ -886,7 +928,7 @@ function buildServer(): http.Server {
   // ONNX Runtime Web for the browser's Silero VAD (public/speech-gate.js), served from the
   // installed package so the 15 MB runtime is neither committed nor fetched from a CDN.
   const ORT_FILES = new Set(['ort.wasm.min.js', 'ort-wasm-simd-threaded.mjs', 'ort-wasm-simd-threaded.wasm']);
-  app.use('/vendor/ort/:file', async (c, next) => (ORT_FILES.has(c.req.param('file')) ? next() : c.notFound()));
+  app.use('/vendor/ort/*', async (c, next) => (ORT_FILES.has(c.req.path.slice('/vendor/ort/'.length)) ? next() : c.notFound()));
   app.use('/vendor/ort/*', compress()); // the 15 MB .wasm gzips to under 4 MB
   app.use('/vendor/ort/*', serveStatic({
     root: './node_modules/onnxruntime-web/dist',
@@ -895,22 +937,41 @@ function buildServer(): http.Server {
   app.use('/*', serveStatic({ root: './public' }));
 
   const server = http.createServer(getRequestListener(app.fetch));
-  const wss = new WebSocketServer({ noServer: true });
+  server.requestTimeout = 120_000; // a stalled upload holds its share of the upload budget until this fires
+  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES }); // over it: close code 1009
+  let openSockets = 0;
+  const socketsByIp = new Map<string, number>();
 
   server.on('upgrade', (request, socket, head) => {
-    const pathname = new URL(request.url || '/', 'http://localhost').pathname;
-    if (pathname !== '/ws/live') {
-      socket.destroy();
-      return;
+    socket.on('error', () => {});
+    const refuse = (status: string) => { socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`); };
+    let pathname = '';
+    try { pathname = new URL(request.url || '/', 'http://localhost').pathname; } catch { return refuse('400 Bad Request'); }
+    if (pathname !== '/ws/live') return refuse('404 Not Found');
+    if (!originAllowed(request.headers.origin)) return refuse('403 Forbidden');
+    const ip = clientIp(request);
+    if (openSockets >= MAX_SOCKETS || (socketsByIp.get(ip) || 0) >= MAX_SOCKETS_PER_IP || !allow(`ws:${ip}`, 60)) {
+      return refuse('429 Too Many Requests');
     }
-    wss.handleUpgrade(request, socket, head, (ws) => wss.emit('connection', ws, request));
+    wss.handleUpgrade(request, socket, head, (ws) => {
+      openSockets++;
+      socketsByIp.set(ip, (socketsByIp.get(ip) || 0) + 1);
+      ws.once('close', () => {
+        openSockets--;
+        const left = (socketsByIp.get(ip) || 1) - 1;
+        if (left) socketsByIp.set(ip, left); else socketsByIp.delete(ip);
+      });
+      wss.emit('connection', ws, request);
+    });
   });
 
   wss.on('connection', (socket: WebSocket, request: IncomingMessage) => {
     const url = new URL(request.url || '/', 'http://localhost');
+    const ip = clientIp(request);
 
-    const topic      = url.searchParams.get('topic')     || 'the topic the teacher will explain';
-    let persona      = url.searchParams.get('persona')   || 'eager';  // live: set_persona switches it mid-lesson
+    const topic      = (url.searchParams.get('topic') || '').slice(0, 200) || 'the topic the teacher will explain';
+    let persona      = url.searchParams.get('persona')   || '';  // live: set_persona switches it mid-lesson
+    if (!Object.hasOwn(PERSONA_TRAITS, persona)) persona = 'eager';
     let language     = normalizeSessionLanguage(url.searchParams.get('language'));
     let rawTeacherWindow = '';   // last ~80 raw transcript chars: script detection across Gemini's one-character chunks
     let droppedRaw = '';         // raw text the language filter stripped this utterance; recovered if the language switches
@@ -918,7 +979,7 @@ function buildServer(): http.Server {
     const model      = video ? VIDEO_MODEL : AUDIO_MODEL;
     const connectedAt = Date.now();
 
-    console.log('[Poken] New connection | topic:', topic, '| persona:', persona, '| language:', language, '| video:', video);
+    console.log('[Poken] New connection | persona:', persona, '| language:', language, '| video:', video);
 
     // ── Per-connection state ───────────────────────────────────────────────
     const sessionLog: SessionEntry[] = [];
@@ -934,7 +995,26 @@ function buildServer(): http.Server {
     // Latest media toggles: the default context for coaching tips on typed turns.
     const mediaState = { camera: false, whiteboard: false, screen: false };
 
-    const pendingMaterialFiles: { name: string; base64: string; mimeType: string }[] = [];
+    type SharedFile = { name: string; base64: string; mimeType: string; release: () => void };
+    const pendingMaterialFiles: SharedFile[] = [];
+    let filesTaken = 0;
+    let fileBytesTaken = 0;
+    /** Checks a material_file message against every limit. Returns the file, or a sentence for the teacher.
+     *  Whoever gets the file must call release() once its bytes are no longer needed. */
+    function takeFile(msg: any): SharedFile | string {
+      const name = String(msg.name || 'file').slice(0, 200);
+      if (typeof msg.base64 !== 'string' || !msg.base64) return `"${name}" is empty.`;
+      const bytes = Math.floor(msg.base64.length * 3 / 4);
+      if (bytes > MAX_FILE_BYTES) return `"${name}" is too big. The limit is ${MAX_FILE_BYTES / MB} MB.`;
+      if (filesTaken >= MAX_FILES) return `"${name}" was not shared. A lesson can take ${MAX_FILES} files.`;
+      if (fileBytesTaken + bytes > MAX_FILES_BYTES) return `"${name}" was not shared. Files can add up to ${MAX_FILES_BYTES / MB} MB.`;
+      const release = reserveUpload(msg.base64.length);
+      if (!release) return `"${name}" was not shared. Poken is busy, so try again in a minute.`;
+      filesTaken++;
+      fileBytesTaken += bytes;
+      return { name, base64: msg.base64, mimeType: String(msg.mimeType || 'application/octet-stream').slice(0, 100), release };
+    }
+    let startRequested = false; // a failed start closes the socket, so this never needs resetting
     const MAX_MATERIALS_CHARS = 30_000;
     let materialsContext = '';  // final assembled context, handed to the client for resume
     // Pasted notes arrive as a pre-session `materials_text` frame, never in the URL
@@ -960,6 +1040,12 @@ function buildServer(): http.Server {
 
     // Blackout: buffer instead of discard, flush in order when the window lifts.
     const blackoutBuffer: string[] = [];
+    let heldAudioChars = 0;
+    function holdAudio(base64: string) {
+      blackoutBuffer.push(base64);
+      heldAudioChars += base64.length;
+      while (heldAudioChars > MAX_HELD_AUDIO_CHARS) heldAudioChars -= blackoutBuffer.shift()!.length;
+    }
     let blackoutFlushTimer: ReturnType<typeof setTimeout> | null = null;
     let speechEndSettleTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -1007,8 +1093,7 @@ function buildServer(): http.Server {
     function sendAudio(base64: string) {
       if (!session) {
         // The Gemini session is being swapped — hold audio; the next open flushes it in order.
-        blackoutBuffer.push(base64);
-        if (blackoutBuffer.length > 400) blackoutBuffer.shift();
+        holdAudio(base64);
         return;
       }
       tokenEstimate.audioSec += (base64.length * 0.75) / 32000; // PCM16 mono @16k = 32000 bytes/s
@@ -1060,6 +1145,7 @@ function buildServer(): http.Server {
       sendJson({ type: 'session_handover', reason, resumeToken: buildResumeToken(opts) });
     }
 
+    const startDeadline = setTimeout(() => { if (!startRequested) socket.close(1008, 'not started'); }, START_DEADLINE_MS);
     // Cloud Run closes the request — and this socket — at --timeout; hand the client over first.
     const handoverTimer = setTimeout(() => beginHandover('request timeout'), Math.max(5_000, SESSION_TIMEOUT_MS - HANDOVER_LEAD_MS));
 
@@ -1219,6 +1305,7 @@ function buildServer(): http.Server {
       blackoutFlushTimer = null;
       if (!blackoutBuffer.length) return;
       const chunks = blackoutBuffer.splice(0, blackoutBuffer.length);
+      heldAudioChars = 0;
       sendDebug('info', `Blackout lifted — flushing ${chunks.length} buffered audio chunks`);
       for (const b64 of chunks) sendAudio(b64);
     }
@@ -1228,7 +1315,7 @@ function buildServer(): http.Server {
       const b64 = data.toString('base64');
       const sinceOpen = Date.now() - sessionStartedAt;
       if (sinceOpen < AUDIO_BLACKOUT_MS) {
-        blackoutBuffer.push(b64);
+        holdAudio(b64);
         if (!blackoutFlushTimer) blackoutFlushTimer = setTimeout(flushBlackout, AUDIO_BLACKOUT_MS - sinceOpen);
         sendDebug('info', `Audio buffered (blackout: ${AUDIO_BLACKOUT_MS - sinceOpen}ms left)`);
         return;
@@ -1256,7 +1343,7 @@ function buildServer(): http.Server {
       teacherTranscriptBuf = '';
       droppedRaw = '';
       if (!text) return;
-      console.log(`[Poken][SpeechEnd] Teacher said: "${text.slice(0, 200)}"`);
+      console.log(`[Poken][SpeechEnd] Teacher said ${text.length} chars`);
       console.log(`[Poken][Tokens] est≈${estimatedTokens()} (audio ${tokenEstimate.audioSec.toFixed(1)}s, text ${tokenEstimate.textChars} chars, frames ${tokenEstimate.frames}) | handles=${resumeHandles.size}`);
 
       sessionLog.push({ role: 'teacher', name: 'Teacher', text, time: Date.now() });
@@ -1268,7 +1355,7 @@ function buildServer(): http.Server {
       pushSessionState();
 
       if (isVisionRefreshRequest(text)) {
-        console.log('[Poken] Vision refresh requested via speech:', text.slice(0, 80));
+        console.log('[Poken] Vision refresh requested via speech');
         sendJson({ type: 'request_screenshot' });
       }
 
@@ -1311,6 +1398,7 @@ function buildServer(): http.Server {
       if (urls.length) {
         (async () => {
           for (const u of urls) {
+            if (!allow(`link:${ip}`, 30)) return;
             const note = await fetchUrlContextNote(u);
             if (note) sendText(note);
           }
@@ -1328,11 +1416,16 @@ function buildServer(): http.Server {
       if (total > 0) {
         sendJson({ type: 'info', message: `Analyzing ${total} file${total > 1 ? 's' : ''} with AI vision...` });
         const results = await Promise.allSettled(
-          pendingMaterialFiles.map(async (f, idx) => {
+          // splice, not a copy: the bytes would otherwise stay in memory for the whole lesson.
+          pendingMaterialFiles.splice(0).map(async (f, idx) => {
             sendJson({ type: 'material_progress', filename: f.name, status: 'processing', current: idx + 1, total });
-            const { content } = await extractMaterialTextWithFallback(f.name, f.base64, f.mimeType, MAX_MATERIALS_CHARS);
-            sendJson({ type: 'material_progress', filename: f.name, status: 'done', current: idx + 1, total });
-            return { name: f.name, content };
+            try {
+              const { content } = await extractMaterialTextWithFallback(f.name, f.base64, f.mimeType, MAX_MATERIALS_CHARS);
+              return { name: f.name, content };
+            } finally {
+              f.release();
+              sendJson({ type: 'material_progress', filename: f.name, status: 'done', current: idx + 1, total });
+            }
           })
         );
         for (const r of results) {
@@ -1353,18 +1446,47 @@ function buildServer(): http.Server {
       await startSolo(fullMaterials);
     }
 
-    /** ai.live.connect with the resumption handle; if the handle is refused, fall back to a fresh session + [RESUME] digest. */
+    /** ai.live.connect only settles when the socket opens, so a refused handshake (bad key, no quota)
+     *  would leave the teacher on "Preparing…" forever. This rejects on an early close, error or timeout. */
+    async function openLive(config: types.LiveConnectConfig, callbacks: any): Promise<LiveSession> {
+      let settled = false;
+      let fail!: (e: Error) => void;
+      const failed = new Promise<never>((_, reject) => { fail = reject; });
+      failed.catch(() => {}); // it also fires on an ordinary close later, when nobody is waiting
+      const timer = setTimeout(() => fail(new Error('timed out')), LIVE_CONNECT_TIMEOUT_MS);
+      const opening = ai.live.connect({
+        model,
+        config,
+        callbacks: {
+          ...callbacks,
+          onopen: () => { if (!settled) callbacks.onopen(); },
+          onerror: (e: any) => { callbacks.onerror(e); fail(new Error(e?.message || 'connection refused')); },
+          onclose: (e: any) => { callbacks.onclose(e); fail(new Error(`closed (code ${e?.code})`)); },
+        },
+      });
+      try {
+        return await Promise.race([opening, failed]);
+      } catch (e) {
+        opening.then(late => late.close()).catch(() => {}); // opened after we gave up
+        throw e;
+      } finally {
+        settled = true;
+        clearTimeout(timer);
+      }
+    }
+
+    /** openLive with the resumption handle; if the handle is refused, fall back to a fresh session + [RESUME] digest. */
     async function connectLive(id: string, cfg: (handle?: string) => types.LiveConnectConfig, callbacks: any): Promise<LiveSession> {
       const handle = resumeHandles.get(id);
       if (handle) {
         try {
-          return await ai.live.connect({ model, config: cfg(handle), callbacks });
+          return await openLive(cfg(handle), callbacks);
         } catch (e: any) {
           console.warn(`[Poken] Resume handle rejected for ${id}, starting fresh: ${e.message ?? e}`);
           resumeHandles.delete(id);
         }
       }
-      return await ai.live.connect({ model, config: cfg(), callbacks });
+      return await openLive(cfg(), callbacks);
     }
 
     /**
@@ -1388,7 +1510,7 @@ function buildServer(): http.Server {
       try {
         sess = await connectLive('solo', (h) => liveConfig('Zephyr', instruction, h), {
           onopen: () => {
-            console.log(`[Poken] Live session opened${resumeHandles.has('solo') ? ' (resumed)' : ''}, topic:`, topic);
+            console.log(`[Poken] Live session opened${resumeHandles.has('solo') ? ' (resumed)' : ''}`);
             sendDebug('info', `Gemini Live session opened${resumeHandles.has('solo') ? ' (resumed)' : ''}`);
             sessionStartedAt = Date.now();
             if (rejoining) {
@@ -1436,6 +1558,7 @@ function buildServer(): http.Server {
             onGeminiClosed('solo', e?.code, e?.reason || '');
           },
         });
+        if (tearingDown) { try { sess.close(); } catch (_) {} return; } // the teacher left while it was opening
         session = sess;
         sessionReady = true;
         // Audio held during a swap goes out once the new session's blackout window lifts.
@@ -1450,11 +1573,20 @@ function buildServer(): http.Server {
 
     // ── Message handler ────────────────────────────────────────────────────
     socket.on('message', (data: Buffer, isBinary: boolean) => { try {
-      // Pre-session: only materials_text / material_file / learn_index / resume / ready_to_start; everything else (binary included) is dropped.
+      if (isBinary) {
+        if (sessionReady && data.length <= MAX_AUDIO_BYTES) onTeacherAudio(data);
+        return;
+      }
+      let parsed: any;
+      try { parsed = JSON.parse(data.toString()); } catch (_) { return; }
+      if (!parsed || typeof parsed !== 'object') return;
+      if (parsed.type !== 'material_file' && data.length > MAX_MESSAGE_BYTES) {
+        sendDebug('warn', `Ignored an oversized ${String(parsed.type).slice(0, 40)} message`);
+        return;
+      }
+
+      // Pre-session: only the messages below; everything else is dropped.
       if (!sessionReady) {
-        if (isBinary) return;
-        let parsed: any;
-        try { parsed = JSON.parse(data.toString()); } catch (_) { return; }
         if (parsed.type === 'materials_text' && typeof parsed.text === 'string') {
           materials = parsed.text.slice(0, MAX_MATERIALS_CHARS * 2);
           return;
@@ -1467,11 +1599,13 @@ function buildServer(): http.Server {
           seedQuestion = parsed.question.trim().slice(0, 1000);
           return;
         }
-        if (parsed.type === 'material_file' && parsed.base64 && parsed.name) {
-          pendingMaterialFiles.push({ name: parsed.name, base64: parsed.base64, mimeType: parsed.mimeType || 'application/octet-stream' });
+        if (parsed.type === 'material_file') {
+          const file = startRequested ? 'The lesson is starting. Share that file once it opens.' : takeFile(parsed);
+          if (typeof file === 'string') sendJson({ type: 'info', message: file });
+          else pendingMaterialFiles.push(file);
           return;
         }
-        if (parsed.type === 'resume' && parsed.token && parsed.token.v === 1) {
+        if (parsed.type === 'resume' && parsed.token && parsed.token.v === 1 && !resumeInfo && !startRequested) {
           const t = parsed.token as ResumeToken;
           resumeInfo = t;
           elapsedBaseMs = Number(t.elapsedMs) || 0;
@@ -1479,10 +1613,11 @@ function buildServer(): http.Server {
           lastExchangeAt = Number(t.lastExchangeAt) || 0;
           resumeMaterialsContext = String(parsed.materialsContext || '').slice(0, MAX_MATERIALS_CHARS * 2);
           resumeHandles.clear();
-          for (const [id, h] of Object.entries(t.handles || {})) if (typeof h === 'string' && h) resumeHandles.set(id, h);
+          const handle = t.handles?.solo;
+          if (typeof handle === 'string' && handle && handle.length <= MAX_HANDLE_CHARS) resumeHandles.set('solo', handle);
           digestSummary = typeof t.digest === 'string' ? t.digest.slice(0, 4000) : '';
           for (const e of (Array.isArray(t.logTail) ? t.logTail : []).slice(-60)) {
-            if (e && typeof e.text === 'string') sessionLog.push({ role: e.role === 'teacher' ? 'teacher' : 'student', name: String(e.name || ''), text: e.text, time: Number(e.time) || Date.now() });
+            if (e && typeof e.text === 'string') sessionLog.push({ role: e.role === 'teacher' ? 'teacher' : 'student', name: String(e.name || '').slice(0, 100), text: e.text.slice(0, 2000), time: Number(e.time) || Date.now() });
           }
           teacherHasSpoken = true; // mid-lesson: never gate transcription on resume
           console.log(`[Poken] Resume requested | handles=${resumeHandles.size} | log=${sessionLog.length} | elapsed=${Math.round((t.elapsedMs || 0) / 1000)}s`);
@@ -1490,6 +1625,9 @@ function buildServer(): http.Server {
           return;
         }
         if (parsed.type === 'ready_to_start') {
+          if (startRequested) return; // each start opens a Gemini session and reads every file again
+          startRequested = true;
+          clearTimeout(startDeadline);
           startSessionWithMaterials().catch(err => {
             console.error('[Poken] startSessionWithMaterials failed:', err);
             fatal(`Failed to start: ${err?.message ?? err}`);
@@ -1499,11 +1637,7 @@ function buildServer(): http.Server {
         return;
       }
 
-      if (isBinary) { onTeacherAudio(data); return; }
-
-      let msg: any;
-      try { msg = JSON.parse(data.toString()); } catch (_) { return; }
-
+      const msg = parsed;
       switch (msg.type) {
         case 'speech_start':
           markTeacherSpoken('speech_start');
@@ -1530,13 +1664,13 @@ function buildServer(): http.Server {
           generateReflection(ai, topic, sessionLog, language, learnIndex, seedQuestion).then(reflData => { sendJson({ type: 'reflection', data: reflData }); });
           return;
         case 'text_input':
-          if (typeof msg.text === 'string' && msg.text.trim()) onTextInput(msg.text.trim());
+          if (typeof msg.text === 'string' && msg.text.trim()) onTextInput(msg.text.trim().slice(0, MAX_TEXT_INPUT_CHARS));
           return;
         case 'set_persona': {
           // Mid-lesson persona switch, same mechanism as switchLanguage: a [SYSTEM] note, no reopen.
           // The resume token carries `persona`, so a handover rebuilds with the new one.
           const next = typeof msg.persona === 'string' ? msg.persona : '';
-          if (!PERSONA_TRAITS[next] || next === persona) return;
+          if (!Object.hasOwn(PERSONA_TRAITS, next) || next === persona) return;
           console.log(`[Poken] Persona ${persona} → ${next}`);
           persona = next;
           sendText(`[SYSTEM] The teacher changed which student you are. From now on, drop your previous persona entirely and take on this one:\n${PERSONA_TRAITS[next]}\nDo not announce or comment on the change — just continue the lesson as this student, keeping everything you have learned so far.`);
@@ -1566,19 +1700,23 @@ function buildServer(): http.Server {
           // Test hook (never in production): exercise the in-place Gemini reopen on demand.
           if (process.env.NODE_ENV !== 'production') reopenGemini('debug_reopen');
           return;
-        case 'material_file':
-          if (msg.base64 && msg.name) {
-            const name = String(msg.name);
-            const mimeType = String(msg.mimeType || 'application/octet-stream');
-            console.log(`[Poken] Received study material: ${name} (${mimeType})`);
-            processMaterialFile(name, msg.base64, mimeType)
-              .then(sendText)
-              .catch(e => {
-                console.error('[Poken] material_file extract failed', e);
-                sendText(`[The teacher has shared a file: "${name}".]`);
-              });
+        case 'material_file': {
+          const file = takeFile(msg);
+          if (typeof file === 'string') {
+            // The page waits for an answer to every file it sends.
+            sendJson({ type: 'material_processed', filename: String(msg.name || 'file').slice(0, 200), failed: true, reason: file });
+            return;
           }
+          console.log(`[Poken] Received study material (${file.mimeType})`);
+          processMaterialFile(file.name, file.base64, file.mimeType)
+            .then(sendText)
+            .catch(e => {
+              console.error('[Poken] material_file extract failed', e);
+              sendText(`[The teacher has shared a file: "${file.name}".]`);
+            })
+            .finally(file.release);
           return;
+        }
         default:
           return;
       }
@@ -1590,8 +1728,10 @@ function buildServer(): http.Server {
 
     function teardown() {
       tearingDown = true;
+      clearTimeout(startDeadline);
       clearTimeout(handoverTimer);
       clearInterval(pingTimer);
+      for (const f of pendingMaterialFiles.splice(0)) f.release();
       if (blackoutFlushTimer) { clearTimeout(blackoutFlushTimer); blackoutFlushTimer = null; }
       if (speechEndSettleTimer) { clearTimeout(speechEndSettleTimer); speechEndSettleTimer = null; }
       try { session?.close(); } catch (_) {}

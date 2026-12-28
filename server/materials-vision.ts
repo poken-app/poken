@@ -85,7 +85,7 @@ export async function readPdf(ai: GoogleGenAI, buf: Buffer, filename: string): P
       return { text: text.trim(), visualElements: [], filename, type: 'pdf', pageCount: pages };
     }
   } catch (e: any) {
-    console.warn(`[Vision] text layer unreadable for ${filename}, using vision:`, e?.message);
+    console.warn('[Vision] PDF text layer unreadable, using vision:', e?.message);
   }
   return analyzePdfWithVision(ai, buf, filename);
 }
@@ -120,7 +120,7 @@ async function analyzePdfWithVision(ai: GoogleGenAI, buf: Buffer, filename: stri
     const { text, visualElements } = parseVisionResponse(raw);
     return { text: text || raw, visualElements, filename, type: 'pdf' };
   } catch (e: any) {
-    console.error(`[Vision] PDF analysis failed for ${filename}:`, e.message);
+    console.error('[Vision] PDF analysis failed:', e.message);
     return { text: '', visualElements: [], filename, type: 'pdf' };
   }
 }
@@ -160,7 +160,7 @@ export async function analyzeImageWithVision(
     ], 'figure');
     return { text: raw, visualElements: [{ label: filename, type, description: raw.slice(0, 500) }], filename, type: 'image' };
   } catch (e: any) {
-    console.error(`[Vision] Image analysis failed for ${filename}:`, e.message);
+    console.error('[Vision] Image analysis failed:', e.message);
     return empty(`[Could not analyze image: ${filename}]`);
   }
 }

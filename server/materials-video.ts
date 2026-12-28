@@ -68,7 +68,7 @@ export async function processVideoMaterial(
   }
 
   onProgress?.('uploading', 'Uploading video to AI...');
-  console.log(`[Video] Uploading ${filename} (${sizeMB}MB)...`);
+  console.log(`[Video] Uploading (${sizeMB}MB)...`);
   let fileUri: string;
   let fileName: string;
   try {
@@ -105,7 +105,7 @@ export async function processVideoMaterial(
       }],
     });
     const result = parseVideoResponse((gen.text || '').trim(), filename);
-    console.log(`[Video] Analysis complete for ${filename}: ${result.keyMoments.length} key moments found`);
+    console.log(`[Video] Analysis complete: ${result.keyMoments.length} key moments found`);
     return result;
   } catch (e: any) {
     throw new Error(`Video analysis failed: ${e.message}`);

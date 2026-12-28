@@ -1,4 +1,4 @@
-/** Extract plain text from PDF, PPTX and text files, locally (no model calls). */
+/** Extract plain text from PDF, PPTX, DOCX and text files, locally (no model calls). */
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import JSZip from 'jszip';
@@ -14,6 +14,10 @@ function truncate(s: string): string {
 
 const PDF_WORKER = fileURLToPath(new URL('./pdf-text-worker.mjs', import.meta.url));
 const PDF_WORKER_TIMEOUT_MS = 30_000;
+// Each child may use up to 256 MB on a hostile file and the instance has 512 MB, so they take turns.
+const MAX_PDF_WORKERS = 1;
+let pdfWorkers = 0;
+const pdfQueue: (() => void)[] = [];
 
 /**
  * The PDF's own embedded text and its page count. Rejects if the file won't parse.
@@ -22,12 +26,24 @@ const PDF_WORKER_TIMEOUT_MS = 30_000;
  * node needs ~75 MB, freed when the child exits. The heap cap and timeout mean a pathological PDF
  * kills only the child, and the caller falls back to vision.
  */
-export function pdfTextLayer(buf: Buffer): Promise<{ text: string; pages: number }> {
+export async function pdfTextLayer(buf: Buffer): Promise<{ text: string; pages: number }> {
+  if (pdfWorkers >= MAX_PDF_WORKERS) await new Promise<void>(r => pdfQueue.push(r)); // the finisher hands its slot over
+  else pdfWorkers++;
+  try {
+    return await runPdfWorker(buf);
+  } finally {
+    const next = pdfQueue.shift();
+    if (next) next(); else pdfWorkers--;
+  }
+}
+
+function runPdfWorker(buf: Buffer): Promise<{ text: string; pages: number }> {
   return new Promise((resolve, reject) => {
     // spawn, not fork: nothing of the parent's tsx loader flags is inherited.
     const child = spawn(process.execPath, ['--max-old-space-size=256', PDF_WORKER], {
       stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...process.env, NODE_OPTIONS: '' },
+      // It parses untrusted files, so it gets none of the server's secrets.
+      env: { ...process.env, NODE_OPTIONS: '', GEMINI_API_KEY: '', GOOGLE_API_KEY: '', LOGS_KEY: '' },
     });
     const out: Buffer[] = [];
     const err: Buffer[] = [];
@@ -47,6 +63,41 @@ export function pdfTextLayer(buf: Buffer): Promise<{ text: string; pages: number
     child.stdin.end(buf);
   });
 }
+
+// A 12 MB zip can unpack to gigabytes. Real decks and documents hold a few MB of XML.
+const MAX_UNZIPPED_BYTES = 20 * 1024 * 1024;
+
+/** Text runs (`<a:t>` in slides, `<w:t>` in Word) from the zip entries matching `entry`, in number order. */
+async function zipXmlText(buf: Buffer, entry: RegExp, toText: (xml: string) => string): Promise<string> {
+  const zip = await JSZip.loadAsync(buf);
+  const partNo = (n: string) => parseInt(n.replace(/\D/g, ''), 10) || 0;
+  const names = Object.keys(zip.files).filter(n => entry.test(n) && !zip.files[n].dir).sort((a, b) => partNo(a) - partNo(b));
+  let unzipped = 0;
+  const parts: string[] = [];
+  for (const name of names) {
+    const chunks: Buffer[] = [];
+    // Counted while it unpacks: the sizes written in the zip are whatever its author typed.
+    await new Promise<void>((resolve, reject) => {
+      const stream = zip.files[name].nodeStream(); // an old-style stream: no async iterator
+      stream.on('error', reject).on('end', resolve).on('data', (chunk: Buffer) => {
+        if ((unzipped += chunk.length) <= MAX_UNZIPPED_BYTES) return void chunks.push(chunk);
+        stream.pause();
+        reject(new Error('That file unpacks to too much data.'));
+      });
+    });
+    parts.push(toText(Buffer.concat(chunks).toString('utf8')));
+  }
+  return parts.filter(Boolean).join('\n');
+}
+
+const XML_ENTITIES: Record<string, string> = { '&lt;': '<', '&gt;': '>', '&quot;': '"', '&apos;': "'", '&amp;': '&' };
+const unescapeXml = (s: string) => s.replace(/&(?:lt|gt|quot|apos|amp);/g, e => XML_ENTITIES[e]);
+
+// `[^<>]*`, not `[^>]*`: the latter is quadratic on a file that repeats an unclosed tag.
+const slideText = (xml: string) =>
+  [...xml.matchAll(/<a:t(?:\s[^<>]*)?>([^<]*)<\/a:t>/g)].map(m => unescapeXml(m[1]).trim()).filter(Boolean).join('\n');
+const wordText = (xml: string) =>
+  xml.split('</w:p>').map(p => [...p.matchAll(/<w:t(?:\s[^<>]*)?>([^<]*)<\/w:t>/g)].map(m => unescapeXml(m[1])).join('').trim()).filter(Boolean).join('\n');
 
 export async function extractFromBuffer(
   buf: Buffer,
@@ -70,35 +121,23 @@ export async function extractFromBuffer(
     }
   }
 
-  // PPTX: a zip with one ppt/slides/slideN.xml per slide, text in <a:t> runs.
-  if (
-    mime === 'application/vnd.openxmlformats-officedocument.presentationml.presentation' ||
-    lower.endsWith('.pptx')
-  ) {
+  // PPTX and DOCX are zips of XML: one ppt/slides/slideN.xml per slide, one word/document.xml.
+  const isSlides = mime === 'application/vnd.openxmlformats-officedocument.presentationml.presentation' || lower.endsWith('.pptx');
+  const isWord = mime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' || lower.endsWith('.docx');
+  if (isSlides || isWord) {
     try {
-      const zip = await JSZip.loadAsync(buf);
-      const slideNo = (n: string) => parseInt(n.replace(/\D/g, ''), 10) || 0;
-      const names = Object.keys(zip.files)
-        .filter(n => /^ppt\/slides\/slide\d+\.xml$/i.test(n) && !zip.files[n].dir)
-        .sort((a, b) => slideNo(a) - slideNo(b));
-      const parts: string[] = [];
-      for (const name of names) {
-        const xml = await zip.files[name].async('string');
-        for (const [, run] of xml.matchAll(/<a:t[^>]*>([^<]*)<\/a:t>/g)) {
-          const inner = run.trim();
-          if (inner) parts.push(inner);
-        }
-      }
-      const text = parts.join('\n');
-      if (!text.trim()) return { text: '', error: 'No text found in slides (may be image-only).' };
+      const text = isSlides
+        ? await zipXmlText(buf, /^ppt\/slides\/slide\d+\.xml$/i, slideText)
+        : await zipXmlText(buf, /^word\/document\.xml$/i, wordText);
+      if (!text) return { text: '', error: `No text found in ${isSlides ? 'slides' : 'the document'} (may be image-only).` };
       return { text: truncate(text) };
     } catch (e) {
-      return { text: '', error: e instanceof Error ? e.message : 'PPTX parse failed.' };
+      return { text: '', error: e instanceof Error ? e.message : 'Could not read that file.' };
     }
   }
 
   return {
     text: '',
-    error: `Unsupported type (${mime || 'unknown'}). Use PDF, PPTX, TXT, or MD — or paste text.`,
+    error: `Unsupported type (${mime || 'unknown'}). Use PDF, PPTX, DOCX, TXT, or MD — or paste text.`,
   };
 }

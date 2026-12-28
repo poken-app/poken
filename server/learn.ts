@@ -332,10 +332,10 @@ Style: clean flat-vector textbook illustration on a white background, simple sha
       text = text.trim();
       const trimmed = text.slice(0, MAX_MATERIAL_CHARS);
       if (!trimmed) return c.json({ error: 'Nothing readable in that file' }, 422);
-      console.log(`[Poken][Learn] material ${name} (${(approxBytes / 1024).toFixed(0)}KB) -> ${trimmed.length} chars in ${Date.now() - started}ms`);
+      console.log(`[Poken][Learn] material (${mimeType.slice(0, 40)}, ${(approxBytes / 1024).toFixed(0)}KB) -> ${trimmed.length} chars in ${Date.now() - started}ms`);
       return c.json({ name, chars: trimmed.length, truncated: text.length > MAX_MATERIAL_CHARS, text: trimmed });
     } catch (e: any) {
-      console.error(`[Poken][Learn] material ${name} failed:`, e?.message);
+      console.error('[Poken][Learn] material failed:', e?.message);
       return c.json({ error: 'Could not read that file' }, 422);
     }
   });

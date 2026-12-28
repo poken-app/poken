@@ -379,8 +379,8 @@ future model swap goes quiet:
 
 ## Known limitations / next steps
 
-- `/api/logs` is open unless `LOGS_KEY` is set in the environment; when it is, requests need
-  `?key=<LOGS_KEY>` (else 401). Production does not set it yet — the secret has to be created
-  and wired into `cloudbuild.yaml` first. Its ring is per-instance (with `--session-affinity` a
+- `/api/logs` returns 401 unless `LOGS_KEY` is set and the request sends it in an
+  `x-poken-logs-key` header (never `?key=`: URLs land in request logs). Never log what a teacher
+  says, their topic or file names; log lengths and types. Its ring is per-instance (with `--session-affinity` a
   browser sticks to one instance, so it usually shows the right one); Cloud Logging is authoritative.
 - The `[RESUME]` digest fallback loses the model's own memory; handles are the normal path.

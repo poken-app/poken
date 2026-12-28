@@ -1,0 +1,90 @@
+// Offline checks for server/guard.ts. Run: node --import tsx scripts/test-guard.ts
+import assert from 'node:assert/strict';
+import dns from 'node:dns';
+import http from 'node:http';
+import { gzipSync } from 'node:zlib';
+import { allow, clientIp, fetchPublicText, htmlToReadableText, isPublicIp, originAllowed, reserveUpload } from '../server/guard.js';
+
+for (const ip of ['127.0.0.1', '10.1.2.3', '169.254.169.254', '172.31.0.1', '192.168.1.1', '100.64.0.1', '0.0.0.0', '::1', '::', 'fe80::1', 'fd00::1', '::ffff:127.0.0.1', '64:ff9b::a00:1', '2002:7f00:1::', 'nope'])
+  assert.equal(isPublicIp(ip), false, ip);
+for (const ip of ['8.8.8.8', '172.32.0.1', '2606:4700:4700::1111']) assert.equal(isPublicIp(ip), true, ip);
+
+// The URL parser turns every one of these into a private host.
+for (const u of ['http://127.0.0.1/', 'http://localhost/', 'http://2130706433/', 'http://0x7f.1/', 'http://[::1]/', 'http://[::ffff:127.0.0.1]/', 'http://169.254.169.254/', 'file:///etc/passwd', 'http://example.com:8080/', 'http://u:p@example.com/'])
+  await assert.rejects(fetchPublicText(u), /blocked/, u);
+
+// Redirects and bodies: a fake "public" host whose connections are steered to a local server.
+{
+  const server = http.createServer((req, res) => {
+    if (req.url === '/to-metadata') return void res.writeHead(302, { location: 'http://169.254.169.254/' }).end();
+    if (req.url === '/to-private-name') return void res.writeHead(302, { location: 'http://private.test/' }).end();
+    if (req.url === '/to-file') return void res.writeHead(302, { location: 'file:///etc/passwd' }).end();
+    if (req.url === '/loop') return void res.writeHead(302, { location: '/loop' }).end();
+    if (req.url === '/hop') return void res.writeHead(302, { location: '/page' }).end();
+    if (req.url === '/gzip') return void res.writeHead(200, { 'content-type': 'text/html', 'content-encoding': 'gzip' }).end(gzipSync('<p>hi</p>'));
+    if (req.url === '/image') return void res.writeHead(200, { 'content-type': 'image/png' }).end('x');
+    res.writeHead(200, { 'content-type': 'text/html' });
+    if (req.url === '/slow') return void res.write('<p>first'); // never ends
+    if (req.url === '/huge') { const go = () => { while (res.write('a'.repeat(64_000))); res.once('drain', go); }; return go(); }
+    res.end('<p>hello</p>');
+  });
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
+  const port = (server.address() as any).port;
+  const realLookup = dns.lookup, realGet = http.get;
+  (dns as any).lookup = (host: string, _o: any, cb: any) => cb(null, [{ address: host === 'private.test' ? '10.0.0.5' : '93.184.216.34', family: 4 }]);
+  // Runs the real lookup hook first, so a refused address still refuses; then connects locally.
+  (http as any).get = (url: URL, opts: any, cb: any) => realGet(url, {
+    ...opts, port,
+    lookup: (h: string, o: any, done: any) => opts.lookup(h, o, (e: any) => e ? done(e) : o?.all ? done(null, [{ address: '127.0.0.1', family: 4 }]) : done(null, '127.0.0.1', 4)),
+  }, cb);
+  try {
+    const at = (p: string, o = {}) => fetchPublicText('http://public.test' + p, o);
+    assert.equal(await at('/page'), '<p>hello</p>');
+    assert.equal(await at('/hop'), '<p>hello</p>');
+    await assert.rejects(at('/to-metadata'), /blocked address/);
+    await assert.rejects(at('/to-private-name'), /blocked address/);
+    await assert.rejects(at('/to-file'), /blocked scheme/);
+    await assert.rejects(at('/loop'), /too many redirects/);
+    await assert.rejects(at('/gzip'), /unusable/);
+    await assert.rejects(at('/image'), /unusable/);
+    assert.equal((await at('/huge', { maxBytes: 100_000 })).length, 100_000);
+    const t = Date.now();
+    await assert.rejects(at('/slow', { timeoutMs: 300 }));
+    assert.ok(Date.now() - t < 2_000, 'the deadline covers the body');
+  } finally {
+    (dns as any).lookup = realLookup; (http as any).get = realGet;
+    server.closeAllConnections(); server.close();
+  }
+}
+
+assert.equal(htmlToReadableText('<style>a{}</style><h1>Cells&nbsp;&amp; DNA</h1><script>x("</p>")</script><p>a&lt;b &amp;lt;</p>'), 'Cells & DNA a<b &lt;');
+for (const evil of ['<', '<script', '<style ', '<a ']) {
+  const t = Date.now();
+  htmlToReadableText(evil.repeat(200_000 / evil.length));
+  assert.ok(Date.now() - t < 500, `"${evil}" repeated took ${Date.now() - t} ms`);
+}
+
+for (const o of ['https://poken.live', 'https://www.poken.live', 'http://localhost:8000']) assert.equal(originAllowed(o), true, o);
+for (const o of [undefined, 'null', 'https://evil.example', 'https://poken.live.evil.example', 'http://poken.live']) assert.equal(originAllowed(o), false, String(o));
+
+const ipOf = (xff?: string, remoteAddress = '1.1.1.1') => clientIp({ headers: xff ? { 'x-forwarded-for': xff } : {}, socket: { remoteAddress } } as any);
+assert.equal(ipOf('6.6.6.6, 9.9.9.9'), '9.9.9.9');
+assert.equal(ipOf(), '1.1.1.1');
+assert.equal(ipOf(undefined, '::ffff:1.2.3.4'), '1.2.3.4');
+// One IPv6 household is one caller, however its addresses are written.
+for (const a of ['2001:db8:1:2:aaaa::1', '2001:0db8:0001:0002:bbbb:0:0:9', '2001:DB8:1:2::']) assert.equal(ipOf(a), '2001:db8:1:2::/64', a);
+assert.equal(ipOf('::1'), '0:0:0:0::/64');
+assert.notEqual(ipOf('2001:db8:1:3::1'), ipOf('2001:db8:1:2::1'));
+
+assert.deepEqual([1, 2, 3].map(() => allow('k', 2, 50)), [true, true, false]);
+await new Promise(r => setTimeout(r, 60));
+assert.equal(allow('k', 2, 50), true);
+
+const MB = 1024 * 1024;
+const a = reserveUpload(40 * MB)!, b = reserveUpload(20 * MB)!;
+assert.equal(reserveUpload(10 * MB), null);
+a(); a(); // releasing twice must not free anyone else's share
+assert.equal(reserveUpload(45 * MB), null);
+b();
+reserveUpload(64 * MB)!();
+console.log('guard: ok');
