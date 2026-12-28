@@ -2354,7 +2354,7 @@ function startIdleCheck() {
   lastActivityTimestamp = Date.now();
   if (idleCheckInterval) return;
   idleCheckInterval = setInterval(() => {
-    if (!wsOpen()) return;
+    if (!wsOpen() || awaitingReflection) return; // it can take two minutes, and nothing is asked of the teacher
     if (timeoutModal?.classList.contains("visible")) return;
     if (Date.now() - lastActivityTimestamp >= IDLE_WARN_MS) showTimeoutModal();
   }, IDLE_CHECK_MS);
@@ -3171,6 +3171,7 @@ async function connect(opts = {}) {
         const setupLoading = document.getElementById("setup-loading");
         if (setupLoading) { setupLoading.classList.remove("visible"); setupLoading.style.display = "none"; }
         sessionReady = true;
+        lastError = null; // a lesson that is back must not blame its next ending on this one
         lastWordsHeardAt = Date.now();
         updateActivity();
         startIdleCheck();

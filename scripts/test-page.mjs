@@ -271,6 +271,50 @@ const checks = {
     assert.ok(!p.run('loadStoredSession()'));
     p.run('disconnect(true)');
   },
+  'an error the lesson got over is not shown for a later ending': async () => {
+    const p = await lesson();
+    p.type('hi'); await until('token', () => p.run('!!resumeToken'));
+    p.run('lastError = "Live session ended (code 1007)"; beginClientHandover(null, "test")');
+    await until('back', () => p.run('!handoverInProgress'));
+    assert.equal(p.run('lastError'), null);
+    p.run('disconnect(true)');
+  },
+  '"Are you still there?" is not asked while the reflection is written': async () => {
+    let check;
+    const p = await lesson(p => { p.ctx.setInterval = (f, ms) => { if (ms === 5000) check = f; return setInterval(f, ms); }; });
+    p.run('awaitingReflection = true; lastActivityTimestamp = 0'); check();
+    assert.equal(p.el('timeoutModal').classList.contains('visible'), false);
+    p.run('disconnect(true)');
+  },
+  'Learn about it does not write a second copy of a topic that could not be read': async () => {
+   for (const list of [null, [{ id: 't1', title: 'Cells', language: 'French', updated_at: new Date().toISOString() }]]) {
+    const b = browser(), c = b.ctx; let asked = 0;
+    c.pokenStore = { onAuthChange: cb => { c.auth = cb; }, listTopics: async () => list, loadTree: async () => null, searchNodes: async () => [], createTopic: async t => t.id, saveNode: async () => true };
+    c.fetch = async () => { asked++; return new Response('data: {"text":"Cells."}\n\ndata: {"done":true}\n\n'); };
+    b.load('learn.js'); c.auth({ id: 'u' });
+    b.el('learnForm').requestSubmit = () => b.el('learnForm').fire('submit');
+    await c.pokenLearnFromQuestion({ topicId: 't1', topicTitle: 'Cells', question: 'Why?', language: 'French' }); await wait(20);
+    assert.equal(asked, 0);
+    assert.deepEqual([b.el('learnTopic').value, b.el('learnLanguage').value], ['Cells', 'French']);
+   }
+  },
+  'Learn: a picture still being drawn is given up with its tree': async () => {
+    const b = browser(), c = b.ctx, made = []; let signal;
+    const make = c.document.createElement; c.document.createElement = t => { const e = make(t); made.push(e); return e; };
+    c.pokenStore = { onAuthChange: cb => { c.auth = cb; }, listTopics: async () => [], createTopic: async t => t.id, saveNode: async () => true };
+    c.fetch = async (url, o) => url.includes('visual') ? new Promise((_, no) => { signal = o.signal; o.signal.addEventListener('abort', () => no(o.signal.reason)); })
+      : new Response('data: {"text":"Cells are small."}\n\ndata: {"done":true}\n\n');
+    b.load('learn.js'); c.auth({ id: 'u' });
+    b.el('learnTopic').value = 'Cells'; await b.el('learnForm').fire('submit'); await wait(30);
+    const root = made.find(e => e.dataset.nodeId && e.dataset.mastery);
+    const block = { nodeType: 1, dataset: { nodeId: root.dataset.nodeId, blockIdx: '0' }, textContent: 'Cells are small.', closest: () => block, contains: () => false };
+    root.querySelectorAll = () => [block];
+    c.document.getSelection = () => ({ rangeCount: 1, removeAllRanges() {}, getRangeAt: () => ({ startContainer: block, endContainer: block, intersectsNode: () => true, getBoundingClientRect: () => ({ left: 0, top: 0, width: 1 }) }) });
+    b.el('learn-screen').style.display = 'block'; await c.document.fire('selectionchange', {});
+    b.el('learnVisualBtn').click(); await wait(10);
+    c.auth(null); await wait(10);
+    assert.equal(signal.aborted, true);
+  },
   'M mutes, but not with Cmd or Ctrl held or in a dropdown': async () => {
     const b = browser(); b.load('app.js'); b.el('session-screen').style.display = 'flex'; b.run('_startupPlayed = true'); // the first key press plays a sound
     const press = e => b.ctx.document.fire('keydown', { key: 'm', target: { tagName: 'BODY' }, ...e });

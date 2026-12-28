@@ -1101,9 +1101,12 @@
     startStreaming(node);
     const thinking = node.el.querySelector(".learn-thinking");
     if (thinking) thinking.lastElementChild.textContent = "Drawing… images take 10–20 seconds.";
+    const quiet = new AbortController();   // reset() gives up on it too: until then nothing else can start
+    explaining.add(quiet);
+    const late = setTimeout(() => quiet.abort(new DOMException("", "TimeoutError")), 120_000);
     try {
       const res = await fetch("/api/learn/visual", {
-        signal: AbortSignal.timeout?.(120_000),
+        signal: quiet.signal,
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
@@ -1119,6 +1122,8 @@
     } catch (e) {
       showError(node, e, "Image failed.");
     } finally {
+      explaining.delete(quiet);
+      clearTimeout(late);
       thinking?.remove();
       endStreaming(node);
     }
@@ -1341,11 +1346,18 @@
     const t = String(topicTitle || "").trim();
     if (!t) return false;
     // A lesson started from setup links to no topic, though one of that name may be saved: that one, not a twin.
-    const same = (await store()?.listTopics?.())?.find(x => x.title.trim().toLowerCase() === t.toLowerCase() && (!language || x.language === language));
+    const list = await store()?.listTopics?.();
+    const same = list?.find(x => x.title.trim().toLowerCase() === t.toLowerCase() && (!language || x.language === language));
     if (moves !== at || user?.id !== who) return true;
-    if (same && (same.id === topicId || await openTopic(same.id) !== false) && nodes.length) return true;   // an empty one is no answer
+    const opened = same && (same.id === topicId || await openTopic(same.id) !== false);
+    if (opened && nodes.length) return true;   // an empty one is no answer
     if (user?.id !== who) return true;
     topicEl.value = t;
+    // What could not be read may well be saved: writing it now would make a twin of it. Learn is theirs to press.
+    if (list === null || (same && !opened)) {
+      if (language && !nodes.length) langEl.value = language;
+      return true;
+    }
     if (hasUnsavedWork()) { topicEl.focus(); return true; }
     if (language) langEl.value = language;   // not before: the tree still on screen has its own
     form.requestSubmit();
