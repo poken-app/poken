@@ -527,7 +527,9 @@
   const extrasOf = (n) => (n.terms || n.suggestions ? { keyTerms: n.terms || [], suggestions: n.suggestions || [] } : null);
 
   function startSavedTopic() {
-    const p = store().createTopic({ id: draftId, title: topic, language: topicLang || langEl.value }).then(id => {
+    // Whose it is goes with it: another tab may sign in as somebody else before this one is told, and the database
+    // then refuses it instead of filing it in their account.
+    const p = store().createTopic({ id: draftId, user_id: owner, title: topic, language: topicLang || langEl.value }).then(id => {
       // Answering after the learner moved on, it must not take over the tree now open.
       if (topicReady === p) { topicId = id; if (!id) topicReady = null; }   // failed: the next save tries again
       return id;
@@ -578,6 +580,7 @@
       if (!n.text.trim() && !n.imagePath) continue;      // nothing worth saving (e.g. a failed branch)
       const ok = await s.saveNode({
         id: n.id,
+        user_id: owner,
         topic_id: tid,
         parent_id: n.parentId,
         kind: n.kind,
@@ -595,7 +598,8 @@
       // Signed out meanwhile: this node now has a new id, which this save did not write.
       if (ok && tid === topicId) n.saved = true;
       // Deleted in another tab or on another device and still being added to here: save all that is on screen again.
-      if (!ok && await s.topicGone?.(tid, owner) && tid === topicId) {
+      // Something new only: a mastery mark on what was already saved must not bring a deleted topic back.
+      if (!ok && !n.saved && await s.topicGone?.(tid, owner) && tid === topicId) {
         topicReady = null; topicId = null; draftId = crypto.randomUUID();
         nodes.forEach(x => { x.saved = false; if (x.imageData) x.imagePath = null; });   // its pictures went with it
         return persist(node);

@@ -2365,6 +2365,8 @@ function resetIdleTimer() {
 window.addEventListener("mousedown", updateActivity);
 window.addEventListener("keypress", updateActivity);
 window.addEventListener("touchstart", updateActivity);
+window.addEventListener("input", updateActivity); // an input method composes without keypress
+window.addEventListener("wheel", updateActivity);
 
 let focusBeforeTimeout = null;
 /** A full-screen board is drawn above any question: leave it, and focus once the button can take it. */
@@ -3559,7 +3561,9 @@ changeTopicBtn.addEventListener("click", () => {
 
 async function leaveSession() {
   // One tap on the logo would otherwise throw away a lesson: no reflection, and nothing to resume.
-  const taught = Array.from(transcriptBody.children).some(e => e.children[0]?.className.includes("teacher"));
+  // After a reload and Resume the lines are not on screen; the resume token still has them.
+  const taught = Array.from(transcriptBody.children).some(e => e.children[0]?.className.includes("teacher"))
+    || resumeToken?.logTail?.some(e => e.role === "teacher");
   if (taught) {
     const leave = await window.pokenConfirm({
       title: "Leave this lesson?",

@@ -71,13 +71,13 @@
     }
   }
 
-  async function createTopic({ id, title, language } = {}) {
+  async function createTopic({ id, title, language, user_id } = {}) {
     try {
       const ctx = await authed();
       if (!ctx) return null;
       const { data, error } = await ctx.sb
         .from("learn_topics")
-        .insert(compact({ id, title, language }))
+        .insert(compact({ id, title, language, user_id }))
         .select("id")
         .single();
       if (error?.code === "23505" && id) return id;   // already in: an earlier answer was lost
@@ -133,7 +133,7 @@
 
   // ── Nodes ────────────────────────────────────────────────────────────────
   const NODE_COLUMNS = [
-    "id", "topic_id", "parent_id", "kind", "label", "question",
+    "id", "user_id", "topic_id", "parent_id", "kind", "label", "question",
     "after_block", "body", "extras", "image_path", "mastery", "created_at",
   ];
 

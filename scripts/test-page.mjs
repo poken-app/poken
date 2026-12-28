@@ -1099,6 +1099,25 @@ const checks = {
     c.pokenStashForSignIn();
     assert.doesNotMatch(c.sessionStorage.getItem('poken_learn_stash'), /HALF/);
   },
+  'Learn: a mastery mark does not bring back a topic deleted elsewhere': async () => {
+    const b = browser(), c = b.ctx, topics = new Set();
+    let created = 0;
+    c.pokenStore = { onAuthChange: cb => { c.auth = cb; }, listTopics: async () => [], createTopic: async t => (created++, topics.add(t.id), t.id),
+      saveNode: async n => topics.has(n.topic_id), topicGone: async id => !topics.has(id) };
+    c.fetch = async () => new Response('data: {"text":"Cells are small."}\n\ndata: {"done":true}\n\n');
+    b.load('learn.js'); c.auth({ id: 'u' });
+    b.el('learnTopic').value = 'Cells'; await b.el('learnForm').fire('submit'); await wait(30);
+    topics.clear(); b.run('pokenLearnIndex("Cells"); pokenLearnReflection({ gaps: [], gapNodes: [] }, "Cells")'); await wait(30);
+    assert.equal(created, 1);
+  },
+  'Learn: every row says whose it is, so another tab\'s account cannot receive it': async () => {
+    const b = browser(), c = b.ctx, rows = [];
+    c.pokenStore = { onAuthChange: cb => { c.auth = cb; }, listTopics: async () => [], createTopic: async t => (rows.push(t), t.id), saveNode: async n => (rows.push(n), true) };
+    c.fetch = async () => new Response('data: {"text":"Cells are small."}\n\ndata: {"done":true}\n\n');
+    b.load('learn.js'); c.auth({ id: 'u' });
+    b.el('learnTopic').value = 'Cells'; await b.el('learnForm').fire('submit'); await wait(30);
+    assert.deepEqual(rows.map(r => r.user_id), ['u', 'u']);
+  },
   'Learn: a topic deleted elsewhere is saved again when it is added to': async () => {
     const b = browser(), c = b.ctx, topics = new Set(), saved = [];
     c.pokenStore = { onAuthChange: cb => { c.auth = cb; }, listTopics: async () => [], createTopic: async t => (topics.add(t.id), t.id),
@@ -1347,6 +1366,21 @@ const checks = {
     assert.equal(open(), true);
     p.run('ambientViz = { start() {}, stop() {} }; showSetup(); stopSetupHardware()'); await wait(20);
     assert.equal(open(), false);
+  },
+  'a resumed lesson, with nothing on screen yet, still asks before Back throws it away': async () => {
+    const p = await lesson();
+    p.run("resumeToken = { v: 1, logTail: [{ role: 'teacher', text: 'cells are small' }] }");
+    p.el('sessionBackBtn').click(); await wait(20);
+    assert.equal(p.run("document.getElementById('pokenConfirm').classList.contains('visible')"), true);
+    p.run('disconnect(true)'); await wait(20);
+  },
+  'composing with an input method and scrolling count as being there': async () => {
+    const on = {}, b = browser({ addEventListener: (t, f) => (on[t] ||= []).push(f) });
+    b.load('app.js');
+    for (const t of ['input', 'wheel']) {
+      b.run('lastActivityTimestamp = 0'); (on[t] || []).forEach(f => f({}));
+      assert.ok(b.run('lastActivityTimestamp') > 0, t);
+    }
   },
   'the debug log is laid out after the setup screen, not over it': async () => {
     const css = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8').match(/^    #debugPanel \{[^}]*\}/m)[0];
