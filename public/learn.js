@@ -174,6 +174,7 @@
       // x**2, 3 * 4, 2*3
       .replace(/((?:^|[^A-Za-z*])[A-Za-z]|[\d)\]])\*\*(?=\d+(?![\d*]))/g, (_, a) => `${a}\uE000\uE000`)
       .replace(/\d\*(?=\d)|\d \*(?= \d)/g, (m) => m.slice(0, -1) + "\uE000")
+      .replace(new RegExp(`((?:^|[\\s(])\\*{1,3})(?:${EMOJI.source})+ +`, "gu"), "$1")   // **✅ Yes**: the space goes too, or it is not bold
       .replace(EMOJI, "")
       .replace(/^[\s\S]*$/, (line) => line.replace(SIGNS, "") && !/^\s*\*(?:\s+\*)+\s*$/.test(line) ? line : "");   // * * * too
     let text = "";

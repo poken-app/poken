@@ -118,7 +118,7 @@ assert.equal(blocksOf('| a | b |\n|---|---|\n| 1 | 2 |')[0].kind, 'table');
   assert.equal(read('Use `*args` and `**kwargs`, then `a[1]`.'), 'Use *args and **kwargs, then a[1].');
   for (const [t, want] of [['**A**denosine **T**ri**P**hosphate', 'Adenosine TriPhosphate'], ['de**oxy**ribo**nucleic** acid', 'deoxyribonucleic acid'], ['H**2**O', 'H2O'],
     ['an *important* idea', 'an important idea'], ['这是*重点*内容', '这是重点内容'], ['*one* *two* (*three*)', 'one two (three)'], ['***all*** of it', 'all of it'], ['\\*not so\\*', '*not so*'],
-    ['It is known.[2, 3] Later', 'It is known. Later'], ['It is known.[1]', 'It is known.'], ['It holds.[1][2] So', 'It holds. So'], ['**A* search** ranks', 'A* search ranks'], ['**The *E. coli* genome** is', 'The E. coli genome is'],
+    ['It is known.[2, 3] Later', 'It is known. Later'], ['It is known.[1]', 'It is known.'], ['It holds.[1][2] So', 'It holds. So'], ['**A* search** ranks', 'A* search ranks'], ['**✅ Correct:** yes, *🔥 hot*', 'Correct: yes, hot'], ['**The *E. coli* genome** is', 'The E. coli genome is'],
     ['[the guide](www.example.com/g) [me](mailto:a@b.c) [n](notes.html)', 'the guide me n']]) assert.equal(read(t), want, t);
   for (const t of ['* * *']) assert.equal(blocksOf(`Above.\n\n${t}\n\nBelow.`).length, 2, t);
 }
