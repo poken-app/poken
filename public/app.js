@@ -671,7 +671,8 @@ const ACCEPTED_TYPES = new Set([
 const MAX_FILES = 5;
 const MAX_FILE_SIZE = 12 * 1024 * 1024;
 const MAX_TOTAL_FILE_SIZE = 30 * 1024 * 1024;
-// Fallbacks for files the browser reports with an empty MIME type.
+// By file ending, before the browser's word for it: that can be empty, and a CSV is an Excel file to
+// Firefox on a Windows PC with Office, which would be refused.
 const EXT_MIME_TYPES = {
   md: "text/markdown", txt: "text/plain", csv: "text/csv", pdf: "application/pdf",
   jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif", webp: "image/webp",
@@ -771,7 +772,7 @@ async function processFiles(files) {
   let problem = "";
   for (const file of files) {
     if (uploadedFiles.some(f => f.name === file.name && f.size === file.size)) continue;
-    const mimeType = file.type || EXT_MIME_TYPES[fileExt(file.name)];
+    const mimeType = EXT_MIME_TYPES[fileExt(file.name)] || file.type;
     const why = fileProblem(file, mimeType, uploadedFiles);
     if (why) { problem ||= why; continue; }
     const base64 = await readFileBase64(file);
@@ -1759,9 +1760,12 @@ function resetMaterialAnalyses(lessonGoesOn = false) {
 // In-session uploads only infer document types from the extension; other untyped files are refused.
 const SESSION_EXT_MIME = new Set(["md", "txt", "csv", "pdf", "pptx", "docx"]);
 
+// A browser downloads a CSV instead of showing it in the viewer; as plain text it shows.
+const viewable = (file, type) => type === "text/csv" ? new Blob([file], { type: "text/plain;charset=utf-8" }) : file;
+
 async function sendSessionMaterialFile(file) {
   const ext = fileExt(file.name);
-  const mimeType = file.type || (SESSION_EXT_MIME.has(ext) ? EXT_MIME_TYPES[ext] : "") || "application/octet-stream";
+  const mimeType = (SESSION_EXT_MIME.has(ext) && EXT_MIME_TYPES[ext]) || file.type || "application/octet-stream";
   // The server counts files across the lesson and answers for the count and total limits.
   const problem = fileProblem(file, mimeType);
   const base64 = problem ? "" : await readFileBase64(file);
@@ -1778,7 +1782,7 @@ async function sendSessionMaterialFile(file) {
   } else {
     try {
       sendFile(ws, { name: file.name, mimeType, base64 });
-      sessionDocs.push({ name: file.name, mimeType, url: URL.createObjectURL(file), reading: true });
+      sessionDocs.push({ name: file.name, mimeType, url: URL.createObjectURL(viewable(file, mimeType)), reading: true });
       if (viewMaterialBtn) viewMaterialBtn.hidden = false;
       materialAnalysesInFlight++;
       showSessionToast(`Analyzing "${file.name}"…`, "processing", true);

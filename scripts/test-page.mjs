@@ -633,6 +633,15 @@ const checks = {
     on.pagehide(); // the message says to reload the page
     assert.match(c.sessionStorage.getItem('poken_learn_stash'), /Cells are small/);
   },
+  'a CSV that Windows calls an Excel file is accepted': async () => {
+    const p = await lesson(), csv = { name: 'Class.CSV', type: 'application/vnd.ms-excel', size: 9 };
+    p.ctx.csv = csv; p.run('readFileBase64 = async () => "YQ=="; URL.createObjectURL = b => { globalThis.shown = b.type; return "blob:x"; }; sessionDocs.length = 0');
+    await p.run('processFiles([csv])'); assert.deepEqual([...p.run('uploadedFiles.map(f => f.mimeType)')], ['text/csv']);
+    p.ctx.Blob = class { constructor(_, o) { this.type = o.type; } };
+    await p.run('sendSessionMaterialFile(csv)'); assert.equal(p.run('sessionDocs[0]?.mimeType'), 'text/csv');
+    assert.match(p.run('shown'), /^text\/plain/, 'a browser would download a CSV instead of showing it');
+    p.run('disconnect(true)');
+  },
   'setup tips keep rotating after a lesson': async () => {
     const b = browser(); b.load('app.js'); b.el('ambientCanvas').parentElement = b.el('p');
     b.run('showSetup()');

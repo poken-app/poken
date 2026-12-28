@@ -460,7 +460,7 @@
       if (mine !== uploads) return;
       materialText = data.text;
       revokeMaterialUrl();
-      materialUrl = URL.createObjectURL(file);
+      materialUrl = URL.createObjectURL(/\.csv$/i.test(file.name) ? new Blob([file], { type: "text/plain;charset=utf-8" }) : file);   // a CSV would download, not show
       mediaMeta = { name: file.name, mimeType: file.type || "" };
       showMedia(mediaMeta.name, mediaMeta.mimeType);
       const short = file.name.length > 22 ? file.name.slice(0, 20) + "…" : file.name;
