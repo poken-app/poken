@@ -128,6 +128,11 @@ const checks = {
     assert.deepEqual([d.t.learn_topics.length, labels(d)], [1, ['', 'Why?']]);
     assert.equal(p.leaveWarns(), false);
   },
+  'leaving warns while an explanation failed to save': async () => {
+    const { d, p } = await signedIn(); d.net.fail = (t, o) => t === 'learn_nodes' && o === 'upsert';
+    await p.learn('Vaccines');
+    assert.equal(p.leaveWarns(), true);
+  },
   'a root that failed to save goes in ahead of its branch': async () => {
     const { d, p } = await signedIn(); once(d, 'learn_nodes', 'upsert');
     await p.learn('Vaccines'); await p.followup('Why?');

@@ -2,6 +2,7 @@
 // Run: node --max-old-space-size=256 --import tsx scripts/test-abuse.ts
 // The small heap is part of the test: several of these attacks used to end in "out of memory".
 import assert from 'node:assert/strict';
+import dns from 'node:dns';
 import http from 'node:http';
 import { deflateSync } from 'node:zlib';
 import JSZip from 'jszip';
@@ -9,7 +10,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 
 const MB = 1024 * 1024;
 const say = console.log.bind(console); // the server wraps console.log into its log ring
-const watchdog = setTimeout(() => { say('abuse: TIMEOUT'); process.exit(2); }, 60_000);
+const watchdog = setTimeout(() => { say('abuse: TIMEOUT'); process.exit(2); }, 150_000); // a full run takes about 50 s here
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
 async function until(what: string, ok: () => unknown, ms = 5_000) {
   for (const end = Date.now() + ms; !ok(); await wait(10)) if (Date.now() > end) assert.fail(`timed out waiting for: ${what}`);
@@ -474,6 +475,75 @@ const checks: [string, () => Promise<void>][] = [
       await until('the next token', () => c.of('session_state').length);
     }
     c.ws.terminate();
+  }],
+  ['one address cannot make the server fetch links without limit', async () => {
+    const real = dns.lookup;
+    let looked = 0;
+    dns.lookup = ((host: string, o: any, cb: any) => (host.endsWith('.ratelimit.example') ? (looked++, cb(new Error('no such host'))) : (real as any)(host, o, cb))) as any;
+    try {
+      const { c } = await lesson();
+      for (let i = 0; i < 20; i++) c.send({ type: 'text_input', text: `http://a${i}.ratelimit.example and http://b${i}.ratelimit.example` });
+      await until('an answer for every message', () => c.of('notice').length >= 20, 15_000);
+      assert.equal(looked, 30);
+      c.ws.close();
+    } finally { dns.lookup = real; }
+  }],
+  ['a resumed lesson without a Gemini handle still gets the materials', async () => {
+    const { gem, c } = await lesson({}, c => c.send({ type: 'resume', token: { v: 1 }, materialsContext: 'NOTESWORD about osmosis' }));
+    assert.match(JSON.stringify(gem.got[0].setup), /NOTESWORD/);
+    c.ws.close();
+  }],
+  ['asking for the reflection twice writes it once', async () => {
+    const { c } = await lesson();
+    c.send({ type: 'text_input', text: 'Osmosis moves water.' });
+    c.send({ type: 'request_reflection' }); c.send({ type: 'request_reflection' });
+    await until('a reflection', () => c.of('reflection').length);
+    await wait(300);
+    assert.equal(c.of('reflection').length, 1);
+    c.ws.close();
+  }],
+  ['Learn says when only the start of a long file was kept', async () => {
+    const res = await fetch(H + '/api/learn/material', { method: 'POST', body: 'a'.repeat(30_000), headers: { origin: OK, 'x-forwarded-for': freshIp(), 'content-type': 'text/plain', 'x-file-name': 'long.txt', connection: 'close' } });
+    const out = await res.json() as any;
+    assert.deepEqual([out.truncated, out.chars], [true, 24_000]);
+  }],
+  ['a file read during a lesson gives its upload memory back', async () => {
+    // 12 files of 11 MB are more than the 100 MB all visitors share.
+    for (let n = 0; n < 6; n++) {
+      const { c } = await lesson();
+      for (const i of [0, 1]) share(c, `big${n}-${i}.txt`, 11 * MB);
+      await until('both files', () => c.of('material_processed').length === 2, 10_000);
+      assert.deepEqual(c.of('material_processed').filter(m => m.failed), []);
+      c.ws.close();
+    }
+  }],
+  ['a connection that never starts is closed, a started lesson is not', async () => {
+    const real = globalThis.setTimeout;
+    globalThis.setTimeout = ((f: any, ms?: number, ...a: any[]) => real(f, ms === 300_000 ? 300 : ms, ...a)) as any;
+    try {
+      const { c } = await lesson();
+      const idle = await connect();
+      await until('the idle one is closed', () => idle.code === 1008);
+      assert.equal(c.code, undefined);
+      c.ws.close();
+    } finally { globalThis.setTimeout = real; }
+  }],
+  ['the student is told of a new persona, and what is switched on', async () => {
+    const { c, gem } = await lesson();
+    c.send({ type: 'set_persona', persona: 'skeptic' });
+    c.send({ type: 'media_state', camera: true, whiteboard: false });
+    await until('both notes', () => /changed which student you are.*Camera ON\. \[MEDIA\] Whiteboard OFF/.test(JSON.stringify(gem.got)));
+    c.ws.close();
+  }],
+  ['asking aloud for another language switches the lesson', async () => {
+    const { c, gem } = await lesson();
+    c.send({ type: 'speech_start' });
+    gem.socket.send(JSON.stringify({ serverContent: { inputTranscription: { text: 'Please switch to Chinese.' } } }));
+    await wait(50);
+    c.send({ type: 'speech_end' });
+    await until('the switch', () => c.of('language_changed').length);
+    assert.equal(c.of('language_changed')[0].language, 'Simplified Chinese');
+    c.ws.close();
   }],
   ['oversized audio is ignored; normal messages pass', async () => {
     const { c, gem } = await lesson();
