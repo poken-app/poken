@@ -71,8 +71,11 @@ assert.deepEqual(blocksOf('1. First\n   - sub\n2. Second').map(b => b.start), [u
 // Exponents are not bold in coaching tips and reflection gaps.
 const app = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
 const BOLD = new Function('return ' + app.match(/const BOLD = (.*);/)[1])();
-assert.equal('why x**2 differs from 2**x'.replace(BOLD, '<$1>'), 'why x**2 differs from 2**x');
-assert.equal('**The second step** was unclear, 这是**重点**。'.replace(BOLD, '<$1>'), '<The second step> was unclear, 这是<重点>。');
+assert.equal('why x**2 differs from 2**x'.replace(BOLD, '$1<$2>'), 'why x**2 differs from 2**x');
+assert.equal('**The second step** was unclear, 这是**重点**。'.replace(BOLD, '$1<$2>'), '<The second step> was unclear, 这是<重点>。');
+// Before Safari 16.4 a lookbehind is a syntax error in the whole file. Learn already needs that version; the rest must not.
+for (const f of ['app', 'auth', 'open-questions', 'learn-store', 'speech-gate'])
+  assert.doesNotMatch(fs.readFileSync(new URL(`../public/${f}.js`, import.meta.url), 'utf8'), /\(\?<[!=]/, `${f}.js has a lookbehind`);
 const oq = fs.readFileSync(new URL('../public/open-questions.js', import.meta.url), 'utf8');
 const key = new Function('return ' + oq.match(/const key = (.*toLowerCase.*);/)[1])();
 for (const [a, b] of [['What is C++?', 'What is C?'], ['Is x > 0?', 'Is x < 0?'], ['What is 2+2?', 'What is 2-2?'], ['Why 1.5?', 'Why 15?']]) assert.notEqual(key(a), key(b));
