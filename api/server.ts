@@ -88,7 +88,7 @@ const LIVE_CONNECT_TIMEOUT_MS      = 15_000;
 const MB = 1024 * 1024;
 const MAX_SOCKETS          = 60;       // per instance; keep below Cloud Run's 80 requests per instance
 const MAX_SOCKETS_PER_IP   = 40;       // a classroom can share one address, and a reconnect briefly holds two
-const START_DEADLINE_MS    = 5 * 60_000; // connect → ready_to_start; and again after each file piece
+const START_DEADLINE_MS    = 5 * 60_000; // connect → ready_to_start; and again after each full-sized file piece
 const START_LIMIT_MS       = 30 * 60_000; // however slowly the files arrive; 30 MB takes 13 minutes at 400 kbit/s
 // Bigger closes the connection (1009). ws holds an unfinished message in memory, and JSON.parse can need
 // 20x the size of hostile input, so this stays small and files arrive in pieces (public/app.js, sendFile).
@@ -647,7 +647,7 @@ const reflectionFailed = (topic: string) =>
 function cleanQuestionText(raw: string): string {
   return raw
     // A space, not nothing: the asterisks are often the only word boundary ("actually*cells*").
-    .replace(/(?<!(?<!\p{L})[A-Za-z])\*{1,3}(?=\p{L})([^*]*(?!\*)[\p{L}\p{P}])\*{1,3}(?![A-Za-z0-9*])/gu, ' $1 ') // only around words: 3*4 and x**2 stay
+    .replace(/(?<!(?<!\p{L})[A-Za-z])\*{1,3}(?=\p{L})([^*]*(?!\*)[\p{L}\p{P}])\*{1,3}(?![A-Za-z0-9*])/gu, ' $1 ') // only around words: 3*4, f*g and x**2 stay
     .replace(/(?<![\p{L}\p{N}*])\*\*(?=[^\s*])([^*]*[^\s*])\*\*(?![\p{L}\p{N}*])/gu, '$1') // **pH 7**
     .replace(/(?<=\p{L}{2})\*+(?=[?.!,;:]|$)|^\s*\*+(?:\s+|$)/gu, '') // a stray one, or nothing but asterisks
     .replace(/\s+/g, ' ')

@@ -1087,6 +1087,10 @@ const checks = {
     p.run('lastTeacherFinalizedAt = Date.now(); currentTeacherEntry = null');   // the pause was noticed
     await feed({ type: 'teacher_transcript', text: 'and water.' });
     assert.equal(lines()[1], 'Leaves use light and water.');
+    await wait(700);   // typed while speaking: the end of the speech is not put on the typed line
+    await feed({ type: 'teacher_transcript', text: 'And also ' }); p.el('chatInput').value = '6 CO2'; p.run('sendChatMessage()');
+    await feed({ type: 'transcript', text: 'Oh!' }); await feed({ type: 'teacher_transcript', text: 'air.' });
+    assert.deepEqual(lines().slice(2), ['And also air.', '6 CO2', 'Oh!']);
     p.run('disconnect(true)');
   },
   'a typed line the server did not take is marked in the transcript': async () => {

@@ -407,7 +407,7 @@ let currentTeacherEntry = null;
 let currentStudentEntry = null;
 let lastTeacherFinalizedAt = 0;
 let lastStudentFinalizedAt = 0;
-const lastEntryOf = {};   // by type: the line that words arriving just after it closed belong to
+const lastEntryOf = {};   // the last spoken line of each: the one that words arriving just after it closed belong to
 const STALE_CHUNK_WINDOW_MS = 600;
 const liveCleanupTimers = new Map();
 const liveCleanupInFlight = new Map();
@@ -984,7 +984,7 @@ function addTranscriptEntry(speaker, type) {
   transcriptBody.appendChild(div);
   if (followTranscript) transcriptBody.scrollTop = transcriptBody.scrollHeight;
 
-  return (lastEntryOf[type] = { id, el: div, textEl: txt, rawText: "", speaker, type });
+  return { id, el: div, textEl: txt, rawText: "", speaker, type };
 }
 
 // A typed line is shown as soon as it leaves the box; the server says when it did not take one.
@@ -2533,6 +2533,7 @@ window.pokenScreens.register("setup", () => {
 // second call while one is open resolves false immediately instead of stacking.
 let confirmOpen = false;
 // What it asks about can go while it is up: the lesson ends (idle countdown, lost connection), another account signs in.
+// Answers an open pokenConfirm box with "cancel".
 window.dropQuestion = () => { if (confirmOpen) document.getElementById("pokenConfirmCancel").click(); };
 window.pokenConfirm = function pokenConfirm({ title = "Are you sure?", body = "", confirmLabel = "Delete", danger = false, focusCancel = false } = {}) {
   return new Promise((resolve) => {
@@ -3190,7 +3191,7 @@ async function connect(opts = {}) {
               lastStudentFinalizedAt = Date.now();
               if (entry.rawText.trim()) cleanupEntry(entry, false).catch(() => {});
             }
-            currentTeacherEntry = addTranscriptEntry("You", "teacher");
+            currentTeacherEntry = lastEntryOf.teacher = addTranscriptEntry("You", "teacher");
             appendToEntry(currentTeacherEntry, msg.text, { live: true, predict: true });
           }
         } else {
@@ -3222,7 +3223,7 @@ async function connect(opts = {}) {
               lastTeacherFinalizedAt = Date.now();
               if (entry.rawText.trim()) cleanupEntry(entry, false).catch(() => {});
             }
-            currentStudentEntry = addTranscriptEntry(expectedSpeaker, "student");
+            currentStudentEntry = lastEntryOf.student = addTranscriptEntry(expectedSpeaker, "student");
           }
         }
         if (currentStudentEntry) appendToEntry(currentStudentEntry, msg.text, { live: true, predict: true });
