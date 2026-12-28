@@ -123,8 +123,9 @@ export function sharedUrls(text: string): string[] {
   const count = (s: string, ch: string) => s.split(ch).length;
   return [...new Set((text.match(URL_IN_TEXT) || []).map(url => {
     // A ")" stays when the link opened it, as in /wiki/Mercury_(planet).
-    while (/[.,;:!?}*]$/.test(url) || (url.endsWith(')') && count(url, ')') > count(url, '('))) url = url.slice(0, -1);
-    return url;
+    let extra = count(url, ')') - count(url, '('), end = url.length;
+    while ('.,;:!?}*'.includes(url[end - 1]) || (url[end - 1] === ')' && extra-- > 0)) end--;
+    return url.slice(0, end);
   }))].slice(0, 2);
 }
 

@@ -676,6 +676,9 @@ const checks: [string, () => Promise<void>][] = [
     assert.ok(bomb.length < 1 * MB);
     assert.match((await extractFromBuffer(bomb, '', 'a.pptx')).error!, /too much data/);
     const t = Date.now();
+    await extractFromBuffer(await zip({ 'word/document.xml': '<w:tc><w:gridSpan w:val="99"/></w:tc>'.repeat(500_000) }), '', 'a.docx'); // 100 MB of empty cells
+    // 40 KB zipped, over a million links to other parts: listing them all took more memory than the server has.
+    await extractFromBuffer(await zip({ 'word/document.xml': '<w:t>x</w:t>', 'word/_rels/document.xml.rels': 'Target="a.xml"'.repeat(1_300_000) }), '', 'a.docx');
     await extractFromBuffer(await zip({ 'ppt/slides/slide1.xml': '<a:t '.repeat(200_000), 'ppt/slides/slide2.xml': '<a:t>'.repeat(200_000) }), '', 'a.pptx');
     assert.ok(Date.now() - t < 2_000, `hostile slide took ${Date.now() - t} ms`);
     // Millions of tiny runs: used to run the server out of memory from a 39 KB file.

@@ -149,4 +149,118 @@ reserveUpload(100 * MB)!();
 }
 assert.equal(clip('héllo', 3), 'hél');
 assert.equal(clip({ toString: 1 }, 3), '');
+
+// Office files: what reaches the student.
+{
+  const JSZip = (await import('jszip')).default;
+  const { extractFromBuffer } = await import('../server/materials-extract.js');
+  const read = async (name: string, parts: Record<string, string>) => {
+    const z = new JSZip(); for (const [k, v] of Object.entries(parts)) z.file(k, v);
+    return (await extractFromBuffer(await z.generateAsync({ type: 'nodebuffer' }), '', name)).text;
+  };
+  const run = (s: string, pr = '') => `<w:r>${pr ? `<w:rPr>${pr}</w:rPr>` : ''}<w:t xml:space="preserve">${s}</w:t></w:r>`;
+  const sup = '<w:vertAlign w:val="superscript"/>';
+  const doc = (body: string) => read('a.docx', { 'word/document.xml': `<w:document><w:body>${body}</w:body></w:document>` });
+  assert.equal(await doc(`<w:p>${run('10')}${run('23', sup)}${run(' and the 1')}${run('st', sup)}</w:p>`), '10^23 and the 1st');
+  assert.equal(await doc(`<w:p>${run('x')}${run('n', sup)}${run('+1', sup)}${run(' 10')}${run('2', sup)}${run('3')}</w:p>`), 'x^(n+1) 10^(2)3');
+  // A superscript that Track Changes removed, and runs that once took half a minute.
+  assert.equal(await doc(`<w:p>${run('H')}${run('2', `<w:rPrChange w:id="1"><w:rPr>${sup}</w:rPr></w:rPrChange>`)}${run('O')}</w:p>`), 'H2O');
+  assert.equal(await doc(`<w:p><w:moveFrom w:id="1">${run('old', '<w:rPrChange w:id="2"><w:rPr/></w:rPrChange>')}</w:moveFrom>${run('new')}</w:p>`), 'new');
+  const started = Date.now();
+  for (const text of [' '.repeat(110_000), '&#2;'.repeat(110_000)]) await doc(`<w:p>${run('x')}${run(text, sup)}</w:p>`);
+  await doc('<a:rPr' + ' baseline="1"'.repeat(100_000));
+  await doc('<a:fld ' + ' type="slidenum"'.repeat(100_000));
+  await doc('<w:tc>'.repeat(10) + `<w:t>x${' '.repeat(110_000)}x</w:t></w:p>` + '</w:tc>'.repeat(10));
+  sharedUrls('http://a.b/' + ')'.repeat(60_000));
+  assert.ok(Date.now() - started < 1_500);
+  assert.equal(await doc(`<w:p><w:pPr><w:rPr>${sup}</w:rPr></w:pPr>${run('x')}${run('n+1', sup)}</w:p>`), 'x^(n+1)');
+  assert.equal(await read('a.pptx', { 'ppt/slides/slide1.xml': '<a:p><a:r><a:t>r</a:t></a:r><a:r><a:rPr baseline="30000"/><a:t>2</a:t></a:r><a:r><a:rPr baseline="-25000"/><a:t>0</a:t></a:r></a:p>' }), 'r^(2)0');
+}
+
+// Office files: what reaches the student.
+{
+  const JSZip = (await import('jszip')).default;
+  const { extractFromBuffer } = await import('../server/materials-extract.js');
+  const read = async (name: string, parts: Record<string, string>) => {
+    const z = new JSZip(); for (const [k, v] of Object.entries(parts)) z.file(k, v);
+    return (await extractFromBuffer(await z.generateAsync({ type: 'nodebuffer' }), '', name)).text;
+  };
+  const run = (s: string, pr = '') => `<w:r>${pr ? `<w:rPr>${pr}</w:rPr>` : ''}<w:t xml:space="preserve">${s}</w:t></w:r>`;
+  const sup = '<w:vertAlign w:val="superscript"/>';
+  const doc = (body: string) => read('a.docx', { 'word/document.xml': `<w:document><w:body>${body}</w:body></w:document>` });
+  assert.equal(await doc(`<w:p><w:r><w:sym w:font="Symbol" w:char="F044"/></w:r>${run('G ')}<w:r><w:sym w:font="Wingdings" w:char="F0E0"/></w:r><w:r><w:sym w:font="Symbol" w:char="F06D"/></w:r><w:r><w:sym w:font="Webdings" w:char="F021"/></w:r></w:p>`), '\u0394G \u2192\u03bc[symbol]');
+}
+
+// Office files: what reaches the student.
+{
+  const JSZip = (await import('jszip')).default;
+  const { extractFromBuffer } = await import('../server/materials-extract.js');
+  const read = async (name: string, parts: Record<string, string>) => {
+    const z = new JSZip(); for (const [k, v] of Object.entries(parts)) z.file(k, v);
+    return (await extractFromBuffer(await z.generateAsync({ type: 'nodebuffer' }), '', name)).text;
+  };
+  const run = (s: string, pr = '') => `<w:r>${pr ? `<w:rPr>${pr}</w:rPr>` : ''}<w:t xml:space="preserve">${s}</w:t></w:r>`;
+  const sup = '<w:vertAlign w:val="superscript"/>';
+  const doc = (body: string) => read('a.docx', { 'word/document.xml': `<w:document><w:body>${body}</w:body></w:document>` });
+  assert.equal(await doc(`<w:p><w:pPr><w:rPr><w:moveFrom w:id="1"/></w:rPr></w:pPr><w:moveFrom w:id="2">${run('Moved.')}</w:moveFrom></w:p><w:p>${run('Middle.')}</w:p><w:p><w:moveTo w:id="3">${run('Moved.')}</w:moveTo></w:p>`), 'Middle.\nMoved.');
+}
+
+// Office files: what reaches the student.
+{
+  const JSZip = (await import('jszip')).default;
+  const { extractFromBuffer } = await import('../server/materials-extract.js');
+  const read = async (name: string, parts: Record<string, string>) => {
+    const z = new JSZip(); for (const [k, v] of Object.entries(parts)) z.file(k, v);
+    return (await extractFromBuffer(await z.generateAsync({ type: 'nodebuffer' }), '', name)).text;
+  };
+  const run = (s: string, pr = '') => `<w:r>${pr ? `<w:rPr>${pr}</w:rPr>` : ''}<w:t xml:space="preserve">${s}</w:t></w:r>`;
+  const sup = '<w:vertAlign w:val="superscript"/>';
+  const doc = (body: string) => read('a.docx', { 'word/document.xml': `<w:document><w:body>${body}</w:body></w:document>` });
+  const p = (t: string) => `<a:p><a:r><a:t>${t}</a:t></a:r></a:p>`;
+  assert.equal(await read('a.pptx', {
+    'ppt/slides/slide1.xml': p('Title'), 'ppt/slides/slide2.xml': p('Two'),
+    'ppt/slides/_rels/slide1.xml.rels': '<Relationship Target="../notesSlides/notesSlide1.xml"/><Relationship Target="/ppt/diagrams/data1.xml"/>',
+    'ppt/notesSlides/notesSlide1.xml': p('Say ATP') + '<a:p><a:fld id="x" type="slidenum"><a:t>1</a:t></a:fld></a:p>', 'ppt/diagrams/data1.xml': p('Glycolysis'),
+  }), 'Title\nGlycolysis\nTwo\nSpeaker notes for slide 1, "Title": Say ATP');
+  assert.equal(await read('a.docx', {
+    'word/document.xml': `<w:p>${run('Body')}</w:p>`, 'word/_rels/document.xml.rels': '<Relationship Target="footnotes.xml"/>', 'word/footnotes.xml': `<w:p>${run('RuBisCO')}</w:p>`,
+  }), 'Body\nFootnotes: RuBisCO');
+}
+
+// Office files: what reaches the student.
+{
+  const JSZip = (await import('jszip')).default;
+  const { extractFromBuffer } = await import('../server/materials-extract.js');
+  const read = async (name: string, parts: Record<string, string>) => {
+    const z = new JSZip(); for (const [k, v] of Object.entries(parts)) z.file(k, v);
+    return (await extractFromBuffer(await z.generateAsync({ type: 'nodebuffer' }), '', name)).text;
+  };
+  const run = (s: string, pr = '') => `<w:r>${pr ? `<w:rPr>${pr}</w:rPr>` : ''}<w:t xml:space="preserve">${s}</w:t></w:r>`;
+  const sup = '<w:vertAlign w:val="superscript"/>';
+  const doc = (body: string) => read('a.docx', { 'word/document.xml': `<w:document><w:body>${body}</w:body></w:document>` });
+  const cell = (t: string, pr = '') => `<w:tc>${pr}<w:p>${t && run(t)}</w:p></w:tc>`;
+  const tr = (...c: string[]) => `<w:tr w:rsidR="1">${c.join('')}</w:tr>`;
+  assert.equal(await doc(`<w:p>${run('Before')}</w:p><w:tbl>${tr(cell('Group'), cell('Cured'), cell('Died'))}${tr(cell('A'), cell(''), cell('2'))}${tr(cell('Both', '<w:tcPr><w:gridSpan w:val="2"/></w:tcPr>'), cell('9'))}</w:tbl><w:p>${run('After')}</w:p>`),
+    'Before\nGroup | Cured | Died\nA |  | 2\nBoth | | 9\nAfter');
+  const a = (t: string) => `<a:tc><a:txBody><a:p>${t && `<a:r><a:t>${t}</a:t></a:r>`}</a:p></a:txBody></a:tc>`;
+  assert.equal(await read('a.pptx', { 'ppt/slides/slide1.xml': `<a:tbl><a:tr h="1">${a('A')}${a('')}${a('2')}</a:tr></a:tbl>` }), 'A |  | 2');
+}
+
+// Office files: what reaches the student.
+{
+  const JSZip = (await import('jszip')).default;
+  const { extractFromBuffer } = await import('../server/materials-extract.js');
+  const read = async (name: string, parts: Record<string, string>) => {
+    const z = new JSZip(); for (const [k, v] of Object.entries(parts)) z.file(k, v);
+    return (await extractFromBuffer(await z.generateAsync({ type: 'nodebuffer' }), '', name)).text;
+  };
+  const run = (s: string, pr = '') => `<w:r>${pr ? `<w:rPr>${pr}</w:rPr>` : ''}<w:t xml:space="preserve">${s}</w:t></w:r>`;
+  const sup = '<w:vertAlign w:val="superscript"/>';
+  const doc = (body: string) => read('a.docx', { 'word/document.xml': `<w:document><w:body>${body}</w:body></w:document>` });
+  assert.equal(await read('a.pptx', { 'ppt/slides/slide1.xml': '<p:sld a="b"><a:p><a:r><a:t>One</a:t></a:r></a:p></p:sld>', 'ppt/slides/slide2.xml': '<p:sld show="0"><a:p><a:r><a:t>Old</a:t></a:r></a:p></p:sld>' }),
+    'One\n[Hidden slide, not shown in class]\nOld\n[End of hidden slide]');
+  assert.equal(await read('a.pptx', { 'ppt/slides/slide3.xml': '<p:sld show="0"><a:p><a:r><a:t>Old</a:t></a:r></a:p></p:sld>',
+    'ppt/slides/_rels/slide3.xml.rels': '<Relationship Target="../notesSlides/notesSlide1.xml"/>', 'ppt/notesSlides/notesSlide1.xml': '<a:p><a:r><a:t>No</a:t></a:r></a:p>' }),
+    '[Hidden slide, not shown in class]\nOld\n[End of hidden slide]\nSpeaker notes for slide 3, "Old": No');
+}
 console.log('guard: ok');

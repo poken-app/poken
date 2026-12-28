@@ -1,5 +1,6 @@
 /** Extract plain text from PDF, PPTX, DOCX and text files, locally (no model calls). */
 import { spawn } from 'node:child_process';
+import { posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import JSZip from 'jszip';
 import { decodeText } from './guard.js';
@@ -85,7 +86,7 @@ async function zipXmlText(buf: Buffer, entry: RegExp, toText: (xml: string) => s
   const names = Object.keys(zip.files).filter(n => entry.test(n) && !zip.files[n].dir).sort((a, b) => partNo(a) - partNo(b));
   let unzipped = 0, textChars = 0;
   const parts: string[] = [];
-  for (const name of names) {
+  const unpack = async (name: string) => {
     const chunks: Buffer[] = [];
     // Counted while it unpacks: the sizes written in the zip are whatever its author typed.
     await new Promise<void>((resolve, reject) => {
@@ -96,10 +97,43 @@ async function zipXmlText(buf: Buffer, entry: RegExp, toText: (xml: string) => s
         reject(new Error('That file unpacks to too much data.'));
       });
     });
-    parts.push(toText(Buffer.concat(chunks).toString('utf8')));
-    if ((textChars += parts[parts.length - 1].length) > MAX_EXTRACT_CHARS) break;
+    return Buffer.concat(chunks).toString('utf8');
+  };
+  const add = async (name: string, label = '') => {
+    if (textChars > MAX_EXTRACT_CHARS || !zip.files[name]) return '';
+    // A notes page repeats the slide's number as a field.
+    const xml = await unpack(name);
+    let text = toText(xml.replace(/<a:fld\s[^<>]*>[\s\S]{0,500}?<\/a:fld>/g, f => /^[^>]*type="slidenum"/.test(f) ? '' : f));
+    if (text && /<p:sld\s[^<>]*\bshow="(?:0|false)"/.test(xml)) text = `[Hidden slide, not shown in class]\n${text}\n[End of hidden slide]`;
+    if (text) parts.push(label + text);
+    textChars += text.length;
+    return text;
+  };
+  // Text that sits beside the slide or the document: its speaker notes, SmartArt and footnotes.
+  // Speaker notes go last, or long ones push the later slides past the limit.
+  const notes: [string, string][] = [], seen = new Set<string>(); // each part once: 15,000 slides can name the same 50
+  for (const name of names) {
+    // The number tells two slides with one title apart; a hidden slide's marker is not its title.
+    const lines = (await add(name)).split('\n');
+    const title = (lines[0].startsWith('[Hidden slide') ? lines[1] : lines[0]).slice(0, 60);
+    const slide = /slide(\d+)\.xml$/i.exec(name)?.[1];
+    const rels = name.replace(/([^/]+)$/, '_rels/$1.rels');
+    if (!zip.files[rels]) continue;
+    const targets = new Set<string>();
+    for (const [, t] of (await unpack(rels)).matchAll(/Target="([^"<>]{0,200}\.xml)"/g)) {
+      if (/notesSlide\d+\.xml$|diagrams\/data\d*\.xml$|(foot|end)notes\.xml$/i.test(t)) targets.add(t.startsWith('/') ? t.slice(1) : posix.join(posix.dirname(name), t));
+      if (targets.size >= 50) break; // a slide has one notes page and a few drawings
+    }
+    for (const t of targets) {
+      if (seen.has(t)) continue;
+      seen.add(t);
+      if (/notesSlide\d+\.xml$/i.test(t)) notes.push([t, `Speaker notes${slide ? ` for slide ${slide}` : ''}${title ? `, "${title}"` : ''}: `]);
+      else if (/diagrams\/data\d*\.xml$/i.test(t)) await add(t);
+      else if (/(foot|end)notes\.xml$/i.test(t)) await add(t, 'Footnotes: ');
+    }
   }
-  return parts.filter(Boolean).join('\n');
+  for (const [t, label] of notes) await add(t, label);
+  return parts.join('\n');
 }
 
 const XML_ENTITIES: Record<string, string> = { '&lt;': '<', '&gt;': '>', '&quot;': '"', '&apos;': "'", '&amp;': '&' };
@@ -110,18 +144,53 @@ const unescapeXml = (s: string) => s.replace(/&(?:lt|gt|quot|apos|amp|#\d{1,7}|#
 });
 
 // `[^<>]*`, not `[^>]*`: the latter is quadratic on a file that repeats an unclosed tag. Matches are
-// taken one at a time and stop at the text limit: 20 MB of "<a:t/>" is millions of them.
+// taken one at a time and stop at the text limit: 20 MB of "<a:t/>" is millions of them. Attributes are
+// tested on the matched tag, not in here: a second `[^<>]*` around one is quadratic too.
 // Slides (<a:>) and Word (<w:>) share one shape: runs of text in paragraphs. An app starts a new run at
 // each bold word or subscript, so runs are joined and only a paragraph or a break ends a line. Equations
 // go to mathText whole, and the older copy Office keeps beside newer content is skipped. One pass, no
 // splitting: 19 MB of tags would be millions of array entries.
-const OFFICE = /<(?:a|w|m):t(?:\s[^<>]*)?>([^<]*)<\/(?:a|w|m):t>|<(?:a|w):(tab|br)(?:\s[^<>]*)?\/?>|<\/(?:a|w):p>|<(\/?)(m:oMath|mc:Choice|mc:Fallback)(?:\s[^<>]*)?>/g;
+// A table row is one line with its cells apart, empty ones kept, or numbers slide under the wrong heading.
+// Superscripts are marked, or 10²³ reads as 1023.
+// Insert > Symbol stores a font and a code, not a character: without this \u0394G reads as G.
+const SYMBOL_FONT: Record<string, string> = Object.fromEntries([
+  ...[...'ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖ'].map((c, i) => [0x41 + i, c]),
+  ...[...'αβχδεφγηιϕκλμνοπθρστυϖωξψζ'].map((c, i) => [0x61 + i, c]),
+  [0xa3, '≤'], [0xa5, '∞'], [0xac, '←'], [0xae, '→'], [0xb0, '°'], [0xb1, '±'], [0xb3, '≥'], [0xb4, '×'], [0xb6, '∂'], [0xb8, '÷'],
+  [0xb9, '≠'], [0xbb, '≈'], [0xd1, '∇'], [0xd6, '√'], [0xd7, '⋅'], [0xde, '⇒'], [0xe5, '∑'],
+  [0x2d, '−'],
+  // Space, digits and ordinary punctuation sit where they do in ASCII.
+  ...[...' ()+,./0123456789:;<=>?[]{|}'].map(c => [c.charCodeAt(0), c]),
+].map(([code, c]) => [`Symbol:${code}`, c]).concat([['Wingdings:223', '←'], ['Wingdings:224', '→'], ['Wingdings:232', '→'], ['Wingdings:240', '⇒']]));
+const symbol = (attrs: string) => SYMBOL_FONT[`${/w:font="([^"]*)"/.exec(attrs)?.[1]}:${parseInt(/w:char="([\da-f]+)"/i.exec(attrs)?.[1] ?? '', 16) & 0xff}`] ?? '[symbol]';
+const OFFICE = /<(?:a|w|m):t(?:\s[^<>]*)?>([^<]*)<\/(?:a|w|m):t>|<(?:a|w):r(?=[\s>])[^<>]*>|<w:vertAlign w:val="superscript"\s*\/>|<a:rPr(?=\s)[^<>]*>|<(?:a|w):(tab|br)(?:\s[^<>]*)?\/?>|<\/(?:a|w):p>|<(\/?)(m:oMath|mc:Choice|mc:Fallback|w:moveFrom|w:rPrChange)(?:\s[^<>]*)?>|<w:sym(?=\s)([^<>]*)>|<(\/?)(?:a|w):(tc|tr)(?=[\s>\/])[^<>]*>|<w:gridSpan w:val="(\d{1,2})"/g;
 function officeText(xml: string): string {
   let out = '', midLine = false;
+  const outer: { text: string; cells: number; span: number }[] = []; // the row around each open cell
+  let cells = 0; // in this row so far
+  let moved = false, oldFormat = false; // Track Changes: a moved paragraph's old place, a run's old format
   let mathFrom = -1, mathEnd = -1, choiceFrom = 0, fallback = false;
+  let superRun = false; // a superscript can span runs, so it is marked \x02…\x03 here and written out at the end
   for (const m of xml.matchAll(OFFICE)) {
-    const [whole, text, gap, close, tag] = m;
-    if ((tag === 'm:oMath' || tag === 'mc:Fallback') && whole.endsWith('/>')) continue; // empty: it never closes
+    if (out.length + (outer[0]?.text.length ?? 0) > MAX_EXTRACT_CHARS) break; // first, so no `continue` below skips it
+    const [whole, text, gap, close, tag, sym, endsCell, table, span] = m;
+    if (table) {
+      if (whole.endsWith('/>')) continue;
+      if (table === 'tr') { if (midLine || (endsCell && cells)) out += '\n'; cells = 0; }
+      else if (!endsCell) { if (outer.length < 10) { outer.push({ text: out, cells, span: 1 }); out = ''; } } // tables nest a few deep
+      else if (outer.length) {
+        const row = outer.pop()!;
+        out = row.text + (row.cells ? ' | ' : '') + out.split('\n').map(l => l.trim()).filter(Boolean).join(' ') + ' |'.repeat(row.span - 1);
+        cells = row.cells + 1;
+      }
+      midLine = false;
+      continue;
+    }
+    if (span) { if (outer.length) outer[outer.length - 1].span = Number(span) || 1; continue; }
+    if (tag && tag !== 'mc:Choice' && whole.endsWith('/>')) continue; // empty: it never closes
+    if (tag === 'w:moveFrom') { moved = !close; continue; }
+    if (tag === 'w:rPrChange') { oldFormat = !close; continue; }
+    if (moved || oldFormat) continue;
     if (tag === 'mc:Fallback') fallback = !close && out.length > choiceFrom; // only if the newer copy gave something
     else if (fallback) continue;
     else if (tag === 'm:oMath') {
@@ -135,12 +204,19 @@ function officeText(xml: string): string {
       }
     } else if (mathFrom >= 0) continue;
     else if (tag) { if (!close) choiceFrom = out.length; }
-    else if (text) { out += unescapeXml(text); midLine = true; }
+    else if (whole.startsWith('<w:vertAlign') || whole.startsWith('<a:rPr')) superRun ||= /^<w:|\sbaseline="[1-9]/.test(whole);
+    else if (/^<(?:a|w):r[\s>]/.test(whole)) superRun = false;
+    else if (text || sym !== undefined) {
+      const s = sym === undefined ? unescapeXml(text).replace(/[\x02\x03]/g, '') : symbol(sym);
+      out += superRun ? `\x02${s}\x03` : s; midLine = true;
+    }
     else if (gap) { if (midLine) out += gap === 'br' ? '\n' : '\t'; }
     else if (text === undefined && midLine) { out += '\n'; midLine = false; }
-    if (out.length > MAX_EXTRACT_CHARS) break;
   }
+  while (outer.length) out = outer.pop()!.text + ' ' + out; // stopped, or cut off, inside a table
   if (mathFrom >= 0) out += '[equation]'; // never closed
+  out = out.replace(/\x03\x02/g, '').replace(/(\S?)\x02([^\x03]*)\x03(?=(\d?))/g, (_, before, s, digit) =>
+    before + (!before || /^(st|nd|rd|th|er|re|TM|SM|[®©™])?$/i.test(s.trim()) ? s : !digit && /^([-−+]?\w+[+\-−]?|[+\-−])$/.test(s) ? `^${s}` : `^(${s})`));
   return out.split('\n').map(p => p.trim()).filter(Boolean).join('\n');
 }
 
