@@ -1800,7 +1800,7 @@
       <header class="learn-top">
         <button class="learn-back" id="learnBackBtn" type="button">&larr; Back</button>
         <button class="learn-back" id="learnTopicsBtn" type="button">My topics</button>
-        <form class="learn-form" id="learnForm">
+        <form novalidate class="learn-form" id="learnForm">
           <input type="text" id="learnTopic" dir="auto" maxlength="200" placeholder="What do you want to learn?" autocomplete="off" />
           <select id="learnLanguage" aria-label="Language">
             <option value="English" selected>English</option>
@@ -1832,7 +1832,7 @@
         <div class="learn-topics" id="learnTopics"></div>
         <div id="learnTree"></div>
       </div>
-      <form class="learn-followup" id="learnFollowup" hidden>
+      <form novalidate class="learn-followup" id="learnFollowup" hidden>
         <input type="text" id="learnFollowupInput" dir="auto" placeholder="Ask anything else about this topic…" autocomplete="off" maxlength="600" aria-label="Ask a follow-up question" />
         <button type="submit" id="learnFollowupBtn">Ask</button>
         <button type="button" class="learn-top-btn" id="learnTopBtn" aria-label="Back to top" title="Back to top" hidden>&uarr;</button>
@@ -1853,7 +1853,7 @@
         <button type="button" id="learnSimplifyBtn">Simplify</button>
         <button type="button" id="learnVisualBtn">Show me</button>
       </div>
-      <form class="learn-ask" id="learnAskForm" hidden>
+      <form novalidate class="learn-ask" id="learnAskForm" hidden>
         <input type="text" id="learnAskInput" dir="auto" placeholder="Ask about the highlighted text…" autocomplete="off" maxlength="600" />
         <button type="submit">Ask</button>
       </form>

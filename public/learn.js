@@ -373,6 +373,20 @@
   // ── Uploaded material ───────────────────────────────────────────────────
   // Slides, a PDF or a photo, read once on the server and kept here as text. It is not part of
   // the saved tree: the explanations it produced are what's worth keeping, not the raw file.
+  // maxlength drops the end of a long paste without a word, and a pasted question's end is the question.
+  // The forms are novalidate: this only tells, it must not stop the submit button.
+  for (const el of [topicEl, askInput, followInput, document.getElementById("customTopic")]) {
+    el?.addEventListener("paste", (e) => {
+      const text = (e.clipboardData?.getData("text") || "").trim();
+      if (el.value.length - (el.selectionEnd - el.selectionStart) + text.length <= el.maxLength) return;
+      setTimeout(() => {   // after the paste has landed
+        el.setCustomValidity(`Only the first ${el.maxLength} characters fit. Check the end.`);
+        el.reportValidity();
+        setTimeout(() => el.setCustomValidity(""), 4000);
+      });
+    });
+  }
+
   const MAX_UPLOAD_MB = 8;
   let materialText = "";
   let uploads = 0;          // bumped when a file is dropped, so its late answer is too

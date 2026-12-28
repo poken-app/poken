@@ -312,6 +312,16 @@ const checks = {
       assert.ok(!p.el('learnTopic').value, 'not offered to ' + next);
     }
   },
+  'a paste too long for its box says so': async () => {
+    const { p } = await signedIn(), said = [];
+    const el = p.el('learnTopic'); el.value = 'ab'; el.selectionStart = el.selectionEnd = 2; el.maxLength = 200;
+    el.setCustomValidity = m => said.push(m); el.reportValidity = () => said.push('shown');
+    const paste = n => el.fire('paste', { clipboardData: { getData: () => 'x'.repeat(n) } });
+    paste(198); await wait(20); assert.equal(said.length, 0);
+    paste(199); await wait(20); assert.deepEqual(said, ['Only the first 200 characters fit. Check the end.', 'shown']);
+    const html = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+    assert.ok(html.match(/<form [^>]*>/g).every(f => f.includes('novalidate')), 'the button still works');
+  },
   'the open questions say there are none only once that is known': async () => {
     const { d, p } = await signedIn(); p.load('open-questions.js'); d.auth('A'); await wait();
     d.net.delay = () => 60; p.el('openQuestionsLink').fire('click'); await wait(20);
