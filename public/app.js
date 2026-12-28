@@ -223,7 +223,16 @@ function wsSend(payload) {
     handoverQueue.push(payload);
     // Full: drop the oldest audio, never a message.
     if (handoverQueue.reduce((sum, f) => sum + (f.byteLength || 0), 0) > HANDOVER_AUDIO_BYTES) handoverQueue.splice(handoverQueue.findIndex(f => f.byteLength), 1);
-  } else if (wsOpen()) { try { ws.send(payload); } catch (_) {} }
+  } else {
+    noteTyped(payload);
+    if (wsOpen()) { try { ws.send(payload); } catch (_) {} }
+  }
+}
+// Typed lines sent and not yet answered with typed_ok. One lost on the way (a drop, or a handover that was
+// already on its way here) goes again on the next connection.
+let unheard = [];
+function noteTyped(frame) {
+  if (typeof frame === "string" && frame.startsWith('{"type":"text_input"')) unheard.push(frame);
 }
 
 // The server takes messages up to 1 MB, so files go in pieces. A multiple of 4 keeps each one valid base64.
@@ -2821,6 +2830,7 @@ function disconnect(keepScreen = false) {
   clearSessionDocs();
   handoverInProgress = false;
   handoverQueue = [];
+  unheard = [];
   clearTimeout(stableTimer);
   stableTimer = null;
   resumeFailures = 0;
@@ -2931,7 +2941,7 @@ async function connect(opts = {}) {
     cameraEnabled = useCameraEl.checked;
     whiteboardEnabled = useWhiteboardEl.checked;
     screenEnabled = false; // screen share is only ever started mid-session
-    if (!resuming) handoverQueue = [];
+    if (!resuming) { handoverQueue = []; unheard = []; }
     handoverInProgress = resuming; // after a reload too, a failed attempt is retried and typing is queued
   }
 
@@ -3022,7 +3032,7 @@ async function connect(opts = {}) {
     if (Math.max(resumeFailures, shortSessions) >= RESUME_MAX_FAILURES) {
       lastError = lastError || (awaitingReflection ? "The connection was lost before your reflection was written." : "Could not reconnect to the session.");
       const held = [resumeToken, materialsContext, window.pokenSeedQuestion];
-      const typed = handoverQueue.filter(f => typeof f === "string" && f.includes('"type":"text_input"'));
+      const typed = [...unheard, ...handoverQueue].filter(f => typeof f === "string" && f.includes('"type":"text_input"'));
       disconnect();
       [resumeToken, materialsContext, window.pokenSeedQuestion] = held;
       storeSessionForResume(); // the setup screen offers to resume it
@@ -3075,9 +3085,9 @@ async function connect(opts = {}) {
         if (resuming) {
           if (oldWs) { oldWs.onclose = null; try { oldWs.close(); } catch (_) {} oldWs = null; }
           handoverInProgress = false;
-          const queued = handoverQueue;
+          const queued = [...unheard.splice(0), ...handoverQueue];
           handoverQueue = [];
-          for (const frame of queued) { try { sock.send(frame); } catch (_) {} }
+          for (const frame of queued) { noteTyped(frame); try { sock.send(frame); } catch (_) {} }
           if (queued.length) debugLog('info', `Flushed ${queued.length} frames buffered during handover`);
           // The new invocation starts with every media source OFF — resync it.
           try { sock.send(JSON.stringify({ type: "media_state", camera: cameraEnabled, whiteboard: whiteboardEnabled, screen: screenEnabled })); } catch (_) {}
@@ -3132,6 +3142,7 @@ async function connect(opts = {}) {
 
       // Handover / resume bookkeeping
       if (msg.type === "session_context") { materialsContext = msg.materialsContext || ""; }
+      if (msg.type === "typed_ok") unheard.shift();
       if (msg.type === "notice" && msg.message) {
         showProblem(msg.message);
         if (msg.refused) markNotSent(msg.refused);

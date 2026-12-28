@@ -1660,14 +1660,15 @@ function buildServer(): http.Server {
     const pendingLinks = new Set<string>();
     const typedEarly: string[] = []; // typed while the lesson was still being prepared: the page shows it as sent
     async function readLinks(urls: string[], skipped: string[] = []) {
-      const unread: string[] = [];
-      const long: string[] = [];
+      // Each notice goes as soon as it is known: a handover or a drop during a later fetch loses what is held back.
+      const tell = (message: string) => { if (message) sendJson({ type: 'notice', message }); };
+      tell(linkNotice([], [], skipped));
       for (const u of urls) {
         const note = allow(`link:${ip}`, 30) ? await fetchUrlContextNote(u) : null;
         pendingLinks.delete(u);
-        if (!note) { unread.push(clip(u, 60)); continue; }
+        if (!note) { tell(linkNotice([clip(u, 60)], [])); continue; }
         sendText(note.note);
-        if (note.cut) long.push(clip(u, 60));
+        if (note.cut) tell(linkNotice([], [clip(u, 60)]));
         // A later Gemini session without a resumption handle learns of the page only from here.
         // Only while it fits: a link must not push the teacher's own notes out.
         const more = materialsContext + '\n\n---\n' + note.note;
@@ -1676,8 +1677,6 @@ function buildServer(): http.Server {
           sendJson({ type: 'session_context', materialsContext });
         }
       }
-      const message = linkNotice(unread, long, skipped);
-      if (message) sendJson({ type: 'notice', message });
       if (urls.length) pushSessionState(); // the page's token must not have them fetched again
     }
 
@@ -2013,6 +2012,8 @@ function buildServer(): http.Server {
           if (typeof msg.text !== 'string' || !msg.text.trim()) return;
           if (allow(`typed:${id}`, TYPED_PER_MIN)) onTextInput(clip(msg.text.trim(), MAX_TEXT_INPUT_CHARS));
           else sendJson({ type: 'notice', message: 'That message was not sent. Wait a minute, then try again.', refused: clip(msg.text.trim(), MAX_TEXT_INPUT_CHARS) });
+          // After a handover has begun the next connection does not know this line, so the page sends it again.
+          if (!handoverStarted) sendJson({ type: 'typed_ok' });
           return;
         case 'set_persona': {
           // Mid-lesson persona switch, same mechanism as switchLanguage: a [SYSTEM] note, no reopen.

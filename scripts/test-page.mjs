@@ -494,6 +494,33 @@ const checks = {
     assert.match(p.el('sessionToast').textContent, /"blank\.txt" was not shared/);
     p.run('disconnect(true)');
   },
+  'a line typed as the server hands over, or lost in a drop, goes again; link notices do not wait': async () => {
+    for (const how of ['handover', 'drop']) {
+      const p = await lesson();
+      p.type('hi'); await until('token', () => p.run('!!resumeToken'));
+      const type = text => { p.el('chatInput').value = text; p.run('sendChatMessage()'); };
+      const n = live.length, sock = p.sockets[0];
+      if (how === 'drop') {
+        sock.send = () => {}; // on its way when the connection dies
+        type('lost in the drop'); sock.terminate();
+      } else {
+        const handle = sock.onmessage;
+        sock.onmessage = e => { // typed after the server built the token, before the page has it
+          if (String(e.data).includes('"session_handover"')) { cfg.refuse = null; type('lost in the handover'); }
+          return handle(e);
+        };
+        p.run('clearTimeout(stableTimer); stableTimer = null');
+        cfg.refuse = () => true; p.gem.socket.close(); // Gemini cannot be reopened, so the server hands over
+      }
+      await until(how, () => live.slice(n).some(e => JSON.stringify(e.got).includes('lost in the ' + how)));
+      p.run('disconnect(true)');
+    }
+    const p = await lesson();
+    p.type('see http://127.0.0.1/a http://127.0.0.1/b http://127.0.0.1/c');
+    await until('the notices', () => got(p, 'notice').length >= 3);
+    assert.match(got(p, 'notice')[0].message, /^Only two links/);
+    p.run('disconnect(true)');
+  },
   'a file the student had not read when the connection dropped is reported': async () => {
     const p = await lesson();
     p.type('hi'); await until('token', () => p.run('!!resumeToken'));

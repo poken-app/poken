@@ -1112,7 +1112,8 @@ const checks: [string, () => Promise<void>][] = [
   ['a link that cannot be read is reported to the teacher', async () => {
     const { c } = await lesson();
     c.send({ type: 'text_input', text: 'read http://10.0.0.1/notes and http://10.0.0.2/more' });
-    assert.match(await notice(c, 'the links'), /couldn't open.*10\.0\.0\.1.*10\.0\.0\.2/);
+    await until('both links', () => c.of('notice').length >= 2);
+    assert.match(c.of('notice').map((m: any) => m.message).join(' '), /couldn't open.*10\.0\.0\.1.*couldn't open.*10\.0\.0\.2/);
     c.ws.close();
   }],
 ];
