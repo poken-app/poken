@@ -141,7 +141,7 @@
     btn.textContent = "Opening…";
     try {
       const ok = await window.pokenLearnFromQuestion?.({
-        topicId: q.topicId, topicTitle: q.topicTitle, question: q.question,
+        topicId: q.topicId, topicTitle: q.topicTitle, question: q.question, language: q.language,
       });
       if (ok) { hide(); return; }
       btn.textContent = "No saved notes";

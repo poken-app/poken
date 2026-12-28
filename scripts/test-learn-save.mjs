@@ -228,6 +228,15 @@ const checks = {
     await p.learn('Vaccines'); await p.ctx.pokenLearnFromQuestion({ topicId: 'saved', question: 'Why do chlorophyll leaves absorb light?' }); await wait();
     assert.equal(asked, 1);
   },
+  'a question is explained in its own language': async () => {
+    const { p } = await signedIn(); const form = p.el('learnForm'); form.requestSubmit = () => form.fire('submit');
+    p.el('learnLanguage').value = 'English';
+    await p.ctx.pokenLearnFromQuestion({ topicTitle: 'الخلية', question: 'ما هي الخلية؟', language: 'Arabic' }); await wait();
+    assert.equal(p.el('learnLanguage').value, 'Arabic');
+    const q = await signedIn(); q.d.net.fail = (t, o) => o === 'insert';
+    await q.p.learn('Vaccines'); await q.p.ctx.pokenLearnFromQuestion({ topicTitle: 'الخلية', question: 'ما هي؟', language: 'Arabic' }); await wait();
+    assert.equal(q.p.el('learnLanguage').value, 'English'); // the unsaved English topic is still open
+  },
   'the question about unsaved work does not put the focus on leaving': async () => {
     const { d, p } = await signedIn(); d.net.fail = (t, o) => o === 'insert';
     let opts; p.ctx.pokenConfirm = async (o) => (opts = o, false);

@@ -1146,7 +1146,7 @@
   // Open Questions → Learn Mode, at the paragraph most likely to answer the question.
   // Unlike a reflection concept, the tree usually is not loaded yet: an open question carries a
   // saved topic id, so open that topic first and then search all of its explanations.
-  window.pokenLearnFromQuestion = async ({ topicId: tid, topicTitle, question } = {}) => {
+  window.pokenLearnFromQuestion = async ({ topicId: tid, topicTitle, question, language } = {}) => {
     show();
     clearHighlight();
     const q = String(question || "").trim();
@@ -1173,6 +1173,7 @@
     if (!t) return false;
     topicEl.value = t;
     if (hasUnsavedWork()) { topicEl.focus(); return true; }
+    if (language) langEl.value = language;   // not before: the tree still on screen has its own
     form.requestSubmit();
     return true;
   };
