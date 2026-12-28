@@ -1303,7 +1303,7 @@ function selectWbTool(tool) {
 // Picking a colour while erasing or panning means the user wants to draw.
 function selectWbColor(color, swatch, customBorder) {
   currentColor = color;
-  wbSwatches.forEach(s => s.classList.toggle("active", s === swatch));
+  wbSwatches.forEach(s => { s.classList.toggle("active", s === swatch); s.setAttribute("aria-pressed", s === swatch); });
   if (wbCustomWrap) wbCustomWrap.style.borderColor = customBorder;
   if (currentTool === "eraser" || currentTool === "pan") selectWbTool("pen");
 }
@@ -1319,6 +1319,7 @@ wbToolBtns.forEach(btn => {
 
 wbSwatches.forEach(swatch => {
   keyboardButton(swatch);
+  swatch.setAttribute("aria-pressed", swatch.classList.contains("active"));
   swatch.addEventListener("click", () => selectWbColor(swatch.dataset.color, swatch, "transparent"));
 });
 
@@ -1630,6 +1631,8 @@ function setupDocViewer() {
   if (!docViewer) return;
   makeDraggable(docViewer, docViewerBar);
   docViewerClose?.addEventListener("click", closeDocViewer);
+  // An open confirm question takes Escape first (it stops the event before it gets here).
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && !docViewer.hidden) closeDocViewer(); });
   viewMaterialBtn?.addEventListener("click", () => {
     if (!sessionDocs.length) return;
     if (!docViewer.hidden) closeDocViewer();
@@ -1669,6 +1672,7 @@ function applyPanelWidth(panel, resizer, toggleBtn, collapsed, width, collapsedL
   panel.style.width = collapsed ? "0" : `${width}px`;
   panel.style.minWidth = collapsed ? "0" : `${MIN_PANEL_WIDTH}px`;
   panel.classList.toggle("collapsed", collapsed);
+  panel.inert = collapsed;   // or Tab still walks through what cannot be seen
   if (resizer) resizer.classList.toggle("hidden", collapsed);
   if (toggleBtn) toggleBtn.textContent = collapsed ? collapsedLabel : openLabel;
 }
@@ -2475,6 +2479,7 @@ window.pokenConfirm = function pokenConfirm({ title = "Are you sure?", body = ""
     } catch (e) { console.warn("[Poken] confirm setup failed:", e); }
 
     let done = false;
+    const behind = [];
     const finish = (result) => {
       if (done) return;
       done = true;
@@ -2483,6 +2488,7 @@ window.pokenConfirm = function pokenConfirm({ title = "Are you sure?", body = ""
       cancelBtn.removeEventListener("click", onCancel);
       root.removeEventListener("click", onBackdrop);
       document.removeEventListener("keydown", onKey, true);
+      behind.forEach(el => el.inert = false);
       root.classList.remove("visible");
       if (previous && typeof previous.focus === "function" && document.contains(previous)) {
         try { previous.focus(); } catch (_) { /* ignore */ }
@@ -2500,6 +2506,9 @@ window.pokenConfirm = function pokenConfirm({ title = "Are you sure?", body = ""
     root.addEventListener("click", onBackdrop);
     document.addEventListener("keydown", onKey, true);
     root.classList.add("visible");
+    // Tab stays in the question. "Are you still there?" can arrive over it, so it stays usable.
+    behind.push(...[...document.body.children].filter(el => el !== root && el.id !== "timeoutModal" && !el.inert));
+    behind.forEach(el => el.inert = true);
     // focusCancel: for a question that can arrive while Enter is still being pressed.
     try { (focusCancel ? cancelBtn : okBtn).focus(); } catch (_) { /* ignore */ }
   });

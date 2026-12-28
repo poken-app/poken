@@ -2214,10 +2214,10 @@
   </div>
 
   <!-- Idle timeout modal -->
-  <div id="timeoutModal" aria-live="polite" role="dialog" aria-labelledby="timeoutModalTitle">
+  <div id="timeoutModal" role="alertdialog" aria-labelledby="timeoutModalTitle" aria-describedby="timeoutModalText">
     <div class="timeout-modal-inner">
       <h3 id="timeoutModalTitle">Are you still there?</h3>
-      <p>Session closing in <span id="timeoutCountdown">30</span> seconds.</p>
+      <p id="timeoutModalText">Session closing in <span id="timeoutCountdown">30</span> seconds.</p>
       <button type="button" id="timeoutStayBtn">I'm here</button>
     </div>
   </div>

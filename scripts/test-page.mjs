@@ -851,6 +851,26 @@ const checks = {
     assert.ok(live.length - from < 20, `${live.length - from} Gemini sessions`);
     p.run('clearTimeout(setupTimer)');
   },
+  'keyboard: a confirm question keeps Tab to itself, hidden things take no focus, Escape closes the viewer': async () => {
+    const p = page(port), behind = p.el('session-screen'), idle = p.el('timeoutModal');
+    p.ctx.document.body.children.push(behind, idle, p.el('pokenConfirm'));
+    const answer = p.ctx.pokenConfirm();
+    assert.deepEqual([behind.inert, !!idle.inert, !!p.el('pokenConfirm').inert], [true, false, false]);
+    await p.el('pokenConfirmCancel').click(); await answer;
+    assert.equal(behind.inert, false, 'the page works again');
+    p.run("applyPanelWidth(document.getElementById('transcriptPanel'), null, null, true, 300)");
+    assert.equal(p.el('transcriptPanel').inert, true);
+    p.el('docViewer').hidden = false;
+    // one at a time: another keydown listener starts a tone, and the stub has no audio
+    for (const f of p.ctx.document.listeners.keydown) try { f({ key: 'Escape', preventDefault() {}, stopPropagation() {} }); } catch {}
+    assert.equal(p.el('docViewer').hidden, true);
+    const said = {};
+    p.ctx.swatch = { classList: { toggle() {} }, setAttribute: (k, v) => { said[k] = v; } };
+    p.run("wbSwatches.push(swatch); selectWbColor('#000', swatch, 'transparent')");
+    assert.equal(said['aria-pressed'], true);
+    const modal = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8').match(/<div id="timeoutModal"[^>]*>/)[0];
+    assert.ok(!modal.includes('aria-live'), 'the countdown is not read out every second');
+  },
 };
 
 let failed = 0;
