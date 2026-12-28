@@ -88,7 +88,8 @@ const LIVE_CONNECT_TIMEOUT_MS      = 15_000;
 const MB = 1024 * 1024;
 const MAX_SOCKETS          = 60;       // per instance; keep below Cloud Run's 80 requests per instance
 const MAX_SOCKETS_PER_IP   = 40;       // a classroom can share one address, and a reconnect briefly holds two
-const START_DEADLINE_MS    = 5 * 60_000; // connect → ready_to_start; long enough to send 30 MB at 1 Mbps
+const START_DEADLINE_MS    = 5 * 60_000; // connect → ready_to_start; and again after each file piece
+const START_LIMIT_MS       = 30 * 60_000; // however slowly the files arrive; 30 MB takes 13 minutes at 400 kbit/s
 // Bigger closes the connection (1009). ws holds an unfinished message in memory, and JSON.parse can need
 // 20x the size of hostile input, so this stays small and files arrive in pieces (public/app.js, sendFile).
 const MAX_FRAME_BYTES      = 1 * MB;
@@ -1901,6 +1902,8 @@ function buildServer(): http.Server {
           return;
         }
         if (parsed.type === 'material_file') {
+          // A slow upload is not an idle connection. Only a full-sized piece counts.
+          if (!startRequested && data.length >= 100_000 && Date.now() - connectedAt < START_LIMIT_MS) startDeadline.refresh();
           const file = takeFilePiece(parsed, startRequested ? 'The lesson is still starting. Share that file again in a moment.' : '');
           if (file && 'refused' in file) notices.push(file.refused);
           else if (file) pendingMaterialFiles.push(file);

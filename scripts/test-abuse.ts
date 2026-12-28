@@ -577,6 +577,13 @@ const checks: [string, () => Promise<void>][] = [
       await until('the idle one is closed', () => idle.code === 1008);
       assert.equal(c.code, undefined);
       c.ws.close();
+      const slow = await connect(); // each full piece of a file starts the wait again
+      for (let i = 0; i < 5; i++) {
+        slow.ws.send(JSON.stringify({ type: 'material_file', name: 'a.txt', base64: 'A'.repeat(140_000), last: false }));
+        await new Promise(r => real(r, 150));
+      }
+      assert.equal(slow.code, undefined);
+      await until('it is closed once the pieces stop', () => slow.code === 1008);
     } finally { globalThis.setTimeout = real; }
   }],
   ['the student is told of a new persona, and what is switched on', async () => {

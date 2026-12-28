@@ -2996,7 +2996,7 @@ async function connect(opts = {}) {
     } else if (sessionReady && resumeToken) {
       if (awaitingReflection) handoverQueue.push(REQUEST_REFLECTION); // the one sent went with this connection
     } else {
-      if (awaitingReflection) lastError = lastError || "The connection was lost before your reflection was written.";
+      lastError = lastError || (awaitingReflection ? "The connection was lost before your reflection was written." : "The connection to your student was lost. Please start again.");
       disconnect();
       return;
     }

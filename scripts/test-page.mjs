@@ -220,6 +220,14 @@ const checks = {
     await until('ready', () => !p.run('handoverInProgress'));
     p.run('disconnect(true)');
   },
+  'a connection lost before the lesson is ready says so': async () => {
+    const p = await lesson();
+    p.run("sessionReady = false; resumeToken = null");
+    p.sockets[0].terminate();
+    await until('the reason', () => p.run('lastError'), 2_000);
+    assert.match(p.run('lastError'), /connection/);
+    p.run('clearTimeout(setupTimer)');
+  },
   'when the server stays away, the page says so and offers to resume': async () => {
     const p = await lesson();
     p.type('kept'); await until('token', () => p.run('!!resumeToken'));
