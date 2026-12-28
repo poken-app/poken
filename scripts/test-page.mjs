@@ -528,8 +528,9 @@ const checks = {
   '"Get started" opens the setup once, and not over another screen': async () => {
     const p = page(port); let opened = 0;
     p.ctx.opened = () => opened++; p.run('startSetupHardware = () => opened(); AmbientVisualizer = class { start() {} }');
+    p.el('setupError').hidden = false;   // from a lesson that did not start
     p.el('getStartedBtn').fire('click'); p.el('getStartedBtn').fire('click'); await wait(350);
-    assert.equal(opened, 1);
+    assert.equal(opened, 1); assert.equal(p.el('setupError').hidden, true);
     p.run('clearInterval(proTipInterval)'); p.el('setup-screen').style.display = 'none'; p.el('landing-screen').style.display = 'flex';
     p.el('getStartedBtn').fire('click'); p.el('landing-screen').style.display = 'none'; await wait(350);   // Learn opened
     assert.equal(p.el('setup-screen').style.display, 'none');
@@ -719,6 +720,7 @@ const checks = {
     pick(); assert.equal(b.el('learnGoBtn').disabled, true);
     answers[0]({ ok: false, status: 502, json: async () => ({}) }); await wait(10);
     assert.equal(b.el('learnGoBtn').disabled, false);
+    assert.equal(b.el('learnUploadText').textContent, 'The server had a problem. Try again.');
     pick(); await wait(80);
     assert.equal(b.el('learnGoBtn').disabled, true);
     answers[1]({ ok: true, json: async () => ({ text: 'read' }) }); await wait(10);

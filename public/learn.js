@@ -381,6 +381,9 @@
     });
   }
 
+  // For an error page with no sentence of its own. 40 characters at most: the Upload label cuts there.
+  const httpSaid = (status) => status >= 400 && status < 500 ? `That didn't work (error ${status}). Try again.` : "The server had a problem. Try again.";
+
   const MAX_UPLOAD_MB = 8;
   let materialText = "";
   let uploads = 0;          // bumped when a file is dropped, so its late answer is too
@@ -471,7 +474,7 @@
         signal: AbortSignal.timeout?.(180_000),   // Learn waits for this, so a stalled upload has to end
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.text) throw new Error(data.error || `HTTP ${res.status}`);
+      if (!res.ok || !data.text) throw new Error(data.error || httpSaid(res.status));
       if (mine !== uploads) return;
       materialText = data.text;
       revokeMaterialUrl();
@@ -916,7 +919,7 @@
         // deeper stays anchored to the learner's own slides rather than drifting to the topic.
         body: JSON.stringify(materialText ? { ...body, material: materialText } : body),
       });
-      if (!res.ok || !res.body) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
+      if (!res.ok || !res.body) throw new Error((await res.json().catch(() => ({}))).error || httpSaid(res.status));
       const reader = res.body.getReader();
       const dec = new TextDecoder();
       let buf = "", finished = false;
@@ -1071,7 +1074,7 @@
         body: JSON.stringify(body),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.base64) throw new Error(data.error || `HTTP ${res.status}`);
+      if (!res.ok || !data.base64) throw new Error(data.error || httpSaid(res.status));
       showFigure(node, `data:${data.mimeType};base64,${data.base64}`, `Diagram: ${body.selection}`);
       // Save the picture too, so it's there when the tree is reopened. Signed out, the bytes
       // stay on the node so saveAll() can upload them after sign-in.
@@ -1417,6 +1420,11 @@
     });
     h.append(hText, clearAll);
     topicsEl.append(h);
+    if (list.length >= 50) {   // learn-store lists no more, and the older ones are not gone
+      const note = document.createElement("small");
+      note.textContent = "Only your 50 newest topics are listed.";
+      topicsEl.append(note);
+    }
     for (const t of list) {
       const row = document.createElement("div");
       row.className = "learn-topic";

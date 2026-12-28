@@ -611,6 +611,7 @@ getStartedBtn.addEventListener("click", () => {
     landingScreen.classList.remove("fade-out");
     if (landingScreen.style.display === "none") return;   // a double click, or another screen was opened meanwhile
     landingScreen.style.display = "none";
+    setupError.hidden = true;
     setupScreen.style.display = "block";
     setupScreen.classList.add("fade-in");
     setTimeout(() => setupScreen.classList.remove("fade-in"), 300);
