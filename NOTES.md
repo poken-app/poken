@@ -366,7 +366,7 @@ future model swap goes quiet:
 - Anything sent during a lesson goes through `wsSend()`. A new socket is open before the server can use it, so
   `ws.send` there loses the message. `session_ready` marks the moment it can.
 - Reading files takes turns (`takeTurn()`): 30 people sharing a 3 MB photo at once peaked at 350 MB locally.
-- The timed handover waits for a pause (at most 20 s), then puts words still being processed in the token. The
+- The timed handover waits until nobody is speaking and no answer is owed (at most 20 s), then puts words still being processed in the token. The
   token is all the next connection knows.
 - `--max-old-space-size` does not count buffers, so the PDF helper watches its own memory. Real PDFs peaked at
   100 to 146 MB; it stops at 250 MB and the file goes to Gemini vision instead.
@@ -415,7 +415,7 @@ future model swap goes quiet:
 - A problem message stays on screen at least 8 s.
 - A slow upload may take up to 30 minutes, as long as pieces keep arriving.
 - Start waits for a file that is still being read (up to 2 minutes; iCloud fetches it then).
-- On `goAway`, a reply on its way gets up to 8 s to finish before Gemini is swapped.
+- On `goAway` (at most 8 s) and at the hourly handover (at most 20 s), the sentence being spoken and its answer finish before the session is swapped.
 - Words that arrive just after a line closed go on that line.
 - A resumed lesson keeps the open question it was started to answer.
 
