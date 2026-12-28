@@ -139,6 +139,14 @@ const checks = {
     await until('reflection', () => got(p, 'reflection').length);
     for (const w of ['node-1', 'seededAnswered', 'LASTWORDS']) assert.ok(reflectionPrompt('resumekeeps').includes(w), w);
   },
+  'M mutes, but not with Cmd or Ctrl held or in a dropdown': async () => {
+    const b = browser(); b.load('app.js'); b.el('session-screen').style.display = 'flex'; b.run('_startupPlayed = true'); // the first key press plays a sound
+    const press = e => b.ctx.document.fire('keydown', { key: 'm', target: { tagName: 'BODY' }, ...e });
+    await press({ metaKey: true }); await press({ ctrlKey: true }); await press({ target: { tagName: 'SELECT' } });
+    assert.equal(b.run('micMuted'), false);
+    await press({});
+    assert.equal(b.run('micMuted'), true);
+  },
   'muting right after a sentence still finishes the turn': async () => {
     const p = await lesson();
     p.run('beginTeacherTurn(); wsSend(new Int16Array(2048).buffer)');
@@ -244,6 +252,16 @@ const checks = {
     assert.ok(sent.findLastIndex(m => m.type === 'speech_end') > sent.lastIndexOf('binary'));
     p.run('disconnect(true)');
   },
+  'Enter that only picks a word in an input method sends nothing': async () => {
+    const b = browser(); b.load('app.js');
+    b.run('var sends = 0; wsOpen = () => true; wsSend = () => sends++');
+    b.el('chatInput').value = 'ni hao';
+    await b.el('chatInput').fire('keydown', { key: 'Enter', isComposing: true });
+    await b.el('chatInput').fire('keydown', { key: 'Enter', keyCode: 229 });
+    assert.equal(b.run('sends'), 0);
+    await b.el('chatInput').fire('keydown', { key: 'Enter' });
+    assert.equal(b.run('sends'), 1);
+  },
   'a typed message brings a picture of the open board, and of nothing else': async () => {
     const p = await lesson();
     p.el('whiteboardCanvas').width = 800; // the canvas keeps its size, and an old drawing, while the board is closed
@@ -291,6 +309,13 @@ const checks = {
     assert.match(JSON.stringify(live[n].got), /SWAPFILE/);
     p.run('disconnect(true)');
   },
+  'starting the landing animation twice leaves nothing running after stop': async () => {
+    const frames = new Set(); let n = 0;
+    const b = browser({ requestAnimationFrame: () => (frames.add(++n), n), cancelAnimationFrame: i => frames.delete(i) });
+    b.load('app.js'); b.el('ambientCanvas').parentElement = b.el('p');
+    b.run('var v = new AmbientVisualizer("ambientCanvas"); v.start(); v.start(); v.stop()');
+    assert.equal(frames.size, 0);
+  },
   'a late live cleanup does not replace the final one': async () => {
     const b = browser(), replies = [];
     b.load('app.js');
@@ -298,6 +323,13 @@ const checks = {
     b.run('var e = { id: 1, speaker: "You", rawText: "the cat sat", textEl: document.createElement("p") }; refineLiveTranscript(e); e.rawText = "the cat sat and left"; cleanupEntry(e)');
     replies[1]('The cat sat and left.'); await wait(10); replies[0]('The cat sat.'); await wait(10);
     assert.equal(b.run('e.textEl.textContent'), 'The cat sat and left.');
+  },
+  'lesson text takes its direction from the words in it': async () => {
+    const b = browser(); b.load('app.js');
+    assert.equal(b.run('addTranscriptEntry("Student", "student").textEl.dir'), 'auto');
+    b.run('addCoachingTip("x")');
+    assert.equal(b.el('coachingBody').children.at(-1).dir, 'auto');
+    assert.match(fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8'), /id="chatInput" dir="auto"/);
   },
   'Learn: broken explanations are not kept, other topics are not marked, and signing out mid-answer does not freeze it': async () => {
     const b = browser(), c = b.ctx, streams = [], saved = [], made = [];
@@ -356,6 +388,33 @@ const checks = {
     assert.equal(p.sockets[0].sent.filter(m => m.name === 'notes.txt').length, 3);
     p.run('disconnect(true)');
   },
+  'a mic or camera that is unplugged is replaced or shown as off': async () => {
+    const tracks = []; let refuse = false;
+    const device = () => { const on = {}; return { stopped: false, stop() { this.stopped = true; }, addEventListener: (t, f) => { on[t] = f; }, unplug: () => on.ended() }; };
+    const p = await lesson(p => {
+      p.el('useCamera').checked = true;
+      p.ctx.navigator.mediaDevices.getUserMedia = async c => {
+        if (refuse) throw new Error('no device');
+        tracks.push({ cam: c.video ? device() : null, mic: device() });
+        const { cam, mic } = tracks.at(-1);
+        return streamOf(cam ? [cam] : [], [mic]);
+      };
+    });
+    await until('mic', () => p.run('!!micProcessor'));
+    tracks[0].mic.unplug(); await wait(20);
+    assert.equal(tracks.length, 2, 'another mic is opened');
+    assert.ok(p.run('!!micProcessor'));
+    refuse = true; tracks[1].mic.unplug(); await wait(20);
+    assert.equal(p.el('micLabel').textContent, 'mic off');
+    assert.match(p.el('statusText').textContent, /No microphone/);
+    refuse = false; await p.el('muteBtn').click(); await wait(20);
+    assert.equal(p.run('micMuted'), false);
+    assert.ok(p.run('!!micProcessor'), 'Mute retries');
+    tracks[0].cam.unplug();
+    assert.equal(p.run('cameraEnabled'), false);
+    assert.equal(p.sockets[0].sent.at(-1).camera, false);
+    p.run('disconnect(true)');
+  },
   'leaving switches off a camera or mic that arrives late': async () => {
     const b = browser(); let grant; const tracks = [];
     b.ctx.navigator.mediaDevices.getUserMedia = () => new Promise(res => { grant = () => { const t = track(); tracks.push(t); res(streamOf([t], [t])); }; });
@@ -381,6 +440,15 @@ const checks = {
     assert.ok(cam.stopped); assert.ok(!mic.stopped, 'the mic must survive');
     b.run('disconnect(true)');
     assert.ok(mic.stopped);
+  },
+  'without a mic the student\'s turn does not ask you to speak, and frames still run': async () => {
+    const p = await lesson(p => { p.ctx.navigator.mediaDevices.getUserMedia = async () => { throw new Error('Permission denied'); }; });
+    await wait(50);
+    p.gem.say({ outputTranscription: { text: 'hi' } }); p.gem.say({ turnComplete: true });
+    await until('the turn to end', () => got(p, 'turn_complete').length); await wait(20);
+    assert.match(p.el('statusText').textContent, /type/);
+    assert.ok(p.run('frameInterval'));
+    p.run('disconnect(true)');
   },
   'a reflection that failed does not claim mastery': async () => {
     const p = await lesson(); let marked = 0;

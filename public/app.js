@@ -121,6 +121,7 @@ class AmbientVisualizer {
   }
 
   start() {
+    this.stop(); // a double click starts twice, and only the newest loop could be stopped
     this.initWaves();
     this.time = 0;
     this.resize();
@@ -949,6 +950,7 @@ function addTranscriptEntry(speaker, type) {
 
   const txt = document.createElement("div");
   txt.className = "t-text";
+  txt.dir = "auto"; // Arabic reads right to left
 
   div.appendChild(sp);
   div.appendChild(txt);
@@ -1088,6 +1090,7 @@ function addCoachingTip(tipText) {
 
   const div = document.createElement("div");
   div.className = "coaching-tip active";
+  div.dir = "auto";
   div.innerHTML = escapeHtml(tipText).replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>");
   coachingBody.appendChild(div);
   coachingBody.scrollTop = coachingBody.scrollHeight;
@@ -1379,6 +1382,14 @@ async function startCamera(withAudio = false) {
   }));
   stopCamera(); // switched off and on while the browser was asking: keep one
   cameraStream = stream;
+  stream.getVideoTracks()[0]?.addEventListener("ended", () => { // unplugged, or permission taken back
+    if (cameraStream !== stream) return;
+    cameraEnabled = false;
+    stopCamera();
+    updateMediaLayout();
+    sendMediaState({ camera: false });
+    setStatus("Camera disconnected.", "error");
+  });
   cameraFeed.srcObject = cameraStream;
   cameraPipFeed.srcObject = cameraStream;
   await cameraFeed.play().catch(() => {});
@@ -2145,9 +2156,37 @@ async function startMic(existingStream = null) {
   const audioTracks = (micStream || existingStream)?.getAudioTracks?.();
   if (audioTracks?.length) {
     const track = audioTracks[0];
-    const updateMicUI = () => setMicActive(!micMuted && track.enabled);
-    track.addEventListener("enabled", updateMicUI);
     track.addEventListener("mute", () => setMicActive(false));
+    track.addEventListener("unmute", () => setMicActive(!micMuted));
+    // Unplugged, or permission taken back (stopping a track ourselves does not fire this).
+    track.addEventListener("ended", () => {
+      if (!micStream?.getAudioTracks().includes(track)) return;
+      if (vadInSpeech) endTeacherTurn(); // or the server waits for the rest of the sentence
+      closeMic();
+      resetSpeechDetection();
+      setMicActive(false);
+      reopenMic(); // another mic, such as the laptop's own, can take over
+    });
+  }
+}
+
+function closeMic() {
+  if (micProcessor) { try { micProcessor.disconnect(); } catch (_) {} micProcessor = null; }
+  if (micStream) { micStream.getAudioTracks().forEach(t => t.stop()); micStream = null; }
+  if (micContext) { try { micContext.close(); } catch (_) {} micContext = null; }
+}
+
+/** Open the mic mid-lesson: the old one went away, or it was refused and the teacher is trying again. */
+async function reopenMic() {
+  if (mediaStarting === mediaGeneration) return;
+  const generation = mediaStarting = mediaGeneration;
+  try {
+    await startMic();
+    if (generation === mediaGeneration) setStatus(micMuted ? "Microphone ready. You are still muted." : "Microphone on \u2014 keep going.", "connected");
+  } catch (e) {
+    if (!(e instanceof LeftScreen)) setStatus("No microphone: type instead, or press Mute to try again.", "error");
+  } finally {
+    if (mediaStarting === generation) mediaStarting = -1;
   }
 }
 
@@ -2532,6 +2571,7 @@ function showReflection(data) {
   if (backBtn) backBtn.textContent = L("backToLearning", "Back to learning");
   changeTopicBtn.textContent = L("changeTopic", "Change topic");
 
+  reflectionSummary.dir = "auto";
   reflectionSummary.textContent = data.summary || "";
   setText("reflectionPokeyLine", data.failed ? "Can we go over that again?" : pokeyReflectionLine((data.gaps || []).length, L));
   setText("reflectionRecapTopic", sessionTopic || "—");
@@ -2548,6 +2588,7 @@ function showReflection(data) {
     (data.keyVocabulary || []).forEach(term => {
       const span = document.createElement("span");
       span.className = "rcard-vocab-tag";
+      span.dir = "auto";
       span.textContent = String(term);
       vocabEl.appendChild(span);
     });
@@ -2565,6 +2606,7 @@ function showReflection(data) {
     topicsEl.replaceChildren();
     (data.topicsCovered || []).forEach(text => {
       const li = document.createElement("li");
+      li.dir = "auto";
       li.textContent = String(text);
       topicsEl.appendChild(li);
     });
@@ -2592,6 +2634,7 @@ function showReflection(data) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "rcard-gap-btn";
+      btn.dir = "auto";
       btn.innerHTML =
         `<span class="rcard-gap-text">${wrapBold(raw)}</span>` +
         `<span class="rcard-gap-cta">${escapeHtml(labels.revisitCta || "Learn this")} &rarr;</span>`;
@@ -2656,10 +2699,8 @@ function disconnect(keepScreen = false) {
   resumeToken = null;
   materialsContext = "";
   clearStoredSession();
-  if (micProcessor) { try { micProcessor.disconnect(); } catch (_) {} micProcessor = null; }
   cameraStream?.getTracks().forEach(t => t.stop());
-  if (micStream) { micStream.getAudioTracks().forEach(t => t.stop()); micStream = null; }
-  if (micContext) { try { micContext.close(); } catch (_) {} micContext = null; }
+  closeMic();
   stopCamera();
   stopScreenShare();
   screenEnabled = false;
@@ -2913,7 +2954,11 @@ async function connect(opts = {}) {
             try {
               const stream = cameraEnabled ? await startCamera(true) : null;
               if (!cameraEnabled) stopCamera(); // switched off while the browser was asking
-              if (generation === mediaGeneration) await startMic(stream);
+              // No mic is not the end of the lesson: the board, the frames and typing still work.
+              if (generation === mediaGeneration) await startMic(stream).catch(e => {
+                if (e instanceof LeftScreen) throw e;
+                setStatus("Mic failed: " + e.message, "error");
+              });
               if (generation !== mediaGeneration) return; // the teacher has left
               if (whiteboardEnabled) {
                 initWhiteboard();
@@ -3052,7 +3097,8 @@ async function connect(opts = {}) {
         }
         audioChunksReceived = 0;
         setOrbState("listening");
-        setStatus("Your turn \u2014 speak and pause when done.", "connected");
+        setStatus(micProcessor || mediaStarting === mediaGeneration ? "Your turn \u2014 speak and pause when done."
+          : "Your turn \u2014 the mic is off, so type your answer below.", "connected");
       }
 
       // Emotion
@@ -3113,12 +3159,15 @@ function sendMediaState(state) {
 }
 
 muteBtn.addEventListener("click", () => {
-  micMuted = !micMuted;
+  // In a lesson with no mic there is nothing to mute: the button tries to open one.
+  const retry = sessionReady && !vadInSpeech && !micProcessor && (wsOpen() || handoverInProgress) && mediaStarting !== mediaGeneration;
+  micMuted = retry ? false : !micMuted;
   muteBtn.innerHTML = micMuted
     ? '<span class="icon">&#x1F507;</span> Unmute'
     : '<span class="icon">&#x1F3A4;</span> Mute';
   muteBtn.classList.toggle("muted", micMuted);
-  if (micMuted) {
+  if (retry) reopenMic();
+  else if (micMuted) {
     if (vadInSpeech) endTeacherTurn(); // or the server waits for the rest of the sentence
     setMicActive(false);
     vadInSpeech = false;
@@ -3204,11 +3253,12 @@ function sendChatMessage() {
 }
 
 chatSendBtn.addEventListener("click", sendChatMessage);
-chatInput.addEventListener("keydown", e => { if (e.key === "Enter") sendChatMessage(); });
+chatInput.addEventListener("keydown", e => { if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) sendChatMessage(); }); // an input method's Enter only picks a word
 
 // Keyboard shortcuts (when not typing)
 document.addEventListener("keydown", e => {
-  if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return; // Cmd+M minimises the window
+  if (["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName)) return;
   if (sessionScreen.style.display !== "flex") return;
   if (e.key === "m" || e.key === "M") { muteBtn.click(); e.preventDefault(); }
 });
