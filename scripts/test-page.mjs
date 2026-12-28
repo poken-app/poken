@@ -628,6 +628,10 @@ const checks = {
     b.run('renderAccountControls(null)'); await made[0].fire('click'); await wait(5);
     assert.ok(warns(), 'and still is after a failed sign-in');
     assert.equal(c.sessionStorage.getItem('poken_learn_stash'), null);
+    await b.el('learnBackBtn').fire('click'); await b.el('learnFirstBtn').fire('click');
+    assert.ok(warns(), 'signed out, the front page and back does not wipe it');
+    on.pagehide(); // the message says to reload the page
+    assert.match(c.sessionStorage.getItem('poken_learn_stash'), /Cells are small/);
   },
   'setup tips keep rotating after a lesson': async () => {
     const b = browser(); b.load('app.js'); b.el('ambientCanvas').parentElement = b.el('p');

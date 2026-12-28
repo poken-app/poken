@@ -1491,7 +1491,8 @@
   }
 
   // Any sign-in anywhere may navigate away, so the tree has to be stashed first.
-  window.pokenStashForSignIn = () => { stashTree(); leavingForSignIn = true; };
+  let askedToSignIn = false;
+  window.pokenStashForSignIn = () => { stashTree(); leavingForSignIn = askedToSignIn = true; };
   // Didn't leave after all: the tree is still on screen, and closing the tab must warn again.
   window.pokenStayedAtSignIn = () => { leavingForSignIn = false; takeStash(); };
 
@@ -1516,6 +1517,9 @@
 
   // Back from Google's page without signing in, restored as it was: warn about leaving again.
   window.addEventListener("pageshow", (e) => { if (e.persisted) { leavingForSignIn = false; takeStash(); } });
+
+  // Stash again on the way out: a slow sign-in leaves later than the click, and the failure message says to reload.
+  window.addEventListener("pagehide", () => { if (askedToSignIn && !user) stashTree(); });
 
   window.pokenScreens?.register("learn", () => show());
 
@@ -1594,12 +1598,12 @@
 
   // Opening Learn from the landing page always lands on the topics list, never back inside
   // whatever tree happened to still be in memory: the tab is a place to choose from, not a
-  // resume button. (Unsaved work is already flagged by the save banner.)
+  // resume button. Signed out there is no list, and what is on screen is the only copy, so it stays.
   learnFirst.addEventListener("click", () => { toTopicsList(); show(); });
   backBtn.addEventListener("click", () => { hide(); landing.style.display = "flex"; });
   // Leave the current tree (it's saved) and pick another.
   function toTopicsList() {
-    if (streamingCount) return;
+    if (streamingCount || (!user && hasUnsavedWork())) return;   // signed out, this screen is the only copy
     if (atRisk()) mayDrop().then(ok => { if (ok && !streamingCount) clearToList(); });
     else clearToList();
   }
