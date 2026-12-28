@@ -3,7 +3,7 @@
 // (server.ts throws at import unless GEMINI_API_KEY is non-empty; no network calls are made,
 //  so any placeholder value in .env is enough to run these.)
 import assert from 'node:assert/strict';
-import { detectLanguageSwitchRequest, dominantScript, cleanupLooksBroken, joinChunk, enforceTranscriptLanguage, transcriptChunk, silencePcmBase64 } from '../api/server.js';
+import { detectLanguageSwitchRequest, dominantScript, cleanupLooksBroken, joinChunk, speaksLatin, enforceTranscriptLanguage, transcriptChunk, silencePcmBase64 } from '../api/server.js';
 // api/server.ts logs uncaught errors and carries on; here a failed assertion has to fail the run.
 process.removeAllListeners('uncaughtException').removeAllListeners('unhandledRejection');
 
@@ -48,6 +48,9 @@ assert.equal(dominantScript('光合作用是植物制造养分的过程'), 'Han'
 assert.equal(dominantScript('the water cycle'), 'Latin');
 assert.equal(dominantScript('ok'), null);
 assert.equal(dominantScript('光合作用是 water cycle'), null); // mixed, no 70% majority
+// one English term, however long, is not a switch; a sentence is
+for (const text of ['我们今天讲 photosynthesis', '这个叫做 mitochondria', 'نشرح photosynthesis', 'DNA replication 是']) assert.equal(speaksLatin(text), false, text);
+for (const text of ['So the light reaction happens', "Newton's second law says force", 'ok, now we switch over']) assert.equal(speaksLatin(text), true, text);
 // cleanup guard
 const prompt = 'Raw speech-to-text (may have missing spaces). Task: produce a transcript … Transcription: Change language.';
 assert.equal(cleanupLooksBroken('Change language.', prompt), true);

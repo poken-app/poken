@@ -241,7 +241,7 @@ estimates are logged per teacher turn (`[Poken][Tokens]`).
   script entirely). The window matters: Gemini streams CJK **one character per chunk**, so
   per-chunk detection never reaches the 4-letter minimum and the whole utterance was being
   filtered down to punctuation (`",,"`). Han/Devanagari/Arabic at ≥70% switches immediately;
-  Latin needs ≥12 letters in the window (a romanized word is not a switch) and lands on
+  Latin needs four words in a row and ≥12 letters (one term, even "photosynthesis", is not a switch) and lands on
   English — Spanish/French/German/Portuguese cannot be told apart by script, so they need an
   explicit request. Characters stripped before the switch fired are recovered (`droppedRaw`)
   and relayed, so the teacher's sentence is whole.

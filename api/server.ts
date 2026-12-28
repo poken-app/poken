@@ -341,6 +341,12 @@ export function dominantScript(text: string): Script | null {
   return n / total >= 0.7 ? script : null;
 }
 
+/** A term or two inside a CJK, Arabic or Hindi lesson is not a switch to English, however long ("photosynthesis"): four words in a row are. */
+export function speaksLatin(text: string): boolean {
+  return (text.match(/\p{Script=Latin}/gu) || []).length >= 12
+    && /(?:\p{Script=Latin}[\p{Script=Latin}'’]*(?:[^\p{L}'’]+|$)){4}/u.test(text);
+}
+
 /** A "cleaned" transcript that is a prompt echo or a runaway expansion. */
 export function cleanupLooksBroken(input: string, output: string): boolean {
   if (!output) return true;
@@ -1453,8 +1459,7 @@ function buildServer(): http.Server {
       rawTeacherWindow = (rawTeacherWindow + rawChunk).slice(-80);
       const script = dominantScript(rawTeacherWindow);
       if (!script || script === scriptOfLanguage(language)) return;
-      // A romanized word or two inside a CJK/Arabic/Hindi session is not a switch; a dozen Latin letters is.
-      if (script === 'Latin' && (rawTeacherWindow.match(/\p{Script=Latin}/gu) || []).length < 12) return;
+      if (script === 'Latin' && !speaksLatin(rawTeacherWindow)) return;
       switchLanguage(SCRIPT_LANGUAGE[script], 'detected');
     }
 
