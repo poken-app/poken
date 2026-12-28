@@ -383,8 +383,14 @@ future model swap goes quiet:
   server for 9 seconds, and later an 18 KB one for 31. Time new patterns on 400,000 repeats of each character they use.
 - Production runs Node 20, whose `TextDecoder` leaves the curly quotes of Windows text as control characters. Run
   `npm run verify` on Node 20 too; CI does, and it also starts the container with 512 MB.
-- An empty `gaps` list means a perfect lesson. A reflection that could not be written carries `failed: true`, or
-  Learn Mode marks the topic as mastered.
+- An empty `gaps` list means a perfect lesson. A reflection that could not be written, or came back empty or blocked,
+  carries `failed: true`, or Learn Mode marks the topic as mastered.
+- The language filter on transcripts judges whole runs of letters: DNA, pH, x and Δθ stay in every language, foreign
+  words that speech recognition invents go. Names such as Python still go in Chinese, Hindi and Arabic lessons; no rule
+  by shape tells them from invented words, because words arrive in pieces.
+- The resume token carries the recent lines (`logTail`) and the summary (`digest`) apart. Never put lines in the
+  digest: the student was told them once more after every reconnect.
+- Nothing else on the Learn page can start while an answer is on its way, so every request there needs a time limit.
 - Signing out clears a saved Learn topic from the page. Saving it again on the next sign-in reused the same row ids
   and emptied the first copy.
 - The content policy is report-only. Before enforcing it, check sign-in, math, voice detection, file previews and
