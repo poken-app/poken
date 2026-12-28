@@ -3014,7 +3014,8 @@ async function connect(opts = {}) {
     debugLog('error', `WebSocket closed (code ${ev.code}${ev.reason ? ': ' + ev.reason : ''})`);
     resetMaterialAnalyses(sessionReady && !!resumeToken);
     // Speech sent into a connection that was already dead is gone, and only the missing transcript shows it.
-    if (sessionReady && !handoverInProgress && !awaitingReflection && lastSpeechFrameTime - lastWordsHeardAt > 3000) {
+    if (sessionReady && !handoverInProgress && !awaitingReflection && lastSpeechFrameTime - lastWordsHeardAt > 3000
+        && Date.now() - lastSpeechFrameTime < 120_000) {   // a noise long ago is not "just said"
       showProblem("The connection dropped. Your student may have missed what you just said.");
     }
     if (handoverInProgress) {

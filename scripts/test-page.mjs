@@ -532,6 +532,15 @@ const checks = {
       p.run('disconnect(true)');
     }
   },
+  'noise long before a drop is not called lost speech': async () => {
+    const p = await lesson();
+    p.type('hi'); await until('token', () => p.run('!!resumeToken'));
+    p.run('hideSessionToast(); lastWordsHeardAt = Date.now() - 600_000; lastSpeechFrameTime = Date.now() - 590_000');
+    p.sockets[0].terminate();
+    await until('the lesson back', () => p.sockets[1]?.got.some(m => m.type === 'session_ready'));
+    assert.doesNotMatch(p.el('sessionToast').textContent, /missed what you just said/);
+    p.run('disconnect(true)');
+  },
   'a file the student had not read when the connection dropped is reported': async () => {
     const p = await lesson();
     p.type('hi'); await until('token', () => p.run('!!resumeToken'));
