@@ -209,12 +209,22 @@ export function transcriptChunk(raw: string, language: string): string {
   return /^\s/.test(raw) && !/^[\p{Script=Han}\p{P}]/u.test(body) ? ' ' + body : body;
 }
 
+// A guess by shape. It loses lower-case units and names of three letters or more (mol is listed)
+// and keeps a two-letter piece of a split foreign word.
+const SHORT_WORDS = /^(am|an|as|at|be|by|do|go|he|hi|if|in|is|it|me|my|no|of|oh|on|or|so|to|uh|um|up|us|we)$/i;
+/** DNA, pH, CO, x, ma, sin, Δθ. */
+function isSymbol(run: string): boolean {
+  if (/^\p{Script=Greek}/u.test(run)) return run.length <= 2;
+  if (!/^\p{Script=Latin}/u.test(run)) return false;
+  if (/.\p{Lu}/u.test(run)) return true;
+  return run.length <= 2 ? !SHORT_WORDS.test(run) : /^(sin|cos|tan|log|lim|max|min|exp|mol)$/.test(run);
+}
+
 export function enforceTranscriptLanguage(text: string, language: string): string {
   if (!text) return text;
-  let out = '';
-  for (const ch of text) {
-    if (isAllowedCharForLanguage(ch, language)) out += ch;
-  }
+  // Latin and Greek letters are judged as whole runs: a symbol stays in any lesson, a foreign word does not.
+  let out = text.replace(/\p{Script=Latin}+|\p{Script=Greek}+|[^]/gu, run =>
+    isAllowedCharForLanguage([...run][0], language) || isSymbol(run) ? run : '');
   // Punctuation is Script=Common, so it survives even when every letter around it was stripped
   // (a Chinese reply in an English session arrived as ", . ?"). Drop such residue whole; the
   // teacher path re-emits it from droppedRaw if autoDetectLanguage switches the language.
@@ -1023,6 +1033,7 @@ function buildServer(): http.Server {
     if (!Object.hasOwn(PERSONA_TRAITS, persona)) persona = 'eager';
     let language     = normalizeSessionLanguage(url.searchParams.get('language'));
     let rawTeacherWindow = '';   // last ~80 raw transcript chars: script detection across Gemini's one-character chunks
+    let foreignRun = false;      // the teacher's last chunk was held back as another language
     let droppedRaw = '';         // raw text the language filter stripped this utterance; recovered if the language switches
     const video      = url.searchParams.get('video')     === '1';
     const model      = video ? VIDEO_MODEL : AUDIO_MODEL;
@@ -1417,7 +1428,10 @@ function buildServer(): http.Server {
       sendJson({ type: 'language_changed', language: next, source });
       pushSessionState();
       // Characters stripped before the switch was recognised belong to the teacher's sentence — put them back.
-      const recovered = transcriptChunk(droppedRaw, next).trimStart();
+      let recovered = transcriptChunk(droppedRaw, next);
+      // Keep the word break after a Latin symbol that was already shown.
+      if (!/\p{Script=Latin}$/u.test(teacherTranscriptBuf)) recovered = recovered.trimStart();
+      foreignRun = false;
       droppedRaw = '';
       if (recovered) {
         teacherTranscriptBuf = joinChunk(teacherTranscriptBuf, recovered);
@@ -1444,7 +1458,10 @@ function buildServer(): http.Server {
       }
       autoDetectLanguage(rawChunk); // before enforcement, which would strip a new script entirely
       const chunk = transcriptChunk(rawChunk, language);
-      if (!chunk) { if (rawChunk.trim()) droppedRaw += rawChunk; return; }
+      // "a" or "ma" right after held-back words is more of that sentence: kept with it, or a switch would reorder it.
+      const trailing = foreignRun && scriptOfLanguage(language) !== 'Latin' && /^\s*[A-Za-z][a-z]?\s*$/.test(rawChunk);
+      if (!chunk || trailing) { if (rawChunk.trim()) { droppedRaw += rawChunk; foreignRun = true; } return; }
+      foreignRun = false;
       teacherTranscriptBuf = joinChunk(teacherTranscriptBuf, chunk);
       sendJson({ type: 'teacher_transcript', text: chunk });
       // Words held back by a new session are transcribed after speech_end has already settled: settle again.

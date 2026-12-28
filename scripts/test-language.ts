@@ -96,3 +96,27 @@ assert.equal(transcriptChunk('光 合 作 用 需 要 阳 光 , 水 。', 'Simpl
 assert.equal(transcriptChunk('叶 绿 素 absorbs 光', 'Simplified Chinese'), '叶绿素光'); // Latin stripped, Han joined
 assert.equal(transcriptChunk(' water and carbon dioxide', 'English'), ' water and carbon dioxide');
 console.log('language + cleanup checks OK');
+
+// Greek letters used as symbols stay; Greek words still go.
+{
+  const { enforceTranscriptLanguage: f } = await import('../api/server.js');
+  const maths = 'The angle θ is π over 2, so Δv = 0.';
+  if (f(maths, 'English') !== maths) throw new Error('symbols lost: ' + f(maths, 'English'));
+  if (/\p{Script=Greek}/u.test(f('the cell καλημέρα is small', 'English'))) throw new Error('Greek words kept');
+  console.log('Greek symbol checks OK');
+}
+
+// Symbols stay in every lesson; words from another language still go.
+{
+  const { enforceTranscriptLanguage: f } = await import('../api/server.js');
+  for (const [language, text] of [
+    ['Simplified Chinese', 'DNA 是双螺旋结构，pH 值是 7，所以 x = 3，Δθ 和 sin x，mRNA，NaCl，F = ma。'],
+    ['Arabic', 'الحمض النووي DNA و CO2'],
+    ['Hindi', 'ATP ऊर्जा देता है, F = ma'],
+    ['English', 'The angle Δθ is π/2, so Δv = 0.'],
+  ] as const) if (f(text, language) !== text) throw new Error(language + ' lost: ' + f(text, language));
+  for (const [language, text] of [['Simplified Chinese', '光 absorbs the Water of it'], ['English', 'the cell καλημέρα και']] as const)
+    if (/absorbs|the Water| of | it|καλημέρα|και/.test(f(text, language)) && language !== 'English') throw new Error('foreign words kept: ' + f(text, language));
+  if (/\p{Script=Greek}/u.test(f('the cell καλημέρα και', 'English'))) throw new Error('Greek words kept');
+  console.log('symbol checks OK');
+}
