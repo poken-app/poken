@@ -50,7 +50,7 @@ function fakeEl(tag = 'div', id = '') {
     classList: { add: (...c) => c.forEach(x => classes.add(x)), remove: (...c) => c.forEach(x => classes.delete(x)), contains: c => classes.has(c), toggle: (c, on = !classes.has(c)) => { on ? classes.add(c) : classes.delete(c); return on; } },
     addEventListener: (t, f) => (listeners[t] ||= []).push(f), removeEventListener() {},
     fire: (t, e = {}) => Promise.all((listeners[t] || []).map(f => f({ preventDefault() {}, stopPropagation() {}, target: el, ...e }))),
-    click: () => el.fire('click'),
+    click: () => (el.disabled ? Promise.resolve() : el.fire('click')),
     appendChild: c => (el.children.push(c), c), append: (...c) => el.children.push(...c), prepend() {}, replaceChildren: (...c) => { el.children = c; }, remove() {}, insertAdjacentElement() {},
     querySelector: s => (kids[s] ||= fakeEl('div', s)), querySelectorAll: () => [],
     setAttribute() {}, getAttribute: () => '', focus() {}, scrollIntoView() {}, play: async () => {}, contains: () => false, closest: () => null,
@@ -413,6 +413,17 @@ const checks = {
     tracks[0].cam.unplug();
     assert.equal(p.run('cameraEnabled'), false);
     assert.equal(p.sockets[0].sent.at(-1).camera, false);
+    p.run('disconnect(true)');
+  },
+  'the toolbar does nothing once the lesson is over, and works again in the next one': async () => {
+    const p = await lesson(); let shared = 0;
+    p.ctx.navigator.mediaDevices.getDisplayMedia = async () => { shared++; return streamOf([track()], []); };
+    p.run('disconnect()');
+    for (const id of ['screenToggleBtn', 'camToggleBtn', 'muteBtn']) await p.el(id).click();
+    assert.deepEqual([shared, p.run('screenEnabled || cameraEnabled || micMuted')], [0, false]);
+    p.run('clearTimeout(setupTimer)'); await p.run('connect()');
+    await p.el('muteBtn').click();
+    assert.equal(p.run('micMuted'), true);
     p.run('disconnect(true)');
   },
   'leaving switches off a camera or mic that arrives late': async () => {

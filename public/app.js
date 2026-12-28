@@ -2669,7 +2669,15 @@ function revisitConcept(label, nodeId, gapText = "") {
 }
 
 let setupTimer = null;
+// A lesson that is over keeps its screen up for a moment. Nothing on it may start the camera, mic or a screen share
+// then, and a disabled button also ignores click() from the M shortcut.
+const lessonControls = [muteBtn, camToggleBtn, wbToggleBtn, screenToggleBtn, wbFullscreenBtn, uploadMaterialBtn, chatSendBtn];
+function enableLessonControls(on) {
+  for (const el of lessonControls) if (el) el.disabled = !on;
+}
+
 function disconnect(keepScreen = false) {
+  enableLessonControls(false);
   clearTimeout(setupTimer);
   // A session started from Open Questions carries a seed question that is settled when the
   // reflection arrives (showReflection → pokenSettleSeedQuestion, which runs after
@@ -2788,6 +2796,7 @@ async function connect(opts = {}) {
     awaitingReflection = false;
     // Learn Mode and Open Questions call connect() directly, skipping showSetup(), so re-enable End here.
     stopBtn.disabled = false;
+    enableLessonControls(true);
     stopSetupHardware();
     sessionTopic = resuming ? (resumeToken.topic || getSelectedTopic()) : getSelectedTopic();
     sessionLanguage = resuming ? (resumeToken.language || getSessionLanguage()) : getSessionLanguage();
