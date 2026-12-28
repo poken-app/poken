@@ -261,3 +261,6 @@ assert.equal(
 // A model's answer: blank and repeated entries are not shown.
 assert.deepEqual(coerceReflection({ summary: 's', gaps: ['a', '', 'a'], keyVocabulary: [' ', 'x', 'x'], topicsCovered: [''] }, []).gaps, ['a']);
 assert.deepEqual(coerceReflection({ summary: 's', keyVocabulary: [' ', 'x', 'x'] }, []).keyVocabulary, ['x']);
+
+// A cut question never ends in half an emoji: Postgres refuses to save it.
+assert.equal(coerceReflection({ openQuestions: [{ question: 'q'.repeat(999) + '😀', reason: 'wrong' }] }, []).openQuestions[0].question, 'q'.repeat(999));

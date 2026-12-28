@@ -45,6 +45,9 @@ export function allow(key: string, max: number, windowMs = 60_000, cost = 1): bo
 }
 
 /** The first `max` characters, as a string of its own: a plain slice keeps the whole original in memory. */
+/** The first `max` of a string, never ending in half a character: Postgres refuses to save one. */
+export const cut = (s: string, max: number) => s.slice(0, max).replace(/[\uD800-\uDBFF]$/, '');
+
 export const clip = (v: unknown, max: number): string => (typeof v === 'string' ? Buffer.from(v.slice(0, max)).toString() : '');
 
 // ── Upload memory ────────────────────────────────────────────────────────────

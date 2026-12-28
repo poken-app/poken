@@ -11,7 +11,7 @@ import { GoogleGenAI, Modality } from '@google/genai';
 import * as types from '@google/genai';
 import { WebSocketServer, WebSocket } from 'ws';
 import { Converter } from 'opencc-js';
-import { allow, clientIp, clip, fetchPublicText, linkNotice, linkText, originAllowed, sharedUrls, reserveUpload, takeTurn } from '../server/guard.js';
+import { allow, clientIp, clip, fetchPublicText, linkNotice, linkText, originAllowed, sharedUrls, reserveUpload, takeTurn, cut } from '../server/guard.js';
 import { registerLearnRoutes } from '../server/learn.js';
 import { extractFromBuffer } from '../server/materials-extract.js';
 import {
@@ -369,7 +369,9 @@ export function speaksLatin(heard: string): boolean {
 /** A "cleaned" transcript that is a prompt echo or a runaway expansion. */
 export function cleanupLooksBroken(input: string, output: string): boolean {
   if (!output) return true;
-  if (/raw speech-to-text|prior conversation|transcription to correct|<<<|>>>|do not output/i.test(output)) return true;
+  // The prompt's own words, unless the teacher said them: "this loop does not output, or do not output, anything".
+  const echoed = output.match(/raw speech-to-text|prior conversation|transcription to correct|<<<|>>>|do not output/gi);
+  if (echoed?.some(m => !input.toLowerCase().includes(m.toLowerCase()))) return true;
   // Opens with a refusal, a preamble, a code fence or quotes that the teacher never said ("um i cant" → "I can't" is a good tidy-up).
   const plain = (s: string) => s.toLowerCase().replace(/['’]/g, '');
   const opening = plain(output).match(/^(```|["“]|heres |here is |im sorry|i am sorry|i cannot |i cant )/)?.[0];
@@ -653,16 +655,15 @@ const reflectionFailed = (topic: string) =>
  *  spaces. A missing space before a quote ("the whole'getting sick' part") is deliberately left:
  *  telling it from a contraction needs a word list, and guessing wrong turns "don't" into "don t". */
 function cleanQuestionText(raw: string, language: string): string {
-  return raw
+  const text = raw
     // A space, not nothing: the asterisks are often the only word boundary ("actually*cells*").
     .replace(/(?<!(?<!\p{L})[A-Za-z])\*{1,3}(?=\p{L})([^*]*(?!\*)[\p{L}\p{P}])\*{1,3}(?![A-Za-z0-9*])/gu, ' $1 ') // only around words: 3*4, f*g and x**2 stay
     .replace(/(?<![\p{L}\p{N}*])\*\*(?=[^\s*])([^*]*[^\s*])\*\*(?![\p{L}\p{N}*])/gu, '$1') // **pH 7**
     .replace(/(?<=\p{L}{2})\*+(?=[?.!,;:]|$)|^\s*\*+(?:\s+|$)/gu, '') // a stray one, or nothing but asterisks
     .replace(/\s+/g, ' ')
     .replace(language === 'French' ? /\s+([,.])(?![\p{L}\p{N}])/gu : /\s+([,.;:!?])(?![\p{L}\p{N}])/gu, '$1') // ".NET" keeps its space
-    .trim()
-    .slice(0, 1000)
     .trim();
+  return cut(text, 1000).trim();
 }
 
 const OPEN_QUESTION_REASON_SET = new Set<string>(OPEN_QUESTION_REASONS);

@@ -13,7 +13,7 @@ import type { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { Modality, Type } from '@google/genai';
 import type { GoogleGenAI } from '@google/genai';
-import { takeTurn } from './guard.js';
+import { cut, takeTurn } from './guard.js';
 import { extractFromBuffer } from './materials-extract.js';
 import { readPdf, analyzeImageWithVision, formatForContext, CUT_MARK, isBusy } from './materials-vision.js';
 
@@ -387,12 +387,12 @@ ${text}
       const keyTerms = (Array.isArray(parsed.keyTerms) ? parsed.keyTerms : [])
         .filter((k: any) => k?.term?.trim?.() && k?.gloss?.trim?.() && text.toLowerCase().includes(k.term.toLowerCase()))
         .slice(0, 6)
-        .map((k: any) => ({ term: k.term.slice(0, 80), gloss: k.gloss.slice(0, 200) }));
+        .map((k: any) => ({ term: cut(k.term, 80), gloss: cut(k.gloss, 200) }));
       const suggestions = [...new Set<string>((Array.isArray(parsed.suggestions) ? parsed.suggestions : [])
         .filter((s: any) => typeof s === 'string' && s.trim())
-        .map((s: string) => s.trim().slice(0, 80)))]
+        .map((s: string) => cut(s.trim(), 80)))]
         .slice(0, 3);
-      const title = typeof parsed.title === 'string' ? parsed.title.trim().replace(/[.:;]+$/, '').slice(0, 60) : '';
+      const title = typeof parsed.title === 'string' ? cut(parsed.title.trim().replace(/[.:;]+$/, ''), 60) : '';
       return c.json({ keyTerms, suggestions, title });
     } catch (err: any) {
       console.error('[Poken][Learn] extras failed:', err?.message ?? err);

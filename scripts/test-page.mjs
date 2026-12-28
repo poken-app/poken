@@ -963,6 +963,12 @@ const checks = {
     assert.equal(made.length, 2);
     assert.ok(made.every(x => x.t.stopped));
   },
+  'a held Enter in the topic box is one press': () => {
+    const b = browser(); let stopped = 0;
+    b.load('learn.js');
+    for (const repeat of [false, true, true]) b.el('learnTopic').fire('keydown', { key: 'Enter', repeat, preventDefault: () => stopped++ });
+    assert.equal(stopped, 2);
+  },
   'a question closed with the × stays closed when an older list arrives': async () => {
     const b = browser(), c = b.ctx, held = [];
     const rows = [{ id: 'q1', topicTitle: 'Cells', question: 'first?' }, { id: 'q2', topicTitle: 'Cells', question: 'second?' }];

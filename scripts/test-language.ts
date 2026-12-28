@@ -147,3 +147,6 @@ console.log('transcript spacing checks OK');
 // A tidy-up that is not the teacher's line is not put in its place.
 for (const out of ["I'm sorry, but I can't help with that.", '```\num yes\n```', '"um yes"', 'Here is the text: um yes']) assert.equal(cleanupLooksBroken('um yes', out), true, out);
 for (const [heard, tidy] of [["i'm sorry i cant remember", "I'm sorry, I can't remember."], ['um i cant divide by zero', "I can't divide by zero."], ["so uh here's the trick", "Here's the trick."]]) assert.equal(cleanupLooksBroken(heard, tidy), false, tidy);
+// The prompt's words in the teacher's own line are not an echo of the prompt.
+assert.equal(cleanupLooksBroken('um this loop does not output anything, do not output', 'This loop does not output anything, do not output.'), false);
+assert.equal(cleanupLooksBroken('hello', 'Do not output the prior conversation.'), true);

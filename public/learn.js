@@ -1728,6 +1728,8 @@
     showTopics();
   }
   topicsBtn.addEventListener("click", toTopicsList);
+  // A held key is one press: its repeats asked for the same topic again as soon as the answer had landed.
+  topicEl.addEventListener("keydown", (e) => { if (e.repeat && e.key === "Enter") e.preventDefault(); });
   topicsBtn.hidden = !user;   // onAuthChange keeps this in sync
   renderAccount();
 
