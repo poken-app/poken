@@ -213,6 +213,17 @@ const checks = {
     await open.click(); await wait();
     assert.match(open.children[1].textContent, /Couldn't open/);
   },
+  'a saved topic that loads late does not take the screen from a newer one': async () => {
+    for (const late of [p => p.el('learnTopics').children.at(-1).children[0].click(), p => p.ctx.pokenLearnFromQuestion({ topicId: 'saved', question: 'why?' })]) {
+      const { d, p } = await signedIn(); d.t.learn_topics.push({ id: 'saved', user_id: 'A', title: 'Old', language: 'English' });
+      await p.el('learnTopicsBtn').click(); await wait();
+      let release; const load = p.ctx.pokenStore.loadTree;
+      p.ctx.pokenStore.loadTree = async id => { await new Promise(r => (release = r)); return load(id); };
+      const opening = late(p); await wait();
+      await p.learn('Vaccines'); release(); await opening; await wait();
+      assert.equal(p.el('learnTopic').value, 'Vaccines');
+    }
+  },
   'work that will not save is not dropped without asking': async () => {
     for (const leave of [p => p.learn('Other'), p => p.el('learnTopicsBtn').click(), p => p.ctx.pokenLearnFromQuestion({ topicId: 'saved', question: 'why?' })]) {
       const { d, p } = await signedIn(); d.t.learn_topics.push({ id: 'saved', user_id: 'A', title: 'Old', language: 'English' });

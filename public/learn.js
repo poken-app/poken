@@ -1272,11 +1272,12 @@
   window.pokenLearnFromQuestion = async ({ topicId: tid, topicTitle, question, language } = {}) => {
     show();
     clearHighlight();
-    const q = String(question || "").trim(), who = user?.id;
+    const q = String(question || "").trim(), who = user?.id, at = moves;
     let ownTopicOpen = false;
     if (tid) {
       // Already open? Don't reload and lose scroll position or unsaved branches.
       if (tid !== topicId && await openTopic(tid) === "stayed") return true;
+      if (moves !== at) return true;
       ownTopicOpen = tid === topicId;
       if (ownTopicOpen) {
         const hit = bestBlockFor(null, q);
@@ -1286,8 +1287,8 @@
     // Its own topic had nothing matching — or it has no topic at all. The answer may still be
     // sitting in something else already studied, so search every saved explanation before
     // falling back to writing a new one.
-    if (await openBestSavedMatch(q)) return true;
-    if (user?.id !== who) return true;   // the question was the last person's
+    if (await openBestSavedMatch(q, at)) return true;
+    if (moves !== at || user?.id !== who) return true;   // the question was the last person's
     // Nothing better found: if we already opened the question's own topic, stay there.
     if (ownTopicOpen) return true;
 
@@ -1324,11 +1325,12 @@
   // and highlight the paragraph. Postgres does the narrowing (ilike on any of the question's
   // distinctive words); the scoring that decides the winner happens here, on the same scale the
   // in-tree matcher uses, so a weak match is rejected rather than opened on a hunch.
-  async function openBestSavedMatch(question) {
+  async function openBestSavedMatch(question, at) {
     const s = store();
     const want = wordsOf(question);
     if (!s || !user || !want.length || typeof s.searchNodes !== "function") return false;
     const hits = await s.searchNodes(want);
+    if (moves !== at) return true;
     if (!hits.length) return false;
     // Score the best PARAGRAPH in each body, not the body as a whole: a long, loosely related
     // explanation otherwise beats a short one that answers the question outright, just by
@@ -1420,6 +1422,7 @@
         confirmLabel: "Delete all",
       });
       if (!ok) return;
+      moves++;
       clearAll.disabled = true;
       for (const t of list) await s.deleteTopic(t.id);   // failures stay in the list; re-render shows survivors
       showTopics();
@@ -1455,6 +1458,7 @@
       del.addEventListener("click", async () => {
         const ok = await ask({ title: "Delete this topic?", body: `Delete "${t.title}" and everything you explored in it?` });
         if (!ok) return;
+        moves++;
         if (await s.deleteTopic(t.id)) showTopics();   // counts again, and the 51st topic moves up
         else meta.textContent = "Couldn't delete this. Check your connection and try again.";
       });
@@ -1498,16 +1502,19 @@
   }
 
   let topicAsked = 0;
+  // Goes up when the person leaves Learn, starts something else or deletes a topic. An answer that
+  // was still on its way then must not take the screen back.
+  let moves = 0;
   async function openTopic(id) {
     if (streamingCount) return;
-    const s = store(), asked = ++topicAsked;
+    const s = store(), asked = ++topicAsked, at = moves;
     const data = s && await s.loadTree(id);
     // An explanation started, or another topic was picked, while this one loaded.
-    if (streamingCount || asked !== topicAsked) return;
+    if (streamingCount || asked !== topicAsked || at !== moves) return;
     if (!data) return false;   // it could not be loaded
     // Ask only now that there is something to put in its place.
     if (atRisk() && !(await mayDrop())) return "stayed";
-    if (streamingCount || asked !== topicAsked) return;
+    if (streamingCount || asked !== topicAsked || at !== moves) return;
     rebuild(data.topic.title, data.topic.language, data.nodes, { saved: true });
     topicId = id;
     topicReady = Promise.resolve(id);
@@ -1633,6 +1640,7 @@
     e.preventDefault();
     const t = topicEl.value.trim().slice(0, 200);   // the database's limit; a filename or concept can be longer
     if (!t || streamingCount) return;
+    moves++;
     if (atRisk()) mayDrop().then(ok => { if (ok && !streamingCount) startTopic(t); });
     else startTopic(t);
   });
@@ -1658,7 +1666,7 @@
   }
   // Leaving the screen drops the highlight: it marks why you arrived this time, so coming
   // back later must not find the paragraph still yellow.
-  function hide() { hideToolbar(); clearHighlight(); screen.style.display = "none"; }
+  function hide() { moves++; hideToolbar(); clearHighlight(); screen.style.display = "none"; }
 
   // Opening Learn from the landing page always lands on the topics list, never back inside
   // whatever tree happened to still be in memory: the tab is a place to choose from, not a
@@ -1668,6 +1676,7 @@
   // Leave the current tree (it's saved) and pick another.
   function toTopicsList() {
     if (streamingCount || (!user && hasUnsavedWork())) return;   // signed out, this screen is the only copy
+    moves++;
     if (atRisk()) mayDrop().then(ok => { if (ok && !streamingCount) clearToList(); });
     else clearToList();
   }

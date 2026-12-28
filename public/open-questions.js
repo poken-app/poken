@@ -145,10 +145,12 @@
     const was = btn.textContent;
     btn.textContent = "Opening…";
     try {
-      const ok = await window.pokenLearnFromQuestion?.({
+      const opening = window.pokenLearnFromQuestion?.({
         topicId: q.topicId, topicTitle: q.topicTitle, question: q.question, language: q.language,
       });
-      if (ok) { hide(); return; }
+      if (opening) hide();   // Learn is up already; left underneath, this screen outlives a Back
+      if (await opening) return;
+      screenEl.style.display = "block";
       btn.textContent = "No saved notes";
       setTimeout(() => { btn.textContent = was; btn.disabled = false; }, 2500);
     } catch (err) {
