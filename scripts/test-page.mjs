@@ -733,10 +733,12 @@ const checks = {
     const shown = b.el('questionsList').children.map(e => e.textContent).join(' ');
     assert.match(shown, /Couldn't load/);
   },
-  'on a phone, switching the board on closes the side panels': async () => {
+  'in a narrow window the board closes the side panels, and gives them back': async () => {
     const p = await lesson();
     p.run('window.innerWidth = 360'); await p.el('wbToggleBtn').fire('click');
     assert.equal(p.run('transcriptCollapsed && coachingCollapsed'), true);
+    await p.el('wbToggleBtn').fire('click');
+    assert.equal(p.run('transcriptCollapsed || coachingCollapsed'), false);
     p.run('disconnect(true)');
   },
   'large text wraps the Learn box, and the pen colours work from the keyboard': async () => {

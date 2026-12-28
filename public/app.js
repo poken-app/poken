@@ -3243,14 +3243,19 @@ camToggleBtn.addEventListener("click", async () => {
   }
 });
 
+let panelsBeforeBoard = null;
 wbToggleBtn.addEventListener("click", () => {
   whiteboardEnabled = !whiteboardEnabled;
   if (whiteboardEnabled) {
-    // On a phone the side panels leave the board about 80px, with no tool in reach.
-    if (window.innerWidth <= 600) { transcriptCollapsed = coachingCollapsed = true; applyPanelWidths(); }
+    // In a narrow window the side panels leave the board about 80px, with no tool in reach.
+    if (window.innerWidth <= 600) {
+      panelsBeforeBoard = [transcriptCollapsed, coachingCollapsed];
+      transcriptCollapsed = coachingCollapsed = true; applyPanelWidths();
+    }
     if (!whiteboardInited) initWhiteboard();
-  } else if (isWbFullscreenActive()) {
-    setWbFullscreen(false);
+  } else {
+    if (isWbFullscreenActive()) setWbFullscreen(false);
+    if (panelsBeforeBoard) { [transcriptCollapsed, coachingCollapsed] = panelsBeforeBoard; panelsBeforeBoard = null; applyPanelWidths(); }
   }
   updateMediaLayout();
   sendMediaState({ whiteboard: whiteboardEnabled });
