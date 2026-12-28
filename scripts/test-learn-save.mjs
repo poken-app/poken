@@ -122,6 +122,33 @@ const signedIn = async (opts) => { const d = db(), p = page(d, opts); d.auth('A'
 const once = (d, table, op, times = 1) => { let k = 0; d.net.fail = (t, o) => t === table && o === op && k++ < times; };
 
 const checks = {
+  'a tree opened before a lesson elsewhere does not save over its mark': async () => {
+    const { d, p } = await signedIn(); await p.learn('Vaccines');
+    const save = p.ctx.pokenStore.saveNode, row = { ...d.t.learn_nodes[0] };
+    d.t.learn_nodes[0].mastery = 'shaky';   // the lesson, on another device
+    assert.equal(await save({ ...row, mastery: 'read' }), true);
+    assert.equal(d.t.learn_nodes[0].mastery, 'shaky');
+  },
+  'signed out with something unsaved, the same person back in has one topic, not two': async () => {
+    const { d, p } = await signedIn(); await p.learn('Vaccines');
+    once(d, 'learn_nodes', 'upsert'); await p.followup('Why?');
+    d.auth(null); await wait();
+    p.ctx.pokenStashForSignIn();   // and by way of Google, which loads the page afresh
+    page(d, { stash: p.ctx.sessionStorage.getItem('poken_learn_stash') }); d.auth('A'); await wait(50);
+    assert.equal(d.t.learn_topics.length, 1);
+    assert.deepEqual(d.t.learn_nodes.map(r => r.body), ['About Vaccines.', 'About Vaccines.']);
+  },
+  'a saved picture survives signing out with something unsaved, and coming back through Google': async () => {
+    const { d, p: first } = await signedIn(); await first.learn('Vaccines'); const { id } = d.t.learn_topics[0];
+    d.t.learn_nodes[0].image_path = 'A/x.png'; d.images.set('A/x.png', 1);
+    const p = page(d); d.auth('A'); await wait();
+    await p.ctx.pokenLearnFromQuestion({ topicId: id, question: 'x' }); await wait(250);
+    once(d, 'learn_nodes', 'upsert'); await p.followup('Why?');
+    d.auth(null); await wait(); p.ctx.pokenStashForSignIn();
+    page(d, { stash: p.ctx.sessionStorage.getItem('poken_learn_stash') }); d.auth('A'); await wait(50);
+    assert.deepEqual(d.t.learn_topics.map(t => t.id), [id]);
+    assert.deepEqual(d.t.learn_nodes.map(n => n.image_path ?? null), ['A/x.png', null]);
+  },
   'a mastery mark does not store an explanation still being written': async () => {
     const { d, p } = await signedIn(); await p.learn('Vaccines');
     let n = 0, end; p.ctx.fetch = async () => ({ ok: true, body: { getReader: () => ({ read: () => (n++ ? new Promise(r => end = r) : Promise.resolve({ done: false, value: new TextEncoder().encode('data: {"text":"Half an"}\n\n') })) }) } });

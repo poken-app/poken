@@ -1048,12 +1048,12 @@ const checks = {
       const idOf = () => b.run('pokenLearnIndex("T".repeat(200))[0]?.id'), before = idOf();
       c.auth(null);
       assert.equal(b.run('pokenLearnIndex("T".repeat(200)).length'), saves ? 0 : 1);
-      assert.notEqual(idOf(), before); // the old id may already belong to a saved topic
+      if (!saves) assert.equal(idOf(), before); // the same rows when its owner is back; anyone else's sign-in clears it
     }
   },
   'Learn: a topic left on screen is not saved into the next person\'s account': async () => {
     const kept = new Map();
-    for (const [first, next, saved] of [['u', 'u', 2], ['u', 'someone else', 1], [null, 'someone else', 1]]) for (const viaGoogle of [false, true]) {
+    for (const [first, next, saved] of [['u', 'u', 1], ['u', 'someone else', 1], [null, 'someone else', 1]]) for (const viaGoogle of [false, true]) {
       const topics = []; kept.clear();
       const page = () => {
         const b = browser(), c = b.ctx; let sent = false;
@@ -1293,18 +1293,19 @@ const checks = {
     assert.ok(b.run('proTipInterval'));
     b.run('stopSetupHardware(); ambientViz.stop()');
   },
-  'Learn: a save that lands after sign-out does not mark the renamed node saved': async () => {
+  'Learn: a save cut off by a sign-out is sent again over itself, one that landed is not': async () => {
+    for (const landed of [true, false]) {
     const b = browser(), c = b.ctx, saved = [], held = [];
     c.pokenStore = { onAuthChange: cb => { c.auth = cb; }, listTopics: async () => [], createTopic: async () => 't' + saved.length, saveNode: r => (saved.push({ ...r }), new Promise(done => held.push(done))) };
     c.fetch = async url => url.includes('explain')
       ? new Response('data: {"text":"Cells divide."}\n\ndata: {"done":true}\n\n') : { ok: false, json: async () => ({}) };
     b.el('learn-screen').style.display = 'block'; b.load('learn.js'); c.auth({ id: 'u' });
     b.el('learnTopic').value = 'Cells'; b.el('learnForm').fire('submit'); await wait(40);
-    c.auth(null); held.splice(0).forEach(done => done(true)); await wait(20);
+    c.auth(null); held.splice(0).forEach(done => done(landed)); await wait(20);
     c.auth({ id: 'u' }); await wait(40);
-    assert.equal(saved.length, 2);
-    assert.notEqual(saved[1].id, saved[0].id);
+    assert.deepEqual(saved.map(r => [r.id, r.topic_id]), Array(landed ? 1 : 2).fill([saved[0].id, saved[0].topic_id]));
     held.splice(0).forEach(done => done(true));
+    }
   },
   'Learn waits for the chosen file, also when the one before it had just failed': async () => {
     const b = browser(), c = b.ctx, answers = [];
@@ -1522,7 +1523,7 @@ const checks = {
     c.fetch = async () => new Response('data: {"text":"Cells are small."}\n\ndata: {"done":true}\n\n');
     b.load('learn.js'); c.auth({ id: 'u' });
     b.el('learnTopic').value = 'Cells'; await b.el('learnForm').fire('submit'); await wait(30);
-    c.auth(null); made(); await wait(30);
+    c.auth({ id: 'v' }); made(); await wait(30);
     assert.equal(topics.size, 0);
   },
   'Learn: a question with no saved topic opens the one of the same name, if it is in its language and not empty': async () => {

@@ -154,6 +154,9 @@
       if (!ctx) return false;
       const payload = {};
       for (const key of NODE_COLUMNS) if (row && row[key] !== undefined) payload[key] = row[key];
+      // "read" is where every row starts and no lesson gives it back. A tree opened before a lesson elsewhere must
+      // not send it over the mark that lesson made.
+      if (payload.mastery === "read") delete payload.mastery;
       const { error } = await ctx.sb
         .from("learn_nodes")
         .upsert(payload, { onConflict: "id" });

@@ -584,7 +584,7 @@
       if (!tid || tid !== topicId) return;               // not saved, or the tree was switched
       if (n.imageData && !n.imagePath) {
         const path = await s.uploadDiagram(n.id, n.imageData.base64, n.imageData.mimeType);
-        if (tid !== topicId) return;   // signed out meanwhile: the path is under the old account
+        if (tid !== topicId) return;   // the tree was switched meanwhile
         n.imagePath = path;
       }
       if (!n.text.trim() && !n.imagePath) continue;      // nothing worth saving (e.g. a failed branch)
@@ -606,7 +606,6 @@
         extras: extrasOf(n),
         image_path: n.imagePath || null,
       });
-      // Signed out meanwhile: this node now has a new id, which this save did not write.
       if (ok && tid === topicId) { n.saved = true; n.stale = false; }
       // Deleted in another tab or on another device and still being added to here: save all that is on screen again.
       // Something new only: a mastery mark on what was already saved must not bring a deleted topic back.
@@ -1613,11 +1612,11 @@
       id: n.id, parent_id: n.parentId, kind: n.kind, label: n.label, question: n.question,
       after_block: n.afterBlock, body: n.text, created_at: n.createdAt,
       extras: extrasOf(n), mastery: n.mastery,
-      image_data: n.imageData || null,
+      image_data: n.imageData || null, image_path: n.imagePath || null,
     }));
     // The attached file goes along too: every later explanation is anchored to it.
     const upload = materialText ? { text: materialText, label: uploadText.textContent, title: uploadEl.title } : null;
-    const stash = { owner, topic, language: topicLang || langEl.value, rows, upload };
+    const stash = { owner, topicId, topic, language: topicLang || langEl.value, rows, upload };
     try { sessionStorage.setItem(STASH_KEY, JSON.stringify(stash)); }
     catch (_) {
       // Over the ~5 MB quota (diagrams are big): keep the text, drop the pictures.
@@ -1691,7 +1690,7 @@
       firstAuthEvent = false;
       // Back from Google: rebuild the tree that was on screen. Which screen to open is the
       // return intent's job (app.js), so a sign-in started elsewhere doesn't land in Learn Mode.
-      if (stash?.rows?.length) { rebuild(stash.topic, stash.language, stash.rows); owner = stash.owner ?? null; }
+      if (stash?.rows?.length) { rebuild(stash.topic, stash.language, stash.rows); owner = stash.owner ?? null; topicId = stash.topicId ?? null; topicReady = topicId && Promise.resolve(topicId); }
       else if (stash?.topic) { topicEl.value = stash.topic; langEl.value = stash.language; owner = stash.owner ?? null; }   // its first explanation failed or was still being written
       if (stash?.upload) {   // no preview: the file itself did not survive the trip, only its text
         materialText = stash.upload.text;
@@ -1705,23 +1704,11 @@
     }
     if (user && !wasSignedIn) saveAll();
     if (!user && wasSignedIn) {
-      topicReady = null; topicId = null; draftId = crypto.randomUUID();   // stop saving; the old id is the last account's
       clearUpload();   // their file must not go along with the next person's topic
-      // A saved tree leaves the screen. One with unsaved work stays, under new ids: the next sign-in
-      // saves it as a new topic, and the old ids would move the rows out of the first one.
+      // A saved tree leaves the screen. One with unsaved work stays, for its owner alone (see above): back in,
+      // all of it is saved again, over itself.
       if (!hasUnsavedWork()) { reset(); topic = ""; topicEl.value = ""; }
-      else {
-        const fresh = new Map(nodes.map(n => [n.id, crypto.randomUUID()]));
-        for (const n of nodes) {
-          n.id = fresh.get(n.id);
-          n.parentId = fresh.get(n.parentId) ?? null;
-          n.saved = false;
-          n.imagePath = null;
-          n.el.dataset.nodeId = n.id;
-          for (const p of n.el.querySelectorAll("[data-node-id]")) p.dataset.nodeId = n.id;
-        }
-        if (pending) pending.nodeId = fresh.get(pending.nodeId);   // the Ask box stays usable
-      }
+      else for (const n of nodes) n.saved = false;
     }
     if (!nodes.length && screen.style.display === "block") showTopics();
     updateBanner();
