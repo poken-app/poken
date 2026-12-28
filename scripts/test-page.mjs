@@ -205,6 +205,21 @@ const checks = {
     await until('reflection', () => got(q, 'reflection').length); await wait(20);
     assert.ok(!spinner(q));
   },
+  'a page names the connection it lost, but not one that still plays': async () => {
+    const p = await lesson();
+    p.type('hi'); await until('token', () => p.run('!!resumeToken'));
+    const first = p.run('resumeToken.key'); assert.ok(first);
+    p.run('beginClientHandover(null, "test")');
+    await until('the handover', () => !p.run('handoverInProgress'));
+    assert.match(p.sockets[1].url, /&resume=1$/);
+    p.type('again'); await until('its own token', () => p.run('resumeToken.key') !== first);
+    const second = p.run('resumeToken.key');
+    p.sockets[1].terminate();
+    await until('the reconnect', () => p.sockets[2], 4_000);
+    assert.ok(p.sockets[2].url.endsWith('&resume=' + second), p.sockets[2].url);
+    await until('ready', () => !p.run('handoverInProgress'));
+    p.run('disconnect(true)');
+  },
   'when the server stays away, the page says so and offers to resume': async () => {
     const p = await lesson();
     p.type('kept'); await until('token', () => p.run('!!resumeToken'));

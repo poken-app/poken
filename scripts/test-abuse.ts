@@ -459,6 +459,20 @@ const checks: [string, () => Promise<void>][] = [
     await until('the summary request', () => prompts.some(p => p.includes('summarize what has been covered') && p.includes('TYPEDLINE0')));
     c.ws.terminate();
   }],
+  ['a page that lost its connection gets its own place back at a full address', async () => {
+    const ip = freshIp();
+    const { c } = await lesson({ ip });
+    c.send({ type: 'text_input', text: 'hi' });
+    await until('the token', () => c.of('session_state').length);
+    const { key } = c.of('session_state').at(-1).resumeToken;
+    const others = await Promise.all(Array.from({ length: 39 }, () => connect({ ip })));
+    for (const resume of ['1', '', crypto.randomUUID()]) assert.match(String(await open({ ip, query: 'topic=x&resume=' + resume })), /429/);
+    const back = await connect({ ip, query: 'topic=x&resume=' + key });
+    await until('the old connection to end', () => c.code !== undefined);
+    assert.ok(others.every(o => o.code === undefined), 'nobody else is cut off');
+    assert.match(String(await open({ ip, query: 'topic=x&resume=' + key })), /429/); // a key works once, and the count is right
+    for (const o of [back, ...others]) o.ws.close();
+  }],
   ['a reconnect tells the student each line once', async () => {
     let { c } = await lesson();
     c.send({ type: 'text_input', text: 'ONLYFACT about water' });

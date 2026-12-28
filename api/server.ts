@@ -125,6 +125,7 @@ type LiveSession = Awaited<ReturnType<GoogleGenAI['live']['connect']>>;
 /** Everything a fresh function invocation needs to pick a lesson back up. Held by the browser. */
 type ResumeToken = {
   v: 1;
+  key: string;                       // names this connection, so that its page can replace it
   topic: string; persona: string; language: string; video: boolean;
   handles: Record<string, string>;   // Gemini session-resumption handle, keyed 'solo'
   handleAt: number;                  // when that handle was issued …
@@ -1019,31 +1020,40 @@ function buildServer(): http.Server {
   let openSockets = 0;
   let connectionCount = 0;
   const socketsByIp = new Map<string, number>();
+  const lessons = new Map<string, () => void>(); // by the key in the resume token: ends that connection and frees its place
 
   server.on('upgrade', (request, socket, head) => {
     socket.on('error', () => {});
     const refuse = (status: string) => { socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`, () => socket.destroy()); };
-    let pathname = '';
-    try { pathname = new URL(request.url || '/', 'http://localhost').pathname; } catch { return refuse('400 Bad Request'); }
-    if (pathname !== '/ws/live') return refuse('404 Not Found');
+    let url: URL;
+    try { url = new URL(request.url || '/', 'http://localhost'); } catch { return refuse('400 Bad Request'); }
+    if (url.pathname !== '/ws/live') return refuse('404 Not Found');
     if (!originAllowed(request.headers.origin)) return refuse('403 Forbidden');
     const ip = clientIp(request);
+    // A page that lost its connection gets its own place back. The ping takes up to a minute to notice, and a class
+    // that loses its Wi-Fi together would fill the address with dead connections.
+    lessons.get(url.searchParams.get('resume') || '')?.();
     if (openSockets >= MAX_SOCKETS || (socketsByIp.get(ip) || 0) >= MAX_SOCKETS_PER_IP || !allow(`ws:${ip}`, 3 * MAX_SOCKETS_PER_IP)) {
       return refuse('429 Too Many Requests');
     }
     wss.handleUpgrade(request, socket, head, (ws) => {
       openSockets++;
       socketsByIp.set(ip, (socketsByIp.get(ip) || 0) + 1);
-      ws.once('close', () => {
+      const key = crypto.randomUUID();
+      const leave = () => {
+        if (!lessons.delete(key)) return;
         openSockets--;
         const left = (socketsByIp.get(ip) || 1) - 1;
         if (left) socketsByIp.set(ip, left); else socketsByIp.delete(ip);
-      });
-      wss.emit('connection', ws, request);
+        ws.terminate();
+      };
+      lessons.set(key, leave);
+      ws.once('close', leave);
+      wss.emit('connection', ws, request, key);
     });
   });
 
-  wss.on('connection', (socket: WebSocket, request: IncomingMessage) => {
+  wss.on('connection', (socket: WebSocket, request: IncomingMessage, key: string) => {
     const url = new URL(request.url || '/', 'http://localhost');
     const ip = clientIp(request);
     const id = ++connectionCount; // for this connection's own rate counters
@@ -1271,6 +1281,7 @@ function buildServer(): http.Server {
       return {
         held,
         v: 1,
+        key,
         topic, persona, language, video,
         handles,
         handleAt: handleIssuedAt,

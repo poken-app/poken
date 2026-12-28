@@ -2875,7 +2875,8 @@ async function connect(opts = {}) {
     + `&persona=${encodeURIComponent(selectedPersona)}`
     + `&language=${encodeURIComponent(sessionLanguage)}`
     + "&video=1" // always: screen share can be turned on mid-session
-    + (resuming ? "&resume=1" : "");
+    // The key ends the connection this page lost. Not in a handover (it still plays), nor from another tab.
+    + (resuming ? `&resume=${(!freshScreen && !oldWs && resumeToken.key) || 1}` : "");
 
   const sock = new WebSocket(url);
   sock.binaryType = "arraybuffer";
