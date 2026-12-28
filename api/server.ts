@@ -11,7 +11,7 @@ import { GoogleGenAI, Modality } from '@google/genai';
 import * as types from '@google/genai';
 import { WebSocketServer, WebSocket } from 'ws';
 import { Converter } from 'opencc-js';
-import { allow, clientIp, clip, fetchPublicText, htmlToReadableText, originAllowed, sharedUrls, reserveUpload, takeTurn } from '../server/guard.js';
+import { allow, clientIp, clip, fetchPublicText, linkNotice, linkText, originAllowed, sharedUrls, reserveUpload, takeTurn } from '../server/guard.js';
 import { registerLearnRoutes } from '../server/learn.js';
 import { extractFromBuffer } from '../server/materials-extract.js';
 import {
@@ -860,10 +860,10 @@ function buildServer(): http.Server {
 
   const shorten = (text: string, max: number) => text.length > max ? text.slice(0, max) + '\n\n[… truncated …]' : text;
 
-  async function fetchUrlContextNote(url: string): Promise<string | null> {
+  async function fetchUrlContextNote(url: string): Promise<{ note: string; cut: boolean } | null> {
     try {
-      const plain = htmlToReadableText(await fetchPublicText(url)).slice(0, 6000);
-      return plain ? `[The teacher shared a link: ${url}]\nPage context:\n${plain}` : null;
+      const { text, cut } = linkText(await fetchPublicText(url));
+      return text ? { note: `[The teacher shared a link: ${url}]\nPage context:\n${text}`, cut } : null;
     } catch {
       return null;
     }
@@ -1596,19 +1596,22 @@ function buildServer(): http.Server {
       if (urls.length) {
         (async () => {
           const unread: string[] = [];
+          const long: string[] = [];
           for (const u of urls) {
             const note = allow(`link:${ip}`, 30) ? await fetchUrlContextNote(u) : null;
             if (!note) { unread.push(clip(u, 60)); continue; }
-            sendText(note);
+            sendText(note.note);
+            if (note.cut) long.push(clip(u, 60));
             // A later Gemini session without a resumption handle learns of the page only from here.
             // Only while it fits: a link must not push the teacher's own notes out.
-            const more = materialsContext + '\n\n---\n' + note;
-            if (!materialsContext.includes(note) && more.length <= MAX_MATERIALS_CHARS * 2) {
+            const more = materialsContext + '\n\n---\n' + note.note;
+            if (!materialsContext.includes(note.note) && more.length <= MAX_MATERIALS_CHARS * 2) {
               materialsContext = more;
               sendJson({ type: 'session_context', materialsContext });
             }
           }
-          if (unread.length) sendJson({ type: 'notice', message: `Your student couldn't open ${unread.join(' or ')}. Paste the text or upload the file.` });
+          const message = linkNotice(unread, long);
+          if (message) sendJson({ type: 'notice', message });
         })();
       }
       maybeCoach(userText);

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import dns from 'node:dns';
 import http from 'node:http';
 import { gzipSync } from 'node:zlib';
-import { decodeText, sharedUrls, allow, clientIp, fetchPublicText, htmlToReadableText, isPublicIp, originAllowed, reserveUpload, clip, takeTurn } from '../server/guard.js';
+import { decodeText, sharedUrls, allow, clientIp, fetchPublicText, htmlToReadableText, linkNotice, linkText, isPublicIp, originAllowed, reserveUpload, clip, takeTurn } from '../server/guard.js';
 
 for (const ip of ['127.0.0.1', '10.1.2.3', '169.254.169.254', '172.31.0.1', '192.168.1.1', '100.64.0.1', '0.0.0.0', '::1', '::', 'fe80::1', 'fd00::1', '::ffff:127.0.0.1', '64:ff9b::a00:1', '2002:7f00:1::', 'nope'])
   assert.equal(isPublicIp(ip), false, ip);
@@ -83,6 +83,16 @@ assert.deepEqual(sharedUrls('https://zh.wikipedia.org/wiki/光合作用?x=1.2'),
 
 assert.deepEqual(sharedUrls('من https://ex.org/x، ثم **https://ex.org/y** यह https://ex.org/h। और'), ['https://ex.org/x', 'https://ex.org/y']);
 assert.deepEqual(sharedUrls('هل https://ex.org/x؟ https://ex.org/h॥'), ['https://ex.org/x', 'https://ex.org/h']);
+
+// A long page says that it was cut, to the student and, once for all links, to the teacher.
+{
+  assert.equal(linkText('<p>short</p>').cut, false);
+  const long = linkText(`<p>${'word '.repeat(2000)}</p>`);
+  assert.equal(long.cut, true);
+  assert.match(long.text, /only have this first part/);
+  assert.equal(linkNotice([], []), '');
+  assert.equal(linkNotice(['x'], ['a', 'b']), "Your student couldn't open x. Paste the text or upload the file. Your student only has the first part of a and b.");
+}
 
 const ipOf = (xff?: string, remoteAddress = '1.1.1.1') => clientIp({ headers: xff ? { 'x-forwarded-for': xff } : {}, socket: { remoteAddress } } as any);
 assert.equal(ipOf('6.6.6.6, 9.9.9.9'), '9.9.9.9');

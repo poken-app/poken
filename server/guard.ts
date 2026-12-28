@@ -200,6 +200,20 @@ export async function fetchPublicText(raw: string, { maxBytes = 2_000_000, timeo
 
 /** Page HTML to plain text. Every pattern stops at the next `<` or runs to the end once, so hostile
  *  input ("<<<<…", "<script<script…") costs linear time instead of blocking the event loop. */
+/** What of a linked page goes to the student, saying so when that is not all of it. */
+export function linkText(html: string, max = 6000) {
+  const all = htmlToReadableText(html);
+  return all.length > max ? { text: `${clip(all, max)}\n\n[The page goes on. You only have this first part of it.]`, cut: true } : { text: all, cut: false };
+}
+
+/** One notice for all the links in a message: the client shows one at a time. */
+export function linkNotice(unread: string[], long: string[]): string {
+  return [
+    unread.length ? `Your student couldn't open ${unread.join(' or ')}. Paste the text or upload the file.` : '',
+    long.length ? `Your student only has the first part of ${long.join(' and ')}.` : '',
+  ].filter(Boolean).join(' ');
+}
+
 export function htmlToReadableText(html: string): string {
   return html
     .replace(/<(script|style)\b[\s\S]*?(?:<\/\1\s*>|$)/gi, ' ')
