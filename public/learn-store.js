@@ -297,7 +297,7 @@
         .from("open_questions")
         .select("id, topic_id, topic_title, language, question, reason, created_at, closed_at")
         .order("created_at", { ascending: false })
-        .limit(OPEN_QUESTION_LIST_LIMIT);
+        .limit(OPEN_QUESTION_LIST_LIMIT + 1);   // one more than is shown, to know there are more
       if (!includeClosed) q = q.is("closed_at", null);
       const { data, error } = await q;
       if (error) throw error;

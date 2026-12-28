@@ -63,13 +63,15 @@
   }
 
   let loads = 0;
+  let more = false;   // the database holds older ones than the list asks for
   const dismissed = new Set();   // a list asked for before the × landed still holds them
   async function load() {
     const s = store(), run = ++loads;
     if (!s || !user) { rows = []; render(); return; }
     const list = await s.listOpenQuestions();
     if (run !== loads) return;   // loaded again since, maybe for another account
-    rows = (list || []).filter(r => !dismissed.has(r.id));
+    rows = (list || []).filter(r => !dismissed.has(r.id)).slice(0, 200);
+    more = list?.length > 200;
     render();
     if (!list) listEl.replaceChildren(el("div", "q-empty", "Couldn't load your questions. Check your connection and try again."));
   }
@@ -93,6 +95,7 @@
       for (const q of items) block.append(itemEl(q, topicTitle));
       listEl.append(block);
     }
+    if (more) listEl.append(el("div", "q-empty", "These are your newest 200 open questions. Close some to see older ones."));
   }
 
   function itemEl(q, topicTitle) {

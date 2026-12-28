@@ -986,6 +986,16 @@ const checks = {
     c.document.activeElement = x; b.el('questionsBackBtn').focus = () => { focused = 'back'; };
     await x.click(); assert.equal(focused, 'back');
   },
+  'open questions past the two hundredth are said to be there': async () => {
+    const b = browser(), c = b.ctx;
+    c.pokenAuth = { onAuthChange: cb => { c.auth = cb; } };
+    let n = 200;
+    c.pokenStore = { listOpenQuestions: async () => Array.from({ length: n }, (_, i) => ({ id: 'q' + i, topicTitle: 'Cells', question: 'why?' })) };
+    b.load('open-questions.js'); c.auth({ id: 'u' });
+    const shown = async () => { b.el('openQuestionsLink').fire('click'); await wait(5); const [block, note] = b.el('questionsList').children; return [block.children.length - 1, !!note]; };
+    assert.deepEqual(await shown(), [200, false]);
+    n = 201; assert.deepEqual(await shown(), [200, true]);
+  },
   'Learn: a topic is saved in the language it was written in, whatever the list says by then': async () => {
     const b = browser(), c = b.ctx, made = [];
     c.pokenStore = { onAuthChange: cb => { c.auth = cb; }, listTopics: async () => [], createTopic: async t => (made.push(t.language), 't1'), saveNode: async () => true };
