@@ -396,6 +396,10 @@ future model swap goes quiet:
   across the Google page.
 - Importing `api/server.ts` in a test installs its handler for uncaught errors, which logs and carries on: a failed
   assertion then exits 0. Remove those listeners after the import, as `test-language.ts` does.
+- No lookbehind (`(?<=`, `(?<!`) in public/*.js. Before Safari 16.4 it is a syntax error that takes the whole file
+  with it, so the button does nothing and no error shows. `test-learn-blocks.mjs` checks this.
+- A PDF can have a text layer that is wrong: Arabic back to front, Hindi with letters missing. `readPdf` counts the
+  telltale characters and lets Gemini look at the page instead. None of 88 ordinary PDFs had any.
 - Rules about text are easily written for one language only. Chinese has no spaces, so a word count is always 1, and
   rules for Chinese punctuation glued English words together. Try each one in every lesson language.
 - Signing out clears a saved Learn topic from the page. Saving it again on the next sign-in reused the same row ids
