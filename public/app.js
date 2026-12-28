@@ -404,6 +404,7 @@ let cameraFloatTop = 0;
 // Frame sending
 let frameInterval   = null;
 let lastSpeechFrameTime = 0;
+let lastWordsHeardAt = 0;   // the server's last transcript of the teacher
 let lastSilentFrameTime = 0;
 const SILENT_FRAME_INTERVAL_MS = 8000; // send one camera frame every 8s when silent (for visual context without triggering hallucination)
 const FRAME_SPEECH_WINDOW_MS = 4000;
@@ -3012,6 +3013,10 @@ async function connect(opts = {}) {
     if (ws !== sock) return; // replaced by a handover — ignore
     debugLog('error', `WebSocket closed (code ${ev.code}${ev.reason ? ': ' + ev.reason : ''})`);
     resetMaterialAnalyses(sessionReady && !!resumeToken);
+    // Speech sent into a connection that was already dead is gone, and only the missing transcript shows it.
+    if (sessionReady && !handoverInProgress && !awaitingReflection && lastSpeechFrameTime - lastWordsHeardAt > 3000) {
+      showProblem("The connection dropped. Your student may have missed what you just said.");
+    }
     if (handoverInProgress) {
       // The replacement socket died before session_ready. The server caps connections per address,
       // so give back the old one's place before trying again.
@@ -3071,6 +3076,7 @@ async function connect(opts = {}) {
         const setupLoading = document.getElementById("setup-loading");
         if (setupLoading) { setupLoading.classList.remove("visible"); setupLoading.style.display = "none"; }
         sessionReady = true;
+        lastWordsHeardAt = Date.now();
         updateActivity();
         startIdleCheck();
         clearTimeout(stableTimer);
@@ -3206,6 +3212,7 @@ async function connect(opts = {}) {
 
       // Teacher transcript: new teacher turn — close any open student entry first.
       if (msg.type === "teacher_transcript" && msg.text) {
+        lastWordsHeardAt = Date.now();
         resetIdleTimer();
         if (!currentTeacherEntry) {
           if (lastEntryOf.teacher && Date.now() - lastTeacherFinalizedAt < STALE_CHUNK_WINDOW_MS) {

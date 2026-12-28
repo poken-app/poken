@@ -521,6 +521,17 @@ const checks = {
     assert.match(got(p, 'notice')[0].message, /^Only two links/);
     p.run('disconnect(true)');
   },
+  'speech that went unanswered when the connection dropped is said': async () => {
+    for (const unheard of [true, false]) {
+      const p = await lesson();
+      p.type('hi'); await until('token', () => p.run('!!resumeToken'));
+      p.run(`hideSessionToast(); lastSpeechFrameTime = Date.now() + ${unheard ? 5000 : 0}`);
+      p.sockets[0].terminate();
+      await until('the lesson back', () => p.sockets[1]?.got.some(m => m.type === 'session_ready'));
+      assert.equal(/missed what you just said/.test(p.el('sessionToast').textContent), unheard);
+      p.run('disconnect(true)');
+    }
+  },
   'a file the student had not read when the connection dropped is reported': async () => {
     const p = await lesson();
     p.type('hi'); await until('token', () => p.run('!!resumeToken'));
