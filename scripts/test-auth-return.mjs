@@ -99,6 +99,10 @@ async function said({ search = '', sb }) {
   assert.deepEqual(waits.map(w => w[1]), [30_000, 120_000]);
   waits[0][0]();
   assert.equal(sent.signal.aborted, true);
+  const caller = new AbortController();
+  const theirs = await options.global.fetch('https://x/rest/v1/x', { signal: caller.signal });
+  caller.abort();
+  assert.equal(theirs.signal.aborted, true, "the caller's own abort still works");
 }
 
 console.log('auth return-intent checks OK');

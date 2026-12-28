@@ -2981,6 +2981,8 @@ function disconnect(keepScreen = false) {
   }
 }
 
+const typedLines = () => [...unheard, ...handoverQueue].filter(f => typeof f === "string" && f.includes('"type":"text_input"'));
+
 /** Reconnect with the resume token after a backoff. Idempotent while a retry is pending. */
 function scheduleResume(reason) {
   if (resumeRetryTimer) return;
@@ -3140,7 +3142,7 @@ async function connect(opts = {}) {
     if (Math.max(resumeFailures, shortSessions) >= RESUME_MAX_FAILURES) {
       lastError = lastError || (awaitingReflection ? "The connection was lost before your reflection was written." : "Could not reconnect to the session.");
       const held = [resumeToken, materialsContext, window.pokenSeedQuestion];
-      const typed = [...unheard, ...handoverQueue].filter(f => typeof f === "string" && f.includes('"type":"text_input"'));
+      const typed = typedLines();
       disconnect();
       [resumeToken, materialsContext, window.pokenSeedQuestion] = held;
       storeSessionForResume(); // the setup screen offers to resume it
@@ -3429,11 +3431,12 @@ async function connect(opts = {}) {
 // Giving up on the wait is not giving up on the lesson: what could be resumed still can.
 for (const id of ["setupGiveUpBtn", "reflectionGiveUpBtn"]) {
   document.getElementById(id)?.addEventListener("click", () => {
-    const kept = loadStoredSession();
+    const kept = loadStoredSession(), typed = typedLines();
     disconnect();
     if (!kept) return;
     try { sessionStorage.setItem(STORED_SESSION_KEY, JSON.stringify(kept)); } catch (_) {}
     keptForResume = true;
+    handoverQueue = typed; // sent if they resume, as after "Could not reconnect"
   });
 }
 

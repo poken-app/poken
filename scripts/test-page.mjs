@@ -213,15 +213,18 @@ const checks = {
     assert.doesNotMatch(await said(), /not saved/);
   },
   'a question that could not be closed comes back with a sentence': async () => {
+   for (const offline of [false, true]) {   // the list may not load either
+    let reads = 0;
     const b = browser(), c = b.ctx, made = []; let said = '';
     const make = c.document.createElement; c.document.createElement = t => { const e = make(t); made.push(e); return e; };
     b.el('questionsList').prepend = e => { said = e.textContent; };
     c.pokenAuth = { onAuthChange: cb => { c.auth = cb; } };
-    c.pokenStore = { listOpenQuestions: async () => [{ id: 'q1', topicTitle: 'Cells', question: 'Why?' }], closeOpenQuestion: async () => false };
+    c.pokenStore = { listOpenQuestions: async () => (offline && reads++ ? null : [{ id: 'q1', topicTitle: 'Cells', question: 'Why?' }]), closeOpenQuestion: async () => false };
     b.load('open-questions.js'); c.auth({ id: 'u' });
     await b.el('openQuestionsLink').fire('click'); await wait(5);
     await made.find(e => /q-x/.test(e.className)).fire('click'); await wait(10);
     assert.match(said, /close that question/);
+   }
   },
   'a question closed without an answer coming back is not said to be open': async () => {
     const b = browser(), c = b.ctx, made = []; let said = '', closed = false;
@@ -362,6 +365,92 @@ const checks = {
     p.el('sessionPersona').value = 'skeptic'; p.el('sessionPersona').fire('change');
     assert.equal(p.el('sessionPersona').value, p.run('selectedPersona'));
     p.run('disconnect(true)');
+  },
+  'a line typed while the connection was down outlives a wait that was given up': async () => {
+    for (const id of ['setupGiveUpBtn', 'reflectionGiveUpBtn']) {
+      const p = await lesson();
+      p.type('hi'); await until('token', () => p.run('!!resumeToken'));
+      p.run('handoverInProgress = true'); p.type('zebra');
+      await p.el(id).click();
+      assert.equal(p.run('ws'), null);
+      assert.match(p.run('handoverQueue.join()'), /zebra/);
+      await p.run('leaveSession()');
+      assert.ok(p.run('!!loadStoredSession()'));
+      p.run('clearTimeout(setupTimer)');
+    }
+  },
+  'a reconnect asks the saved question only while nothing has been said': async () => {
+    const note = async (seed, say) => {
+      const p = await lesson(p => { if (seed) p.run(`window.pokenSeedQuestion = { question: 'Why zebra stripes?' }`); });
+      await until('token', () => p.run('!!resumeToken') || p.run(`!!(resumeToken = { v: 1, topic: 'x' })`));
+      if (say) { p.type('They confuse flies.'); await until('typed', () => /confuse flies/.test(p.run('JSON.stringify(resumeToken)'))); }
+      const n = live.length;
+      p.run('ws.close()');
+      const text = () => live[n]?.got.map(m => m.realtimeInput?.text).find(Boolean);
+      await until('the note', text);
+      p.run('disconnect(true)');
+      return text();
+    };
+    assert.match(await note(true, false), /ask this question again/);
+    assert.match(await note(true, true), /^\[RESUME\]/);
+    assert.match(await note(false, false), /^\[RESUME\]/);
+  },
+  'a persona picked during a handover is kept for the new session': async () => {
+    const p = await lesson();
+    p.run('sessionReady = false; handoverInProgress = true'); // the new socket is not ready yet
+    p.el('sessionPersona').value = 'skeptic'; p.el('sessionPersona').fire('change');
+    assert.equal(p.el('sessionPersona').value, 'skeptic');
+    assert.match(p.run('handoverQueue.join()'), /set_persona/);
+    p.run('disconnect(true)');
+  },
+  'the status invites speaking once the microphone question is answered': async () => {
+    let answer;
+    const p = await lesson(p => { p.ctx.navigator.mediaDevices.getUserMedia = () => new Promise(r => { answer = () => r(streamOf([], [track()])); }); });
+    await until('the question', () => answer);
+    p.run("setStatus(turnStatus(), 'connected')");
+    answer();
+    await until('the invitation', () => /Your turn/.test(p.el('statusText').textContent));
+    p.run('disconnect(true)');
+  },
+  'the way out of a loading screen shows up only after half a minute': async () => {
+    const css = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+    assert.match(css, /\.pk-giveup \{\s*visibility: hidden; animation: pk-giveup 0s 30s forwards;/);
+    for (const id of ['setupGiveUpBtn', 'reflectionGiveUpBtn']) assert.ok(css.includes(`class="pk-giveup" id="${id}">Stop waiting</button>`), id);
+    assert.match(css, /@keyframes pk-giveup \{ to \{ visibility: visible; \} \}/);
+  },
+  'Learn: a picture whose save hangs does not keep Learning up': async () => {
+    const b = browser(), c = b.ctx, made = [];
+    const make = c.document.createElement; c.document.createElement = t => { const e = make(t); made.push(e); return e; };
+    c.pokenStore = { onAuthChange: cb => { c.auth = cb; }, listTopics: async () => [], createTopic: async t => t.id, saveNode: async () => true, uploadDiagram: () => new Promise(() => {}) };
+    c.fetch = async url => url.includes('visual') ? { ok: true, json: async () => ({ base64: 'aGk=', mimeType: 'image/png' }) }
+      : new Response('data: {"text":"Cells are small."}\n\ndata: {"done":true}\n\n');
+    b.load('learn.js'); c.auth({ id: 'u' });
+    b.el('learnTopic').value = 'Cells'; await b.el('learnForm').fire('submit'); await wait(30);
+    const root = made.find(e => e.dataset.nodeId && e.dataset.mastery);
+    const block = { nodeType: 1, dataset: { nodeId: root.dataset.nodeId, blockIdx: '0' }, textContent: 'Cells are small.', closest: () => block, contains: () => false };
+    root.querySelectorAll = () => [block];
+    c.document.getSelection = () => ({ rangeCount: 1, removeAllRanges() {}, getRangeAt: () => ({ startContainer: block, endContainer: block, intersectsNode: () => true, getBoundingClientRect: () => ({ left: 0, top: 0, width: 1 }) }) });
+    b.el('learn-screen').style.display = 'block'; await c.document.fire('selectionchange', {});
+    b.el('learnVisualBtn').click(); await wait(30);
+    assert.equal(b.run('document.getElementById("learnGoBtn").disabled'), false);
+  },
+  'Learn: nothing is asked about a mark that a retry saved, or one on a topic that is gone': async () => {
+    for (const gone of [false, true]) {
+      const b = browser(), c = b.ctx, made = []; let answer = true, asked = 0;
+      const make = c.document.createElement; c.document.createElement = t => { const e = make(t); made.push(e); e.querySelectorAll = () => made.filter(m => m.className === 'learn-block'); return e; };
+      b.el('learnTree').querySelectorAll = () => made.filter(e => e.dataset.nodeId && e.dataset.mastery);
+      c.pokenStore = { onAuthChange: cb => { c.auth = cb; }, listTopics: async () => [], createTopic: async () => 't1', saveNode: async () => answer, topicGone: async () => gone };
+      c.pokenConfirm = async () => (asked++, false);
+      c.fetch = async url => url.includes('explain')
+        ? new Response('data: {"text":"Cells divide."}\n\ndata: {"done":true}\n\n') : { ok: false, json: async () => ({}) };
+      b.el('learn-screen').style.display = 'block'; b.load('learn.js'); c.auth({ id: 'u' });
+      b.el('learnTopic').value = 'Cells'; b.el('learnForm').fire('submit'); await wait(40);
+      answer = false;
+      b.run('pokenLearnNotes("Cells"); pokenLearnReflection({ gapNodes: [] }, "Cells")'); await wait(30);
+      answer = !gone;
+      b.el('learnTopicsBtn').fire('click'); await wait(40);
+      assert.equal(asked, 0, gone ? 'the topic is gone' : 'the retry saved it');
+    }
   },
   'M mutes, but not with Cmd or Ctrl held or in a dropdown': async () => {
     const b = browser(); b.load('app.js'); b.el('session-screen').style.display = 'flex'; b.run('_startupPlayed = true'); // the first key press plays a sound

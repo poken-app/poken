@@ -70,6 +70,14 @@ test('a hum in the grey zone does not keep a turn open for ever', () => {
   assert.ok(!g.inTurn);
 });
 
+test('speech with long grey gaps stays one turn', () => {
+  const g = new SpeechGate();
+  const gap = () => rep(150, () => noise(-45), 0.4);
+  const r = run(g, [...rep(8, () => voiced(-25), 0.9), ...gap(), ...rep(8, () => voiced(-25), 0.9), ...gap()], false);
+  assert.ok(!r.events.includes('end'));
+  assert.ok(g.inTurn);
+});
+
 test('student silent: a whisper can still open a turn', () => {
   const g = new SpeechGate();
   const r = run(g, rep(8, () => noise(-45), 0.8), false);
