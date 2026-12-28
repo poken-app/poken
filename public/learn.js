@@ -53,6 +53,7 @@
   let seq = 0;             // creation order ("oldest first" when trimming teaching notes)
   let topicId = null;      // this tree's learn_topics row, once saved
   let topicReady = null;   // Promise<topicId|null>; node saves wait on it
+  let owner = null;        // id of the person whose tree this is; it never goes into another account
   let pending = null;      // current selection: { nodeId, blockIdx, text, context }
   let askMode = false;     // toolbar shows the question input; ignore selection changes meanwhile
   let streamingCount = 0;
@@ -326,7 +327,7 @@
 
   function reset() {
     nodes = []; seq = 0; pending = null;   // not streamingCount: a request still running takes itself off
-    topicId = null; topicReady = null;
+    topicId = null; topicReady = null; owner = user?.id ?? null;
     treeEl.innerHTML = "";
     hideToolbar();
     teachBtn.disabled = true;
@@ -1416,7 +1417,7 @@
       extras: extrasOf(n), mastery: n.mastery,
       image_data: n.imageData || null,
     }));
-    const stash = { topic, language: langEl.value, rows };
+    const stash = { owner, topic, language: langEl.value, rows };
     try { sessionStorage.setItem(STASH_KEY, JSON.stringify(stash)); }
     catch (_) {
       // Over the ~5 MB quota (diagrams are big): keep the text, drop the pictures.
@@ -1483,7 +1484,11 @@
       firstAuthEvent = false;
       // Back from Google: rebuild the tree that was on screen. Which screen to open is the
       // return intent's job (app.js), so a sign-in started elsewhere doesn't land in Learn Mode.
-      if (stash?.rows?.length) rebuild(stash.topic, stash.language, stash.rows);
+      if (stash?.rows?.length) { rebuild(stash.topic, stash.language, stash.rows); owner = stash.owner ?? null; }
+    }
+    if (user) {
+      if (owner && owner !== user.id) { reset(); topic = ""; topicEl.value = ""; }
+      owner = user.id;
     }
     if (user && !wasSignedIn) saveAll();
     if (!user && wasSignedIn) {

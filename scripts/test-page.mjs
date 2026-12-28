@@ -555,6 +555,26 @@ const checks = {
       assert.notEqual(idOf(), before); // the old id may already belong to a saved topic
     }
   },
+  'Learn: a topic left on screen is not saved into the next person\'s account': async () => {
+    const kept = new Map();
+    for (const [first, next, saved] of [['u', 'u', 2], ['u', 'someone else', 1], [null, 'someone else', 1]]) for (const viaGoogle of [false, true]) {
+      const topics = []; kept.clear();
+      const page = () => {
+        const b = browser(), c = b.ctx; let sent = false;
+        c.sessionStorage = { getItem: k => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v), removeItem: k => kept.delete(k) };
+        c.pokenStore = { onAuthChange: cb => { c.auth = cb; }, listTopics: async () => [], signInWithGoogle: async () => true, createTopic: async () => { topics.push(c.who); return 't1'; }, saveNode: async () => false };
+        c.fetch = async () => ({ ok: true, body: { getReader: () => ({ read: async () => (sent ? { done: true } : (sent = true, { value: new TextEncoder().encode('data: {"text":"Cells divide."}\n\ndata: {"done":true}\n\n') })) }) } });
+        b.load('learn.js'); return b;
+      };
+      const as = async (b, id) => { b.ctx.who = id; b.ctx.auth(id && { id }); await wait(20); };
+      let b = page(); await as(b, first);
+      b.el('learnTopic').value = 'Cells'; await b.el('learnForm').fire('submit'); await wait(50);
+      if (first) await as(b, null);
+      if (viaGoogle) { await b.el('learnBannerSignIn').fire('click'); b = page(); }
+      await as(b, next);
+      assert.equal(topics.length, saved, `${first} then ${next}, through Google: ${viaGoogle}: ${topics}`);
+    }
+  },
   'setup tips keep rotating after a lesson': async () => {
     const b = browser(); b.load('app.js'); b.el('ambientCanvas').parentElement = b.el('p');
     b.run('showSetup()');
