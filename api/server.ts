@@ -690,7 +690,7 @@ export function coerceReflection(parsed: unknown, validIds: string[], topic: str
   return out;
 }
 
-async function generateReflection(
+export async function generateReflection(
   ai: GoogleGenAI,
   topic: string,
   sessionLog: SessionEntry[],
@@ -751,7 +751,9 @@ async function generateReflection(
       }],
     });
 
-    return coerceReflection(JSON.parse(result.text?.trim() || '{}'), learnIndex.map(n => n.id), topic);
+    // A blocked or empty reply must count as failed: without that flag it reads as a perfect lesson.
+    const parsed = JSON.parse(result.text?.trim() || 'null');
+    return parsed?.summary ? coerceReflection(parsed, learnIndex.map(n => n.id), topic) : reflectionFailed(topic);
   } catch {
     return reflectionFailed(topic);
   }

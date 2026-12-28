@@ -4,7 +4,7 @@
 // (server.ts throws at import unless GEMINI_API_KEY is non-empty; no network calls are made,
 //  so any placeholder value in .env is enough to run these.)
 import assert from 'node:assert/strict';
-import { buildReflectionSchema, coerceReflection, parseLearnIndex, LEARN_INDEX_MAX_ENTRIES, OPEN_QUESTION_REASONS } from '../api/server.js';
+import { buildReflectionSchema, coerceReflection, generateReflection, parseLearnIndex, LEARN_INDEX_MAX_ENTRIES, OPEN_QUESTION_REASONS } from '../api/server.js';
 
 const ids = ['n-light', 'n-calvin', 'n-atp'];
 const topic = 'Photosynthesis';
@@ -219,5 +219,12 @@ const topic = 'Photosynthesis';
   assert.ok(seeded.includes('seededAnswered'), 'seededAnswered is required when a question was seeded');
   assert.ok(plain.includes('openQuestions'), 'openQuestions is always in the schema');
 }
+
+// A reply with nothing in it is a failure, not a lesson with no gaps.
+const lesson = [1, 2].map(i => ({ role: 'teacher' as const, name: 'Teacher', text: `Point ${i}.`, time: i }));
+const answering = (text?: string) => ({ models: { generateContent: async () => ({ text }) } }) as any;
+for (const text of [undefined, '', '{}', '[]', '{"summary":"Cel'])
+  assert.equal((await generateReflection(answering(text), topic, lesson)).failed, true, `reply ${text}`);
+assert.equal((await generateReflection(answering('{"summary":"Cells.","gaps":[]}'), topic, lesson)).failed, undefined);
 
 console.log('test-reflection: all assertions passed');
