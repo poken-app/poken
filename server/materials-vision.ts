@@ -79,20 +79,26 @@ Format your response with clear section headers.`;
  * The trade: a text-layer PDF no longer gets its figures described, and scanned pages among typed ones are only named.
  */
 export async function readPdf(ai: GoogleGenAI, buf: Buffer, filename: string, alive: () => boolean = () => true): Promise<VisionAnalysisResult> {
+  let garbled: VisionAnalysisResult | undefined;
   try {
     const { text, pages, blank } = await pdfTextLayer(buf, alive);
     // Letters lost (Hindi) or stored as drawn shapes, back to front (Arabic, where 5–10 reads 10–5):
     // the text layer is there but wrong, so the page has to be looked at.
     const broken = text.match(/[\u0000\uFFFD\uFB50-\uFDF1\uFE70-\uFEFC]/g)?.length ?? 0;
-    if (pages > 0 && broken <= text.length / 500 && text.replace(/\s/g, '').length / pages >= MIN_TEXT_CHARS_PER_PAGE) {
+    if (pages > 0 && text.replace(/\s/g, '').length / pages >= MIN_TEXT_CHARS_PER_PAGE) {
       const missing = blank.length ? `[Pages with little or no readable text, perhaps scans or pictures: ${blank.slice(0, 50).join(', ')}${blank.length > 50 ? ` and ${blank.length - 50} more` : ''}]\n\n` : '';
-      return { text: missing + text.trim(), visualElements: [], filename, type: 'pdf', pageCount: pages };
+      const read: VisionAnalysisResult = { text: missing + text.trim(), visualElements: [], filename, type: 'pdf', pageCount: pages };
+      if (broken <= text.length / 500) return read;
+      garbled = { ...read, text: '[This file\'s text came out damaged: letters may be missing or in the wrong order. Do not trust its numbers.]\n' + read.text.replace(/\u0000/g, '') };
     }
   } catch (e: any) {
     if (!alive()) throw e; // nobody is waiting, so don't pay for vision
     console.warn('[Vision] PDF text layer unreadable, using vision:', e?.message);
   }
-  return analyzePdfWithVision(ai, buf, filename);
+  return analyzePdfWithVision(ai, buf, filename).catch(e => {
+    if (garbled) return garbled; // better than refusing the file
+    throw e;
+  });
 }
 
 async function analyzePdfWithVision(ai: GoogleGenAI, buf: Buffer, filename: string): Promise<VisionAnalysisResult> {
@@ -124,7 +130,8 @@ async function analyzePdfWithVision(ai: GoogleGenAI, buf: Buffer, filename: stri
   // Throw, never return an empty result: the callers would add a heading and report the file as read.
   if (!raw) throw new Error('No text came back for that PDF.');
   // Kept whole: picking it apart dropped table rows and any figure labelled a little differently.
-  return { text: raw, visualElements: [], filename, type: 'pdf' };
+  const cut = gen.candidates?.[0]?.finishReason === 'MAX_TOKENS' ? '\n\n[This file was too long to read in full. The rest of it is missing here.]' : '';
+  return { text: raw + cut, visualElements: [], filename, type: 'pdf' };
 }
 
 /** Full visual understanding of an image, not just OCR. */

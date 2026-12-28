@@ -273,6 +273,10 @@ const checks: [string, () => Promise<void>][] = [
     assert.match((await readPdf(ai, pdf('5C0F'), 'a.pdf')).text, /小小小/);
     assert.match((await readPdf(ai, pdf('2F29'), 'a.pdf')).text, /小小小/);
     assert.match(JSON.stringify(await readPdf(ai, pdf('FE95'), 'a.pdf')), /seen by vision/);
+    ai.models.generateContent = async () => ({ text: 'page one', candidates: [{ finishReason: 'MAX_TOKENS' }] });
+    assert.match((await readPdf(ai, pdf('FE95'), 'a.pdf')).text, /page one[^]*too long to read in full/);
+    ai.models.generateContent = async () => { throw new Error('503'); };
+    assert.match((await readPdf(ai, pdf('FE95'), 'a.pdf')).text, /^\[This file's text came out damaged[^]*\uFE95/, 'vision failed: the text, with a warning');
   }],
   ['an explanation Gemini cut short is kept and says so', async () => {
     const res = await fetch(H + '/api/learn/explain', { method: 'POST', headers: { origin: OK, 'x-forwarded-for': freshIp() }, body: JSON.stringify({ topic: 'CUTME' }) });
