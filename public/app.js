@@ -608,12 +608,28 @@ getStartedBtn.addEventListener("click", () => {
 
 // ── Persona selection ────────────────────────────────────────────────────────
 const personaCards = document.querySelectorAll(".persona-card");
-personaCards.forEach(card => {
-  card.addEventListener("click", () => {
-    personaCards.forEach(c => c.classList.toggle("selected", c === card));
-    selectedPersona = card.dataset.persona;
+function markPersona() {
+  personaCards.forEach(c => {
+    const on = c.dataset.persona === selectedPersona;
+    c.classList.toggle("selected", on);
+    c.setAttribute("aria-pressed", String(on));
   });
+}
+/** Lets the keyboard use an element that is not a real button. */
+function keyboardButton(el) {
+  el.tabIndex = 0;
+  el.setAttribute("role", "button");
+  el.addEventListener("keydown", (e) => {
+    if (e.target !== el || (e.key !== "Enter" && e.key !== " ")) return;
+    e.preventDefault();
+    el.click();
+  });
+}
+personaCards.forEach(card => {
+  keyboardButton(card);
+  card.addEventListener("click", () => { selectedPersona = card.dataset.persona; markPersona(); });
 });
+markPersona();
 
 if (customTopic) {
   customTopic.addEventListener("input", updateStartButton);
@@ -758,6 +774,8 @@ async function processFiles(files) {
 }
 
 fileDropZone.addEventListener("click", () => fileInput.click());
+keyboardButton(fileDropZone);
+fileDropZone.setAttribute("aria-label", "Add study materials");
 
 fileInput.addEventListener("change", () => {
   if (fileInput.files.length) processFiles(Array.from(fileInput.files));
@@ -1380,7 +1398,7 @@ async function startScreenShare() {
   await screenFeed.play().catch(() => {});
 
   // The browser's own "Stop sharing" button ends the track.
-  screenStream.getVideoTracks()[0].onended = turnOffScreenShare;
+  screenStream.getVideoTracks()[0].onended = () => { turnOffScreenShare(); sendMediaState({ screen: false }); };
 }
 
 function stopScreenShare() {
@@ -1866,7 +1884,7 @@ function attachMicResumeOnGesture() {
 /** The teacher started talking: tell the server, and stop the student if it was speaking. */
 function beginTeacherTurn() {
   vadInSpeech = true;
-  resetIdleTimer();
+  hideTimeoutModal(); // talking answers "Are you still there?"
   lastSpeechFrameTime = Date.now();
   setMicActive(true);
   if (currentOrbState !== "speaking") setOrbState("listening");
@@ -2029,8 +2047,9 @@ async function processSileroChunk(chunk, gen) {
     if (gen !== vadGeneration) return;
     const studentAudible = activeSources.length > 0 || (Date.now() - lastAudioChunkAt < 500);
     const { events, send } = speechGate.push(frame, prob, studentAudible);
-    for (const ev of events) onSpeechGateEvent(ev);
+    for (const ev of events) if (ev !== "end") onSpeechGateEvent(ev);
     for (const f of send) wsSend(float32ToPcm16(f.geminiGainDb > 0 ? SpeechGate.InputAgc.apply(f, f.geminiGainDb) : f));
+    if (events.includes("end")) onSpeechGateEvent("end"); // after its last frame: the server takes audio to mean "still talking"
     if (speechGate.inTurn && prob >= speechGate.o.positive) {
       resetIdleTimer();
       lastSpeechFrameTime = Date.now();
@@ -2291,6 +2310,7 @@ function showSetup() {
   setProTip();
   proTipInterval = setInterval(setProTip, 10000);
   startSetupHardware();
+  markPersona(); // it can be changed during a lesson
   updateStartButton();
   updateResumeButton();
   setOrbState("idle");
@@ -2354,7 +2374,14 @@ function restoreScreenAfterSignIn() {
 }
 
 window.pokenShowLanding = showLanding;
-window.pokenConnect = connect;
+// For lessons started from Learn or Open questions. They skip the setup screen, so files and notes left there
+// from an earlier lesson must not go along unseen.
+window.pokenConnect = () => {
+  uploadedFiles = [];
+  materialsEl.value = "";
+  renderFileList();
+  return connect();
+};
 window.pokenScreens.register("landing", () => showLanding());
 window.pokenScreens.register("setup", () => {
   landingScreen.style.display = "none";
@@ -2459,6 +2486,7 @@ window.addEventListener("DOMContentLoaded", () => {
 });
 
 function showReflection(data) {
+  lastError = null; // the lesson got over it
   // Learn Mode marks the explanations behind any gaps as shaky, so the tree shows what to dig into.
   try { if (!data.failed) window.pokenLearnReflection?.(data); } catch (e) { console.warn("[Poken] learn reflection hook:", e); }
   // Open questions: save what this session left hanging, and close the one it was started to
@@ -2915,7 +2943,7 @@ async function connect(opts = {}) {
       }
       if (msg.type === "material_processed" && materialAnalysesInFlight > 0) {
         materialAnalysesInFlight--;
-        const read = sessionDocs.find(d => d.reading && d.name === msg.filename);
+        const read = sessionDocs.find(d => d.reading && d.name.slice(0, 200) === msg.filename);
         if (read) read.reading = false;
         if (materialAnalysesInFlight === 0 || msg.reason) {
           showSessionToast(msg.failed ? (msg.reason || `Couldn't read "${msg.filename}"`) : `Shared "${msg.filename}" with class`, msg.failed ? "error" : "success");
@@ -3152,7 +3180,9 @@ function sendChatMessage() {
   const text = chatInput.value.trim();
   if (!text) return;
   if (!handoverInProgress && !wsOpen()) return;
-  resetIdleTimer();
+  hideTimeoutModal();
+  // Frames are only sent around speech, so a typed message brings its own picture of the board or screen.
+  if (whiteboardEnabled || screenEnabled) captureAndSendScreenshot("video_frame");
   wsSend(JSON.stringify({ type: "text_input", text }));
   const entry = addTranscriptEntry("You (typed)", "teacher");
   entry.rawText = text;
@@ -3196,7 +3226,7 @@ sessionHomeBtn?.addEventListener("click", leaveSession);
 document.getElementById("sessionBackBtn")?.addEventListener("click", leaveSession);
 
 // ── Vision refresh ──────────────────────────────────────────────────────────
-function captureAndSendScreenshot() {
+function captureAndSendScreenshot(type = "vision_screenshot") {
   if (!wsOpen()) return;
   const W = 1280, H = 720;
   const shotCanvas = document.createElement("canvas");
@@ -3210,7 +3240,7 @@ function captureAndSendScreenshot() {
   const camEl = cameraPipFeed || cameraFeed;
   if (camEl?.srcObject)                 sources.push({ type: "camera", el: camEl });
   if (screenFeed?.srcObject)            sources.push({ type: "screen", el: screenFeed });
-  if (whiteboardCanvas?.width > 0)      sources.push({ type: "whiteboard", el: whiteboardCanvas });
+  if (whiteboardEnabled && whiteboardCanvas?.width > 0) sources.push({ type: "whiteboard", el: whiteboardCanvas });
 
   // Tile so every source gets as many pixels as possible (camera spans the top row of three).
   if (sources.length === 1) {
@@ -3241,7 +3271,7 @@ function captureAndSendScreenshot() {
   }
 
   const base64 = shotCanvas.toDataURL("image/jpeg", 0.7).split(",")[1];
-  try { ws.send(JSON.stringify({ type: "vision_screenshot", base64 })); } catch (_) {}
+  try { ws.send(JSON.stringify({ type, base64 })); } catch (_) {}
 }
 
 // learn.js registers its own restorer when it loads, and it loads after this file.

@@ -11,7 +11,18 @@ assert.equal(detectLanguageSwitchRequest('swi tch to chi nese'), 'Simplified Chi
 assert.equal(detectLanguageSwitchRequest('let\'s continue in Spanish'), 'Spanish');
 assert.equal(detectLanguageSwitchRequest('可以用中文吗'), 'Simplified Chinese');
 assert.equal(detectLanguageSwitchRequest('please respond in English from now on'), 'English');
-// not requests: a language merely mentioned
+for (const [text, language] of [
+  ['Can you speak French?', 'French'], ['speak Spanish please', 'Spanish'], ['Could you explain that in German?', 'German'],
+  ['OK. Switch from English to Hindi', 'Hindi'], ['change the language to Arabic, I am tired', 'Arabic'], ['please say that again in Portuguese', 'Portuguese'],
+  ['switch to Chinese because I like it', 'Simplified Chinese'], ["Let's try French", 'French'], ['用英语讲', 'English'], ['我们说中文吧', 'Simplified Chinese'],
+] as const) assert.equal(detectLanguageSwitchRequest(text), language, text);
+// not requests: a lesson that mentions a language or a people
+for (const text of [
+  'Let me explain how the French Revolution started in 1789.', "I'll explain the Chinese remainder theorem in three steps.",
+  'Can you explain why we write Arabic numerals in place value order?', 'So say the French and Indian War ended in 1763.',
+  'I want to talk about Spanish colonies in the Americas.', "Let's go to the German unification of 1871.", 'People in Brazil speak Portuguese.',
+  'How do you say water in French?', 'They answered the king in French.', '法国人说法语和一点英语的历史很长', 'Teach me to use English units',
+]) assert.equal(detectLanguageSwitchRequest(text), null, text);
 assert.equal(detectLanguageSwitchRequest('the word for water in Spanish is agua'), null);
 assert.equal(detectLanguageSwitchRequest('Chinese porcelain was traded along the Silk Road'), null);
 assert.equal(detectLanguageSwitchRequest('so the water evaporates'), null);

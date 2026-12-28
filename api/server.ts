@@ -256,21 +256,26 @@ const LANGUAGE_ALIASES: [string, string][] = [
   ['hindi', 'Hindi'], ['हिंदी', 'Hindi'], ['हिन्दी', 'Hindi'], ['印地语', 'Hindi'],
   ['arabic', 'Arabic'], ['العربية', 'Arabic'], ['عربي', 'Arabic'], ['阿拉伯语', 'Arabic'],
 ];
-// "switch to", "can you speak in", "say that in", "let's continue in" … followed by a language name.
-const SWITCH_CUE = /\b(switch|change|speak|talk|say|continue|go on|carry on|respond|reply|answer|explain|teach|do (this|it)|let'?s (try|do|go|continue))\b[^.?!]{0,40}?\b(in|to|into|using)\b/i;
-const SWITCH_CUE_CJK = /(用|说|讲|换成|改用|切换到|改成|换到)/;
-const SWITCH_CUE_SPACELESS = /(switch|change|speak|talk|say|continue|explain|teach|doit|dothis|try)(the)?(language)?(to|in|into)?$/;
+// All of these see the text without spaces, because Gemini's speech recognition splits words ("swi tch to chi nese").
+// The cue must lead straight to the language name ("switch to", "can you speak", "say that in"), and the name must end
+// the clause: "explain how the French Revolution started" and "why we write Arabic numerals" are lessons, not requests.
+const SWITCH_CUE = /(switch|change|speak|talk|say|continue|goon|carryon|respond|reply|answer|explain|teach|do(this|it)|let['’]?s(try|do|go))(?!ed|dto|ing)[^.,?!;:]{0,40}?(in|to|into|using)(the)?$/;
+const SPEAK_CUE = /(^|[.,?!;:]|canyou|couldyou|willyou|wouldyou|canwe|couldwe|please|let['’]?s|now|just|tryto|you(can|should|could)|i['’]?(dlike|want)(you)?to)(speak|talk|try)$/;
+const HOW_TO_SAY = /how(do|does|would|can|could|to)?(you|we|i|they|one)?say[^.?!]*$/;
+const AFTER_NAME = /^(language|please|now|instead|again|today|then|too|ok|okay|if|from(now|here)|for|with|so|because|since|i|we|and(then|keep|continue|let|start))|^[^\p{L}\p{N}]|^$/u;
+const SWITCH_CUE_CJK = /(用|说|讲|换成|改用|切换到|切换成|改成|换到)$/;
+const AFTER_NAME_CJK = /^(吗|吧|呢|好|了|讲|说|回|继续|解释|聊|教|来|可|行|跟|给|谢)|^[^\p{L}\p{N}]|^$/u;
 
 /** The language the teacher asked to switch to, or null. Survives Gemini's fragmented ASR ("swi tch to chi nese"). */
 export function detectLanguageSwitchRequest(text: string): string | null {
-  const lower = text.toLowerCase();
-  const stripped = lower.replace(/\s+/g, '');
+  const stripped = text.toLowerCase().replace(/\s+/g, '');
   for (const [alias, lang] of LANGUAGE_ALIASES) {
     const a = alias.replace(/\s+/g, '');
-    const idx = stripped.indexOf(a);
-    if (idx < 0) continue;
-    if (SWITCH_CUE.test(text) || SWITCH_CUE_CJK.test(text)) return lang;
-    if (SWITCH_CUE_SPACELESS.test(stripped.slice(Math.max(0, idx - 24), idx))) return lang;
+    for (let at = stripped.indexOf(a); at >= 0; at = stripped.indexOf(a, at + 1)) {
+      const before = stripped.slice(Math.max(0, at - 70), at), after = stripped.slice(at + a.length, at + a.length + 12);
+      if ((SWITCH_CUE.test(before) || SPEAK_CUE.test(before)) && !HOW_TO_SAY.test(before) && AFTER_NAME.test(after)) return lang;
+      if (SWITCH_CUE_CJK.test(before) && AFTER_NAME_CJK.test(after)) return lang;
+    }
   }
   return null;
 }
@@ -948,6 +953,8 @@ function buildServer(): http.Server {
   // ONNX Runtime Web for the browser's Silero VAD (public/speech-gate.js), served from the
   // installed package so the 15 MB runtime is neither committed nor fetched from a CDN.
   const ORT_FILES = new Set(['ort.wasm.min.js', 'ort-wasm-simd-threaded.mjs', 'ort-wasm-simd-threaded.wasm']);
+  // The voice detector is 6 MB and changes rarely. app.js and the rest stay uncached, so a deploy shows at once.
+  app.use('/vendor/*', async (c, next) => { await next(); if (c.res.ok) c.header('Cache-Control', 'public, max-age=86400'); });
   app.use('/vendor/ort/*', async (c, next) => (ORT_FILES.has(c.req.path.slice('/vendor/ort/'.length)) ? next() : c.notFound()));
   app.use('/vendor/ort/*', compress()); // the 15 MB .wasm gzips to under 4 MB
   app.use('/vendor/ort/*', serveStatic({

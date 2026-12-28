@@ -234,6 +234,50 @@ const checks = {
     assert.match(JSON.stringify(got(p, 'session_handover')[0].resumeToken.logTail), /LASTSENTENCE/);
     p.run('disconnect(true)');
   },
+  'the last piece of a sentence is sent before its end': async () => {
+    const p = await lesson(p => p.load('speech-gate.js'));
+    p.run('sileroSession = {}; speechGate = new SpeechGate(); inputAgc = new SpeechGate.InputAgc(); var prob = 0; sileroProbability = async () => prob');
+    const feed = async (prob, n, amp) => { p.run(`prob = ${prob}`); for (let i = 0; i < n; i++) await p.run(`processSileroChunk(Float32Array.from({ length: 512 }, (_, i) => ${amp} * Math.sin(i / 17)), vadGeneration)`); };
+    await feed(0.9, 30, 0.2); await feed(0.01, 80, 0.0001);
+    const sent = p.sockets[0].sent;
+    assert.ok(sent.includes('binary'));
+    assert.ok(sent.findLastIndex(m => m.type === 'speech_end') > sent.lastIndexOf('binary'));
+    p.run('disconnect(true)');
+  },
+  'a typed message brings a picture of the open board, and of nothing else': async () => {
+    const p = await lesson();
+    p.el('whiteboardCanvas').width = 800; // the canvas keeps its size, and an old drawing, while the board is closed
+    p.run('var drawn = []; const make = document.createElement; document.createElement = t => Object.assign(make(t), { getContext: () => new Proxy({}, { get: (_, k) => k === "drawImage" ? el => drawn.push(el.id) : () => {}, set: () => true }) })');
+    const frames = () => p.sockets[0].sent.filter(m => m.type === 'video_frame').length;
+    const type = () => { p.el('chatInput').value = 'look'; p.run('sendChatMessage()'); };
+    type();
+    assert.equal(frames(), 0);
+    p.run('captureAndSendScreenshot()');
+    assert.equal(p.run('drawn.length'), 0);
+    p.run('whiteboardEnabled = true'); type();
+    assert.equal(frames(), 1);
+    assert.equal(p.run('drawn.join()'), 'whiteboardCanvas');
+    p.run('disconnect(true)');
+  },
+  'talking answers "Are you still there?", and "Stop sharing" is passed on': async () => {
+    const p = await lesson(), track = { stop() {} };
+    p.run('showTimeoutModal(); beginTeacherTurn()');
+    assert.equal(p.el('timeoutModal').classList.contains('visible'), false);
+    assert.equal(p.run('idleCountdownInterval'), null);
+    p.ctx.navigator.mediaDevices.getDisplayMedia = async () => ({ getTracks: () => [track], getVideoTracks: () => [track] });
+    p.run('screenEnabled = true'); await p.run('startScreenShare()');
+    track.onended();
+    assert.equal(p.sockets[0].sent.at(-1).screen, false);
+    p.run('disconnect(true)');
+  },
+  'a lesson started from Learn leaves earlier files and notes behind': async () => {
+    const p = page(port); cfg.openDelay = 100;
+    p.run('uploadedFiles.push({ name: "old.txt", mimeType: "text/plain", base64: "YWFh", size: 3 }); materialsEl.value = "old notes"');
+    p.run('pokenConnect()');
+    await until('lesson', () => p.run('sessionReady'));
+    assert.deepEqual(p.sockets[0].sent.map(m => m.type).filter(t => /material/.test(t)), []);
+    p.run('disconnect(true)');
+  },
   'a file the student had not read when the connection dropped is reported': async () => {
     const p = await lesson();
     p.type('hi'); await until('token', () => p.run('!!resumeToken'));
@@ -312,8 +356,10 @@ const checks = {
       b.el('learnTopic').value = 'T'.repeat(275);
       await b.el('learnForm').fire('submit'); await wait(50);
       assert.equal(b.run('pokenLearnIndex("T".repeat(200)).length'), 1);
+      const idOf = () => b.run('pokenLearnIndex("T".repeat(200))[0]?.id'), before = idOf();
       c.auth(null);
       assert.equal(b.run('pokenLearnIndex("T".repeat(200)).length'), saves ? 0 : 1);
+      assert.notEqual(idOf(), before); // the old id may already belong to a saved topic
     }
   },
   'Learn: a saved topic that loads late does not replace a new explanation': async () => {

@@ -1428,9 +1428,20 @@
     if (user && !wasSignedIn) saveAll();
     if (!user && wasSignedIn) {
       topicReady = null; topicId = null;   // stop saving
-      // An unsaved tree stays on screen. A saved one goes: signing in again would save it a second
-      // time under the same ids, which empties the first copy.
+      // A saved tree leaves the screen. One with unsaved work stays, under new ids: the next sign-in
+      // saves it as a new topic, and the old ids would move the rows out of the first one.
       if (!hasUnsavedWork()) { reset(); topic = ""; topicEl.value = ""; }
+      else {
+        const fresh = new Map(nodes.map(n => [n.id, crypto.randomUUID()]));
+        for (const n of nodes) {
+          n.id = fresh.get(n.id);
+          n.parentId = fresh.get(n.parentId) ?? null;
+          n.saved = false;
+          n.imagePath = null;
+          n.el.dataset.nodeId = n.id;
+          for (const p of n.el.querySelectorAll("[data-node-id]")) p.dataset.nodeId = n.id;
+        }
+      }
     }
     if (!nodes.length && screen.style.display === "block") showTopics();
     updateBanner();
@@ -1494,7 +1505,7 @@
     window.pokenSeedQuestion = null; // this session is about the topic, not an open question
     teachBtn.disabled = true;
     hide();
-    await connect();
+    await window.pokenConnect();
     teachBtn.disabled = false;
   });
 
