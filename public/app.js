@@ -153,7 +153,7 @@ let selectedPersona  = "eager";
 const sessionPersonaEl = document.getElementById("sessionPersona");
 if (sessionPersonaEl) {
   sessionPersonaEl.addEventListener("change", () => {
-    if (wsOpen()) ws.send(JSON.stringify({ type: "set_persona", persona: sessionPersonaEl.value }));
+    if (wsOpen() || handoverInProgress) wsSend(JSON.stringify({ type: "set_persona", persona: sessionPersonaEl.value }));
     else sessionPersonaEl.value = selectedPersona;
   });
 }
@@ -203,13 +203,32 @@ function wsOpen() {
   return !!ws && ws.readyState === WebSocket.OPEN;
 }
 
-/** Send to the live socket, or queue it during a handover. */
+/** Send to the live socket, or queue it during a handover. The new socket opens a second or two before
+ *  the server can use what arrives on it, so an open socket is not enough: session_ready ends the handover. */
 function wsSend(payload) {
-  if (wsOpen()) { try { ws.send(payload); } catch (_) {} return; }
   if (handoverInProgress) {
     handoverQueue.push(payload);
     if (handoverQueue.length > HANDOVER_QUEUE_MAX) handoverQueue.shift();
+  } else if (wsOpen()) { try { ws.send(payload); } catch (_) {} }
+}
+
+// The server takes messages up to 1 MB, so files go in pieces. A multiple of 4 keeps each one valid base64.
+const FILE_PIECE_CHARS = 700_000;
+function sendFile(sock, { name, mimeType, base64 }) {
+  for (let i = 0; i < base64.length; i += FILE_PIECE_CHARS) {
+    sock.send(JSON.stringify({ type: "material_file", name, mimeType, base64: base64.slice(i, i + FILE_PIECE_CHARS), last: i + FILE_PIECE_CHARS >= base64.length }));
   }
+}
+
+// Goes up whenever a screen that uses the camera or mic is left. The browser can take seconds to hand
+// over a stream (a permission prompt), and one that arrives after that must be switched off, not used.
+let mediaGeneration = 0;
+class LeftScreen extends Error {}
+async function openMedia(request, generation = mediaGeneration) {
+  const stream = await request;
+  if (generation === mediaGeneration) return stream;
+  stream.getTracks().forEach(t => t.stop());
+  throw new LeftScreen("left the screen");
 }
 
 function storeSessionForResume() {
@@ -494,6 +513,7 @@ function setSetupPreviewPlaceholder(previewEl, text) {
 }
 
 function stopSetupHardware() {
+  mediaGeneration++;
   if (setupMicAnimationId) {
     cancelAnimationFrame(setupMicAnimationId);
     setupMicAnimationId = null;
@@ -524,7 +544,7 @@ async function startSetupHardware() {
   const previewEl = document.getElementById("setupPreviewVideo");
   const barEl = document.getElementById("setupMicBar");
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: MIC_AUDIO_CONSTRAINTS });
+    const stream = await openMedia(navigator.mediaDevices.getUserMedia({ video: true, audio: MIC_AUDIO_CONSTRAINTS }));
     setupPreviewStream = stream;
     if (previewEl) {
       previewEl.innerHTML = "";
@@ -558,6 +578,7 @@ async function startSetupHardware() {
     }
     tick();
   } catch (e) {
+    if (e instanceof LeftScreen) return;
     console.warn("[Poken] Setup hardware:", e);
     if (previewEl) setSetupPreviewPlaceholder(previewEl, "Camera unavailable");
   }
@@ -1328,27 +1349,29 @@ window.addEventListener("resize", () => applyCameraPosition());
 
 // ── Camera management ────────────────────────────────────────────────────────
 async function startCamera(withAudio = false) {
-  cameraStream = await navigator.mediaDevices.getUserMedia({
+  const stream = cameraStream = await openMedia(navigator.mediaDevices.getUserMedia({
     video: { width: 640, height: 360, frameRate: 30 },
     audio: withAudio,
-  });
+  }));
   cameraFeed.srcObject = cameraStream;
   cameraPipFeed.srcObject = cameraStream;
   await cameraFeed.play().catch(() => {});
   await cameraPipFeed.play().catch(() => {});
+  return stream;
 }
 
 function stopCamera() {
-  if (cameraStream) { cameraStream.getTracks().forEach(t => t.stop()); cameraStream = null; }
+  // Video only: the mic may be using this stream's sound. disconnect() stops both.
+  if (cameraStream) { cameraStream.getVideoTracks().forEach(t => t.stop()); cameraStream = null; }
   cameraFeed.srcObject = null;
   cameraPipFeed.srcObject = null;
 }
 
 // ── Screen share management ─────────────────────────────────────────────────
 async function startScreenShare() {
-  screenStream = await navigator.mediaDevices.getDisplayMedia({
+  screenStream = await openMedia(navigator.mediaDevices.getDisplayMedia({
     video: { cursor: "always" },
-  });
+  }));
   screenFeed.srcObject = screenStream;
   await screenFeed.play().catch(() => {});
 
@@ -1693,9 +1716,13 @@ async function sendSessionMaterialFile(file) {
     return;
   }
 
-  if (wsOpen()) {
+  // Not queued: the queue is for speech, and the server is not ready for a file until the lesson is back.
+  if (handoverInProgress || !wsOpen()) {
+    showSessionToast(`"${file.name}" was not shared. Try again once you're reconnected.`, "error");
+    setTimeout(() => { if (!materialAnalysesInFlight) hideSessionToast(); }, 5000);
+  } else {
     try {
-      ws.send(JSON.stringify({ type: "material_file", name: file.name, mimeType, base64 }));
+      sendFile(ws, { name: file.name, mimeType, base64 });
       sessionDocs.push({ name: file.name, mimeType, url: URL.createObjectURL(file) });
       if (viewMaterialBtn) viewMaterialBtn.hidden = false;
       materialAnalysesInFlight++;
@@ -2031,7 +2058,7 @@ async function startMic(existingStream = null) {
   micStartedAt = Date.now();
   sileroActive = false;
   loadSilero(); // async; the energy detector covers the first moments until it is ready
-  micStream = existingStream || await navigator.mediaDevices.getUserMedia({ audio: MIC_AUDIO_CONSTRAINTS });
+  micStream = existingStream || await openMedia(navigator.mediaDevices.getUserMedia({ audio: MIC_AUDIO_CONSTRAINTS }));
   // Use only the audio tracks to avoid re-stopping video tracks on disconnect
   const audioOnlyStream = new MediaStream(micStream.getAudioTracks());
   micContext = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: SEND_SAMPLE_RATE });
@@ -2152,7 +2179,7 @@ function showTimeoutModal() {
     countEl.textContent = String(idleCountdownSec);
     if (idleCountdownSec <= 0) {
       hideTimeoutModal();
-      if (wsOpen()) endSessionForReflection();
+      endLesson();
     }
   }, 1000);
 }
@@ -2163,12 +2190,21 @@ function hideTimeoutModal() {
   resetIdleTimer();
 }
 
+const REQUEST_REFLECTION = JSON.stringify({ type: "request_reflection" });
+
+/** End the lesson: with a reflection if there is (or will again be) a connection to ask on. */
+function endLesson() {
+  if (awaitingReflection) return;
+  if (sessionReady && (wsOpen() || handoverInProgress)) endSessionForReflection();
+  else disconnect();
+}
+
 /** Ask the server for the reflection and show the loading screen while it is written. */
 function endSessionForReflection() {
   if (screenEnabled) turnOffScreenShare();
   awaitingReflection = true;
   stopPlayback();
-  try { ws.send(JSON.stringify({ type: "request_reflection" })); } catch (_) {}
+  wsSend(REQUEST_REFLECTION);
   stopBtn.disabled = true;
   sessionScreen.style.display = "none";
   reflectionLoadingScreen?.classList.add("visible");
@@ -2545,12 +2581,20 @@ function revisitConcept(label, nodeId, gapText = "") {
   setupScreen.style.display = "block";
 }
 
+let setupTimer = null;
 function disconnect(keepScreen = false) {
+  clearTimeout(setupTimer);
   // A session started from Open Questions carries a seed question that is settled when the
   // reflection arrives (showReflection → pokenSettleSeedQuestion, which runs after
   // disconnect(true)). A full disconnect means no reflection is coming, so drop the seed
   // here or it opens the next, unrelated session.
   if (!keepScreen) window.pokenSeedQuestion = null;
+  mediaGeneration++;
+  // The reflection is not coming: bring back the lesson screen, where the error below is shown.
+  if (awaitingReflection && !keepScreen) {
+    reflectionLoadingScreen?.classList.remove("visible");
+    sessionScreen.style.display = "flex";
+  }
   if (ws) {
     ws.onclose = null;
     try { ws.close(); } catch (_) {}
@@ -2567,6 +2611,7 @@ function disconnect(keepScreen = false) {
   materialsContext = "";
   clearStoredSession();
   if (micProcessor) { try { micProcessor.disconnect(); } catch (_) {} micProcessor = null; }
+  cameraStream?.getTracks().forEach(t => t.stop());
   if (micStream) { micStream.getAudioTracks().forEach(t => t.stop()); micStream = null; }
   if (micContext) { try { micContext.close(); } catch (_) {} micContext = null; }
   stopCamera();
@@ -2605,7 +2650,7 @@ function disconnect(keepScreen = false) {
   if (!keepScreen) {
     // An error stays on screen long enough to read before returning to setup.
     if (lastError) setStatus(lastError, "error");
-    setTimeout(showSetup, lastError ? 4000 : 800);
+    setupTimer = setTimeout(showSetup, lastError ? 4000 : 800);
   }
 }
 
@@ -2626,6 +2671,7 @@ function scheduleResume(reason) {
 function beginClientHandover(token, reason) {
   if (handoverInProgress) return;
   if (token) resumeToken = token;
+  if (awaitingReflection) return; // it comes on this socket; onclose asks again if it doesn't
   if (!resumeToken) return;
   handoverInProgress = true;
   handoverQueue = [];
@@ -2647,7 +2693,7 @@ const STALE_SOCKET_OK = new Set(["audio", "transcript", "teacher_transcript", "t
 async function connect(opts = {}) {
   const resuming = !!(opts.resume && resumeToken);
   // In-session handover: the session screen is already up, so nothing on it is reset.
-  const freshScreen = !resuming || sessionScreen.style.display !== "flex";
+  const freshScreen = !resuming || (sessionScreen.style.display !== "flex" && !awaitingReflection);
 
   if (freshScreen) {
     lastError = null;
@@ -2665,6 +2711,7 @@ async function connect(opts = {}) {
     cameraEnabled = useCameraEl.checked;
     whiteboardEnabled = useWhiteboardEl.checked;
     screenEnabled = false; // screen share is only ever started mid-session
+    handoverInProgress = resuming; // after a reload too, a failed attempt is retried and typing is queued
   }
 
   if (freshScreen) {
@@ -2704,21 +2751,21 @@ async function connect(opts = {}) {
       if (resuming) {
         // The analyzed materials ride along so the new invocation never re-runs vision.
         sock.send(JSON.stringify({ type: "resume", token: resumeToken, materialsContext }));
-      } else {
-        // Pasted notes go over the socket, not the URL (URLs are logged and length-capped)
-        if (sessionMaterials) sock.send(JSON.stringify({ type: "materials_text", text: sessionMaterials }));
-        // The explanations behind those notes, so the reflection can point its gaps back at them.
-        const learnIndex = window.pokenLearnIndex?.(sessionTopic);
-        if (learnIndex?.length) sock.send(JSON.stringify({ type: "learn_index", nodes: learnIndex }));
-        // Started from the Open Questions page: the student opens by asking this again.
-        // Only the question travels, never the old transcript.
-        const seed = window.pokenSeedQuestion;
-        if (seed?.question) sock.send(JSON.stringify({ type: "seed_question", question: seed.question }));
-        // Files go before ready_to_start so the server can fold them into the system instruction.
-        for (const { name, mimeType, base64 } of uploadedFiles) {
-          try { sock.send(JSON.stringify({ type: "material_file", name, mimeType, base64 })); } catch (_) {}
-        }
+      } else if (sessionMaterials) {
+        // Pasted notes go over the socket, not the URL (URLs are logged and length-capped).
+        // The server reads the first 60,000 characters.
+        sock.send(JSON.stringify({ type: "materials_text", text: sessionMaterials.slice(0, 60_000) }));
       }
+      // The explanations behind those notes, so the reflection can point its gaps back at them.
+      // Sent again after a reconnect, like the question below: the server keeps neither.
+      const learnIndex = window.pokenLearnIndex?.(sessionTopic);
+      if (learnIndex?.length) sock.send(JSON.stringify({ type: "learn_index", nodes: learnIndex }));
+      // Started from the Open Questions page: the student opens by asking this again.
+      // Only the question travels, never the old transcript.
+      const seed = window.pokenSeedQuestion;
+      if (seed?.question) sock.send(JSON.stringify({ type: "seed_question", question: seed.question }));
+      // Files go before ready_to_start so the server can fold them into the system instruction.
+      if (!resuming) for (const file of uploadedFiles) sendFile(sock, file);
       // Server now analyzes the materials, creates the Live session and replies session_ready.
       sock.send(JSON.stringify({ type: "ready_to_start" }));
     } catch (e) {
@@ -2730,22 +2777,28 @@ async function connect(opts = {}) {
     if (ws !== sock) return; // replaced by a handover — ignore
     debugLog('error', `WebSocket closed (code ${ev.code}${ev.reason ? ': ' + ev.reason : ''})`);
     resetMaterialAnalyses();
-    if (awaitingReflection) return;
     if (handoverInProgress) {
       // The replacement socket died before session_ready. The server caps connections per address,
       // so give back the old one's place before trying again.
       if (oldWs) { oldWs.onclose = null; try { oldWs.close(); } catch (_) {} oldWs = null; }
-      resumeFailures++;
-      if (resumeFailures >= RESUME_MAX_FAILURES) {
-        lastError = lastError || "Could not reconnect to the session.";
-        disconnect();
-      } else {
-        scheduleResume(`reconnect attempt ${resumeFailures} failed`);
-      }
+    } else if (sessionReady && resumeToken) {
+      if (awaitingReflection) handoverQueue.push(REQUEST_REFLECTION); // the one sent went with this connection
+    } else {
+      if (awaitingReflection) lastError = lastError || "The connection was lost before your reflection was written.";
+      disconnect();
       return;
     }
-    if (sessionReady && resumeToken) { scheduleResume(`connection closed (code ${ev.code})`); return; }
-    disconnect();
+    if (handoverInProgress || awaitingReflection) resumeFailures++;
+    if (resumeFailures >= RESUME_MAX_FAILURES) {
+      lastError = lastError || (awaitingReflection ? "The connection was lost before your reflection was written." : "Could not reconnect to the session.");
+      const held = [resumeToken, materialsContext];
+      disconnect();
+      [resumeToken, materialsContext] = held;
+      storeSessionForResume(); // the setup screen offers to resume it
+      resumeToken = null; materialsContext = "";
+    } else {
+      scheduleResume(`connection closed (code ${ev.code}), ${resumeFailures} failed attempts`);
+    }
   };
 
   sock.onerror = () => {
@@ -2779,7 +2832,7 @@ async function connect(opts = {}) {
         sessionReady = true;
         updateActivity();
         startIdleCheck();
-        resumeFailures = 0;
+        if (!awaitingReflection) resumeFailures = 0;
         if (!resuming && sessionLearnNotes) {
           showSessionToast("Your student has read your Learn notes on this topic", "success");
           setTimeout(() => hideSessionToast(), 4000);
@@ -2796,24 +2849,22 @@ async function connect(opts = {}) {
           storeSessionForResume();
           setStatus("Reconnected — keep going.", "connected");
         }
-        if (!micProcessor) {
+        if (!micProcessor && !awaitingReflection) {
           // The session clock runs even if the hardware fails — typed teaching still counts.
           if (!timerInterval) startTimer(resuming ? (resumeToken.elapsedMs || 0) : 0);
+          const generation = mediaGeneration;
           (async () => {
             try {
-              if (cameraEnabled) {
-                await startCamera(true);
-                await startMic(cameraStream);
-              } else {
-                await startMic();
-              }
+              const stream = cameraEnabled ? await startCamera(true) : null;
+              if (generation === mediaGeneration) await startMic(stream);
+              if (generation !== mediaGeneration) return; // the teacher has left
               if (whiteboardEnabled) {
                 initWhiteboard();
               }
               updateMediaLayout();
               startFrameSending();
             } catch (e) {
-              setStatus("Camera/mic failed: " + e.message, "error");
+              if (!(e instanceof LeftScreen)) setStatus("Camera/mic failed: " + e.message, "error");
             }
           })();
         }
@@ -2838,6 +2889,10 @@ async function connect(opts = {}) {
 
       // Handover / resume bookkeeping
       if (msg.type === "session_context") { materialsContext = msg.materialsContext || ""; }
+      if (msg.type === "notice" && msg.message) {
+        showSessionToast(msg.message, "error");
+        setTimeout(() => { if (!materialAnalysesInFlight) hideSessionToast(); }, 8000);
+      }
       if (msg.type === "material_processed" && materialAnalysesInFlight > 0) {
         materialAnalysesInFlight--;
         if (materialAnalysesInFlight === 0 || msg.reason) {
@@ -2987,14 +3042,13 @@ startBtn.addEventListener("click", async () => {
 
 stopBtn.addEventListener("click", () => {
   playButtonSound("end");
-  if (wsOpen()) endSessionForReflection();
-  else disconnect();
+  endLesson();
 });
 
 document.getElementById("timeoutStayBtn")?.addEventListener("click", () => hideTimeoutModal());
 
 function sendMediaState(state) {
-  if (wsOpen()) ws.send(JSON.stringify({ type: "media_state", ...state }));
+  if (wsOpen()) ws.send(JSON.stringify({ type: "media_state", ...state })); // a handover re-sends it when it ends
 }
 
 muteBtn.addEventListener("click", () => {
@@ -3004,6 +3058,7 @@ muteBtn.addEventListener("click", () => {
     : '<span class="icon">&#x1F3A4;</span> Mute';
   muteBtn.classList.toggle("muted", micMuted);
   if (micMuted) {
+    if (vadInSpeech) endTeacherTurn(); // or the server waits for the rest of the sentence
     setMicActive(false);
     vadInSpeech = false;
     vadSilenceCount = 0;
@@ -3026,8 +3081,10 @@ camToggleBtn.addEventListener("click", async () => {
       cameraEnabled = true;
       updateMediaLayout(); // the PiP container must be visible before play()
       await startCamera();
+      if (!cameraEnabled) return stopCamera(); // switched off again while the browser was asking
       sendMediaState({ camera: true });
     } catch (e) {
+      if (e instanceof LeftScreen) return;
       cameraEnabled = false;
       updateMediaLayout();
       setStatus("Camera failed: " + e.message, "error");
@@ -3055,9 +3112,11 @@ screenToggleBtn.addEventListener("click", async () => {
       screenEnabled = true;
       updateMediaLayout(); // show the container before the stream starts
       await startScreenShare();
+      if (!screenEnabled) return stopScreenShare(); // the lesson ended while the browser was asking
       startFrameSending();
       sendMediaState({ screen: true });
     } catch (e) {
+      if (e instanceof LeftScreen) return;
       screenEnabled = false;
       updateMediaLayout();
       if (e.name !== "NotAllowedError") {

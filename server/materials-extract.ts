@@ -16,8 +16,17 @@ const PDF_WORKER = fileURLToPath(new URL('./pdf-text-worker.mjs', import.meta.ur
 const PDF_WORKER_TIMEOUT_MS = 30_000;
 // Each child may use up to 256 MB on a hostile file and the instance has 512 MB, so they take turns.
 const MAX_PDF_WORKERS = 1;
+const PDF_QUEUE_WAIT_MS = 20_000; // then the caller goes to vision, so slow files can't hold up everyone else's
 let pdfWorkers = 0;
 const pdfQueue: (() => void)[] = [];
+function pdfSlot(): Promise<void> {
+  if (pdfWorkers < MAX_PDF_WORKERS) { pdfWorkers++; return Promise.resolve(); }
+  return new Promise((resolve, reject) => {
+    const go = () => { clearTimeout(timer); resolve(); }; // the finisher hands its slot over
+    const timer = setTimeout(() => { pdfQueue.splice(pdfQueue.indexOf(go), 1); reject(new Error('PDF reader busy')); }, PDF_QUEUE_WAIT_MS);
+    pdfQueue.push(go);
+  });
+}
 
 /**
  * The PDF's own embedded text and its page count. Rejects if the file won't parse.
@@ -26,10 +35,10 @@ const pdfQueue: (() => void)[] = [];
  * node needs ~75 MB, freed when the child exits. The heap cap and timeout mean a pathological PDF
  * kills only the child, and the caller falls back to vision.
  */
-export async function pdfTextLayer(buf: Buffer): Promise<{ text: string; pages: number }> {
-  if (pdfWorkers >= MAX_PDF_WORKERS) await new Promise<void>(r => pdfQueue.push(r)); // the finisher hands its slot over
-  else pdfWorkers++;
+export async function pdfTextLayer(buf: Buffer, alive: () => boolean = () => true): Promise<{ text: string; pages: number }> {
+  await pdfSlot();
   try {
+    if (!alive()) throw new Error('the visitor left');
     return await runPdfWorker(buf);
   } finally {
     const next = pdfQueue.shift();
@@ -72,7 +81,7 @@ async function zipXmlText(buf: Buffer, entry: RegExp, toText: (xml: string) => s
   const zip = await JSZip.loadAsync(buf);
   const partNo = (n: string) => parseInt(n.replace(/\D/g, ''), 10) || 0;
   const names = Object.keys(zip.files).filter(n => entry.test(n) && !zip.files[n].dir).sort((a, b) => partNo(a) - partNo(b));
-  let unzipped = 0;
+  let unzipped = 0, textChars = 0;
   const parts: string[] = [];
   for (const name of names) {
     const chunks: Buffer[] = [];
@@ -86,6 +95,7 @@ async function zipXmlText(buf: Buffer, entry: RegExp, toText: (xml: string) => s
       });
     });
     parts.push(toText(Buffer.concat(chunks).toString('utf8')));
+    if ((textChars += parts[parts.length - 1].length) > MAX_EXTRACT_CHARS) break;
   }
   return parts.filter(Boolean).join('\n');
 }
@@ -93,16 +103,32 @@ async function zipXmlText(buf: Buffer, entry: RegExp, toText: (xml: string) => s
 const XML_ENTITIES: Record<string, string> = { '&lt;': '<', '&gt;': '>', '&quot;': '"', '&apos;': "'", '&amp;': '&' };
 const unescapeXml = (s: string) => s.replace(/&(?:lt|gt|quot|apos|amp);/g, e => XML_ENTITIES[e]);
 
-// `[^<>]*`, not `[^>]*`: the latter is quadratic on a file that repeats an unclosed tag.
-const slideText = (xml: string) =>
-  [...xml.matchAll(/<a:t(?:\s[^<>]*)?>([^<]*)<\/a:t>/g)].map(m => unescapeXml(m[1]).trim()).filter(Boolean).join('\n');
-const wordText = (xml: string) =>
-  xml.split('</w:p>').map(p => [...p.matchAll(/<w:t(?:\s[^<>]*)?>([^<]*)<\/w:t>/g)].map(m => unescapeXml(m[1])).join('').trim()).filter(Boolean).join('\n');
+// `[^<>]*`, not `[^>]*`: the latter is quadratic on a file that repeats an unclosed tag. Matches are
+// taken one at a time and stop at the text limit: 20 MB of "<a:t/>" is millions of them.
+function slideText(xml: string): string {
+  let out = '';
+  for (const [, run] of xml.matchAll(/<a:t(?:\s[^<>]*)?>([^<]*)<\/a:t>/g)) {
+    const text = unescapeXml(run).trim();
+    if (text) out += (out && '\n') + text;
+    if (out.length > MAX_EXTRACT_CHARS) break;
+  }
+  return out;
+}
+function wordText(xml: string): string {
+  let out = '', midLine = false;
+  for (const m of xml.matchAll(/<w:t(?:\s[^<>]*)?>([^<]*)<\/w:t>|<\/w:p>/g)) {
+    if (m[1]) { out += unescapeXml(m[1]); midLine = true; }
+    else if (m[1] === undefined && midLine) { out += '\n'; midLine = false; }
+    if (out.length > MAX_EXTRACT_CHARS) break;
+  }
+  return out.split('\n').map(p => p.trim()).filter(Boolean).join('\n');
+}
 
 export async function extractFromBuffer(
   buf: Buffer,
   mime: string,
   filename: string,
+  alive?: () => boolean,
 ): Promise<{ text: string; error?: string }> {
   const lower = filename.toLowerCase();
   if (buf.length > MAX_FILE_BYTES) {
@@ -115,7 +141,7 @@ export async function extractFromBuffer(
 
   if (mime === 'application/pdf' || lower.endsWith('.pdf')) {
     try {
-      return { text: truncate((await pdfTextLayer(buf)).text) };
+      return { text: truncate((await pdfTextLayer(buf, alive)).text) };
     } catch (e) {
       return { text: '', error: e instanceof Error ? e.message : 'PDF parse failed.' };
     }

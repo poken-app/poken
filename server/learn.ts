@@ -8,10 +8,12 @@
  * lines and the client splits on those, then parses a closed allowlist of markdown
  * (bold, subheads, lists) — addressable enough for drag-select, so no structuring pass.
  */
+import type { IncomingMessage } from 'node:http';
 import type { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { Modality, Type } from '@google/genai';
 import type { GoogleGenAI } from '@google/genai';
+import { takeTurn } from './guard.js';
 import { extractFromBuffer } from './materials-extract.js';
 import { readPdf, analyzeImageWithVision, formatForContext } from './materials-vision.js';
 
@@ -27,7 +29,6 @@ const MAX_CONTEXT_CHARS = 6_000;
 // Upload limits, chosen for latency rather than capability. 8 MB is a long slide deck or a full-size
 // phone photo; past that, vision analysis costs tens of seconds before the learner reads a word.
 // MAX_MATERIAL_CHARS bounds what rides along on every later explain call.
-const MAX_MATERIAL_BYTES = 8 * 1024 * 1024;
 const MAX_MATERIAL_CHARS = 24_000;
 
 type ChainLink = { selection: string };
@@ -294,45 +295,32 @@ Style: clean flat-vector textbook illustration on a white background, simple sha
 
   // Upload a slide deck, PDF or photo and get its content back as text. One call per file; the
   // client keeps the text and passes it to /explain, so Learn Mode stays stateless.
-  // POST { name, mimeType, base64 } → { name, chars, truncated, text }
+  // POST the file's own bytes, with its name URI-encoded in X-File-Name → { name, chars, truncated, text }.
+  // Not JSON: parsing 12 MB of JSON somebody else wrote can use up the instance's memory. The size
+  // limit is in api/server.ts.
   app.post('/api/learn/material', async (c) => {
-    let body: any;
-    try { body = await c.req.json(); } catch { return c.json({ error: 'Invalid JSON' }, 400); }
-
-    const name = clean(body?.name, 200) || 'upload';
-    const mimeType = clean(body?.mimeType, 100) || 'application/octet-stream';
-    const base64 = typeof body?.base64 === 'string' ? body.base64 : '';
-    if (!base64) return c.json({ error: 'file required' }, 400);
-
-    // base64 is ~4/3 of the bytes it encodes, so this rejects an oversized upload before decoding it.
-    const approxBytes = Math.floor(base64.length * 3 / 4);
-    if (approxBytes > MAX_MATERIAL_BYTES) {
-      return c.json({ error: `That file is ${(approxBytes / 1024 / 1024).toFixed(1)} MB. The limit is ${MAX_MATERIAL_BYTES / 1024 / 1024} MB, so reading it doesn't hold up your first explanation.` }, 413);
-    }
-
-    let buf: Buffer;
-    try { buf = Buffer.from(base64, 'base64'); } catch { return c.json({ error: 'Could not read that file' }, 400); }
+    let name = c.req.header('x-file-name') || '';
+    try { name = decodeURIComponent(name); } catch { /* use it as sent */ }
+    name = clean(name, 200) || 'upload';
+    const mimeType = clean(c.req.header('content-type')?.split(';')[0], 100) || 'application/octet-stream';
+    const buf = Buffer.from(await c.req.arrayBuffer());
     if (!buf.length) return c.json({ error: 'That file is empty' }, 400);
+    const alive = () => !(c.env as { incoming: IncomingMessage }).incoming.socket.destroyed;
 
     const isPdf = mimeType === 'application/pdf' || /\.pdf$/i.test(name);
     const isImage = mimeType.startsWith('image/');
     const started = Date.now();
     try {
-      let text: string;
-      if (isPdf) {
-        text = formatForContext(await readPdf(ai, buf, name));
-      } else if (isImage) {
-        text = formatForContext(await analyzeImageWithVision(ai, buf, mimeType, name));
-      } else {
-        // Slides, docs and plain text: the same extractor the teaching session uses.
-        const { text: extracted, error } = await extractFromBuffer(buf, mimeType, name);
-        if (!extracted.trim() && error) return c.json({ error }, 422);
-        text = extracted;
-      }
-      text = text.trim();
+      // Slides, docs and plain text go through the same extractor the teaching session uses.
+      const read = await takeTurn(buf.length, alive, async (): Promise<{ text: string; error?: string }> =>
+        isPdf ? { text: formatForContext(await readPdf(ai, buf, name, alive)) }
+        : isImage ? { text: formatForContext(await analyzeImageWithVision(ai, buf, mimeType, name)) }
+        : extractFromBuffer(buf, mimeType, name));
+      const text = read.text.trim();
+      if (!text && read.error) return c.json({ error: read.error }, 422);
       const trimmed = text.slice(0, MAX_MATERIAL_CHARS);
       if (!trimmed) return c.json({ error: 'Nothing readable in that file' }, 422);
-      console.log(`[Poken][Learn] material (${mimeType.slice(0, 40)}, ${(approxBytes / 1024).toFixed(0)}KB) -> ${trimmed.length} chars in ${Date.now() - started}ms`);
+      console.log(`[Poken][Learn] material (${mimeType.slice(0, 40)}, ${(buf.length / 1024).toFixed(0)}KB) -> ${trimmed.length} chars in ${Date.now() - started}ms`);
       return c.json({ name, chars: trimmed.length, truncated: text.length > MAX_MATERIAL_CHARS, text: trimmed });
     } catch (e: any) {
       console.error('[Poken][Learn] material failed:', e?.message);

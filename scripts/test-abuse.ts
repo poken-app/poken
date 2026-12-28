@@ -1,5 +1,6 @@
 // Attacks a local copy of the server with a fake Gemini. Offline: dummy key, loopback only.
-// Run: node --import tsx scripts/test-abuse.ts
+// Run: node --max-old-space-size=256 --import tsx scripts/test-abuse.ts
+// The small heap is part of the test: several of these attacks used to end in "out of memory".
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import JSZip from 'jszip';
@@ -74,10 +75,14 @@ async function lesson(opts = {}, before: (c: Client) => void = () => {}) {
   await wait(20); // the server binds the session just after onopen
   return { c, gem: live[n] };
 }
-const post = (path: string, body: string, { origin = OK, ip = freshIp() } = {}) =>
-  fetch(H + path, { method: 'POST', body, headers: { origin, 'x-forwarded-for': ip, connection: 'close' } }).then(r => r.status, () => 'reset' as const);
-const file = (name: string, bytes: number | Buffer, mimeType = 'text/plain') =>
-  ({ type: 'material_file', name, mimeType, base64: (typeof bytes === 'number' ? Buffer.alloc(bytes, 'a') : bytes).toString('base64') });
+const post = (path: string, body: string, { origin = OK, ip = freshIp(), headers = {} } = {}) =>
+  fetch(H + path, { method: 'POST', body, headers: { origin, 'x-forwarded-for': ip, connection: 'close', ...headers } }).then(r => r.status, () => 'reset' as const);
+/** Sends a file in pieces, as public/app.js does. */
+function share(c: Client, name: string, bytes: number | Buffer, mimeType = 'text/plain') {
+  const all = typeof bytes === 'number' ? Buffer.alloc(bytes, 'a') : bytes, piece = 525_000;
+  for (let i = 0; i === 0 || i < all.length; i += piece) c.send({ type: 'material_file', name, mimeType, base64: all.subarray(i, i + piece).toString('base64'), last: i + piece >= all.length });
+}
+const notice = async (c: Client) => { await until('notice', () => c.of('notice').length); return c.of('notice')[0].message as string; };
 
 const checks: [string, () => Promise<void>][] = [
   ['1. only our own pages can connect', async () => {
@@ -91,11 +96,11 @@ const checks: [string, () => Promise<void>][] = [
     for (const origin of ['https://poken.live', 'https://www.poken.live']) (await connect({ origin })).ws.close();
     assert.equal(opened, 0);
   }],
-  ['2-3. 30 connections per address, and a closed one frees its place', async () => {
+  ['2-3. 40 connections per address, and a closed one frees its place', async () => {
     const ip = freshIp();
-    const all = await Promise.all(Array.from({ length: 31 }, () => open({ ip })));
+    const all = await Promise.all(Array.from({ length: 41 }, () => open({ ip })));
     const ok = all.filter((c): c is Client => typeof c !== 'string');
-    assert.equal(ok.length, 30);
+    assert.equal(ok.length, 40);
     assert.match(String(all.find(c => typeof c === 'string')), /429/);
     (await connect()).ws.terminate(); // someone else is unaffected
     ok[0].ws.close();
@@ -139,13 +144,14 @@ const checks: [string, () => Promise<void>][] = [
   }],
   ['6. upload limits, before and during a lesson', async () => {
     const { c, gem } = await lesson({}, c => {
-      c.send(file('big.txt', 12.5 * MB)); // a 13 MB file is over the message limit instead: see check 7
-      for (let i = 0; i < 2; i++) c.send(file(`ok${i}.txt`, 1000));
+      share(c, 'big.txt', 12.5 * MB);
+      for (let i = 0; i < 2; i++) share(c, `ok${i}.txt`, 1000);
+      share(c, 'nothing.txt', 0);
     });
-    assert.match(c.of('info')[0].message, /big\.txt.*too big/);
+    assert.match(await notice(c), /big\.txt.*too big.*nothing\.txt.*empty/);
     assert.match(JSON.stringify(gem.got[0]), /ok0\.txt.*ok1\.txt/s);
     assert.ok(!JSON.stringify(gem.got[0]).includes('big.txt'));
-    for (let i = 2; i < 6; i++) c.send(file(`ok${i}.txt`, 1000));
+    for (let i = 2; i < 6; i++) share(c, `ok${i}.txt`, 1000);
     await until('four answers', () => c.of('material_processed').length === 4);
     const refused = c.of('material_processed').filter(m => m.failed);
     assert.equal(refused.length, 1);
@@ -153,36 +159,105 @@ const checks: [string, () => Promise<void>][] = [
     c.send({ type: 'text_input', text: 'still here' });
     await until('the lesson to go on', () => JSON.stringify(gem.got).includes('still here'));
     c.ws.close();
-    const d = await connect();
-    for (let i = 0; i < 3; i++) d.send(file(`t${i}.txt`, 11 * MB));
-    await until('total refusal', () => d.of('info').length);
-    assert.match(d.of('info')[0].message, /t2\.txt.*30 MB/);
-    // d still holds 22 MB (29 MB as base64); the instance-wide budget refuses the third visitor like it.
-    const e = await connect(); e.send(file('e0.txt', 11 * MB)); e.send(file('e1.txt', 11 * MB));
-    await wait(200);
-    const f = await connect(); f.send(file('f.txt', 11 * MB));
-    await until('busy', () => f.of('info').length);
-    assert.match(f.of('info')[0].message, /busy/);
-    d.ws.terminate(); e.ws.terminate();
+    const { c: d } = await lesson({}, d => { for (let i = 0; i < 3; i++) share(d, `t${i}.txt`, 11 * MB); });
+    assert.match(await notice(d), /t2\.txt.*30 MB/);
+    d.ws.close();
+    // Files nobody has started a lesson with stay held; the instance-wide budget of 100 MB refuses the next one.
+    const holders = await Promise.all([1, 2, 3, 4].map(() => connect()));
+    for (const h of holders) { share(h, 'h0.txt', 11.9 * MB); share(h, 'h1.txt', 11.9 * MB); }
+    await wait(500);
+    const { c: f } = await lesson({}, f => share(f, 'f.txt', 11 * MB));
+    assert.match(await notice(f), /f\.txt.*busy/);
+    assert.ok([503, 'reset'].includes(await post('/api/learn/material', 'x'.repeat(6 * MB)))); // refused before it is read
+    holders.forEach(h => h.ws.terminate());
     await wait(100);
-    const g = await connect(); g.send(file('g.txt', 11 * MB)); g.send(file('nothing.txt', 0));
-    await until('answer', () => g.of('info').length);
-    assert.match(g.of('info')[0].message, /empty/); // g.txt was accepted: leaving gave the memory back
+    const { c: g, gem: gg } = await lesson({}, g => share(g, 'g.txt', 11 * MB)); // leaving gave the memory back
+    assert.match(JSON.stringify(gg.got[0]), /g\.txt/);
     f.ws.terminate(); g.ws.terminate();
   }],
-  ['7. a 17 MB message closes that connection only', async () => {
+  ['odd file messages cannot use up the upload memory', async () => {
+    const c = await connect();
+    for (let i = 0; i < 40; i++) c.send({ type: 'material_file', name: { toString: 1 }, mimeType: { toString: 1 }, base64: 'A'.repeat(700_000), last: false });
+    await wait(300);
+    c.ws.terminate(); // leaves in the middle of a file
+    await wait(100);
+    const holders = await Promise.all([1, 2, 3, 4].map(() => connect()));
+    for (const h of holders) { share(h, 'h0.txt', 11.9 * MB); share(h, 'h1.txt', 11.9 * MB); }
+    await wait(500);
+    holders.forEach(h => h.ws.terminate());
+    await wait(100);
+    assert.equal(await post('/api/learn/material', 'hello', { headers: { 'content-type': 'text/plain' } }), 200);
+  }],
+  ['uploads of unstated length count against the memory limit too', async () => {
+    const reqs = Array.from({ length: 13 }, () => {
+      const r = http.request(H + '/api/learn/material', { method: 'POST', headers: { origin: OK, 'x-forwarded-for': freshIp(), 'content-type': 'text/plain' } });
+      r.on('error', () => {}); r.write('x'.repeat(1000)); // chunked, never ended
+      return { r, status: new Promise<number>(done => r.on('response', a => done(a.statusCode!))) };
+    });
+    assert.equal(await Promise.race(reqs.map(q => q.status)), 503);
+    reqs.forEach(q => q.r.destroy());
+    await wait(100);
+    assert.equal(await post('/api/learn/material', 'hello', { headers: { 'content-type': 'text/plain', 'x-file-name': '%E0%A4%A' } }), 200);
+  }],
+  ['PDFs from someone who left cost nothing', async () => {
+    const before = prompts.length, bad = Buffer.from('%PDF-1.4 broken');
+    const all = await Promise.all(Array.from({ length: 8 }, () => connect()));
+    for (const c of all) { for (let i = 0; i < 5; i++) share(c, `p${i}.pdf`, bad, 'application/pdf'); c.send({ type: 'ready_to_start' }); }
+    await wait(100);
+    all.forEach(c => c.ws.terminate());
+    const t = Date.now();
+    assert.equal(await post('/api/learn/material', 'hello', { headers: { 'content-type': 'application/pdf' } }), 200); // the next PDF
+    assert.ok(Date.now() - t < 5_000, `waited ${Date.now() - t} ms`);
+    assert.ok(prompts.length - before <= 4, `${prompts.length - before} Gemini calls`);
+  }],
+  ['a flood of pictures, typing or audio is cut off', async () => {
+    const { c, gem } = await lesson();
+    for (let i = 0; i < 100; i++) c.send({ type: 'video_frame', base64: 'AAAA' });
+    for (let i = 0; i < 60; i++) c.send({ type: 'text_input', text: 'typed' + i });
+    for (let i = 0; i < 6_000; i++) c.ws.send(Buffer.alloc(2));
+    assert.match(await notice(c), /not sent/);
+    await wait(1_800); // past the blackout
+    const n = (k: string) => gem.got.filter(m => m.realtimeInput?.[k]).length;
+    assert.equal(n('video'), 45);
+    assert.equal(gem.got.filter(m => /^typed/.test(m.realtimeInput?.text)).length, 40);
+    assert.ok(n('audio') <= 2_304, String(n('audio')));
+    for (let i = 0; i < 300; i++) c.send({ type: 'media_state', camera: true });
+    await until('close', () => c.code);
+    assert.equal(c.code, 1008);
+  }],
+  ['a browser that stops reading is dropped', async () => {
+    const was = closed, { c, gem } = await lesson();
+    (c.ws as any)._socket.pause();
+    const audio = JSON.stringify({ serverContent: { modelTurn: { parts: [{ inlineData: { data: 'A'.repeat(1 * MB) } }] } } });
+    for (let i = 0; i < 40; i++) gem.socket.send(audio);
+    await until('the lesson to end', () => closed > was);
+    c.ws.terminate();
+  }],
+  ['the last sentence before End is in the reflection', async () => {
+    const { c, gem } = await lesson();
+    c.send({ type: 'speech_start' });
+    c.ws.send(Buffer.alloc(4096, 1));
+    gem.socket.send(JSON.stringify({ serverContent: { inputTranscription: { text: 'memory cells last' } } }));
+    await until('transcript', () => c.of('teacher_transcript').length);
+    c.send({ type: 'request_reflection' });
+    gem.socket.send(JSON.stringify({ serverContent: { outputTranscription: { text: 'oh I see' } } }));
+    gem.socket.send(JSON.stringify({ serverContent: { inputTranscription: { text: ' for decades' } } }));
+    await until('reflection', () => c.of('reflection').length);
+    assert.match(prompts.findLast(p => p.includes('topicsCovered'))!, /memory cells last for decades.*oh I see/s);
+    c.ws.close();
+  }],
+  ['7. a message over 1 MB closes that connection only', async () => {
     const { c } = await lesson();
     const other = await connect();
-    c.ws.send('x'.repeat(17 * MB + 1));
+    c.ws.send('{}'.repeat(1 * MB));
     await until('1009', () => c.code);
     assert.equal(c.code, 1009);
     assert.equal(other.ws.readyState, WebSocket.OPEN);
     other.ws.close();
   }],
-  ['oversized audio and messages are ignored; normal ones pass', async () => {
+  ['oversized audio is ignored; normal messages pass', async () => {
     const { c, gem } = await lesson();
-    c.ws.send(Buffer.alloc(1 * MB));
-    c.send({ type: 'video_frame', base64: 'A'.repeat(3 * MB) });
+    c.ws.send(Buffer.alloc(0.9 * MB));
     c.send({ type: 'text_input', text: 'y'.repeat(9_000) });
     await until('typed text', () => JSON.stringify(gem.got).includes('yyy'));
     c.ws.send(Buffer.alloc(4096, 1));
@@ -215,15 +290,20 @@ const checks: [string, () => Promise<void>][] = [
     long.c.ws.close();
   }],
   ['8-9. Gemini routes: origin, size and rate', async () => {
-    const paths = { '/api/cleanup-transcript': 65, '/api/learn/explain': 257, '/api/learn/extras': 65, '/api/learn/visual': 65, '/api/learn/material': 12 * 1024 + 1 };
+    const paths = { '/api/cleanup-transcript': 65, '/api/learn/explain': 257, '/api/learn/extras': 65, '/api/learn/visual': 65, '/api/learn/material': 8 * 1024 + 1 };
     for (const [path, kb] of Object.entries(paths)) {
       assert.equal(await post(path, '{}', { origin: 'https://evil.example' }), 403, path);
       const small = await post(path, '{}'); assert.ok([400, 200].includes(small as number), path + ' ' + small);
       const big = await post(path, 'x'.repeat(kb * 1024)); assert.ok([413, 'reset'].includes(big), path + ' ' + big);
     }
     const ip = freshIp();
-    const burst = await Promise.all(Array.from({ length: 20 }, () => post('/api/learn/visual', '{}', { ip })));
+    const burst = await Promise.all(Array.from({ length: 35 }, () => post('/api/learn/visual', '{}', { ip })));
     assert.equal(burst.filter(s => s === 429).length, 5);
+    // Cleanup is limited by characters: a class of 30 talking at once passes, a script sending the longest text does not.
+    const said = JSON.stringify({ text: 'a'.repeat(8_000), mode: 'final' });
+    const long = [];
+    for (let i = 0; i < 10; i++) long.push(...await Promise.all(Array.from({ length: 20 }, () => post('/api/cleanup-transcript', said, { ip }))));
+    assert.equal(long.filter(s => s === 200).length, 187); // 1.5 million characters
     assert.equal(await post('/api/cleanup-transcript', JSON.stringify({ text: 'a'.repeat(8_001) })), 413);
     assert.equal(await post('/api/cleanup-transcript', JSON.stringify({ text: 'a cell', topic: 5, speaker: {}, context: [] })), 200);
     const preflight = await fetch(H + '/api/learn/visual', { method: 'OPTIONS', headers: { origin: 'https://evil.example', 'access-control-request-method': 'POST' } });
@@ -249,11 +329,11 @@ const checks: [string, () => Promise<void>][] = [
     await until('transcript', () => c.of('teacher_transcript').length);
     c.send({ type: 'speech_end' });
     c.send({ type: 'text_input', text: 'zebratyped do you see it' });
-    c.send(file('zebrafile.pdf', 100, 'application/pdf')); // broken PDF: takes every failure path
-    c.send(file('zebrafile.png', 100, 'image/png'));
+    share(c, 'zebrafile.pdf', 100, 'application/pdf'); // broken PDF: takes every failure path
+    share(c, 'zebrafile.png', 100, 'image/png');
     await until('files', () => c.of('material_processed').length === 2, 10_000);
     await until('speech to settle', () => c.of('request_screenshot').length === 2);
-    await post('/api/learn/material', JSON.stringify({ name: 'zebrafile.txt', mimeType: 'text/plain', base64: Buffer.from('zebracontent').toString('base64') }));
+    await post('/api/learn/material', 'zebracontent', { headers: { 'content-type': 'text/plain', 'x-file-name': 'zebrafile.txt' } });
     c.ws.close();
     const get = (path: string, headers = {}) => fetch(H + path, { headers });
     assert.equal((await get('/api/logs')).status, 401);
@@ -284,6 +364,13 @@ const checks: [string, () => Promise<void>][] = [
     const t = Date.now();
     await extractFromBuffer(await zip({ 'ppt/slides/slide1.xml': '<a:t '.repeat(200_000), 'ppt/slides/slide2.xml': '<a:t>'.repeat(200_000) }), '', 'a.pptx');
     assert.ok(Date.now() - t < 2_000, `hostile slide took ${Date.now() - t} ms`);
+    // Millions of tiny runs: used to run the server out of memory from a 39 KB file.
+    for (const [part, name] of [['<a:t></a:t>', 'a.pptx'], ['<a:t>b</a:t>', 'a.pptx'], ['<w:t>b</w:t></w:p>', 'a.docx'], ['</w:p>', 'a.docx']]) {
+      const t = Date.now();
+      const { text } = await extractFromBuffer(await zip({ [name === 'a.pptx' ? 'ppt/slides/slide1.xml' : 'word/document.xml']: part.repeat(19 * MB / part.length) }), '', name);
+      assert.ok(text.length < 130_000);
+      assert.ok(Date.now() - t < 4_000, `${part} took ${Date.now() - t} ms`);
+    }
   }],
   ['headers and static files', async () => {
     const page = await fetch(H + '/');

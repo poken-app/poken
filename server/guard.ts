@@ -31,21 +31,24 @@ export function clientIp(req: IncomingMessage): string {
 // ── Fixed-window counter ─────────────────────────────────────────────────────
 // ponytail: in memory, per instance; move to Redis or Cloud Armor if max-instances grows.
 const hits = new Map<string, { n: number; reset: number }>();
-export function allow(key: string, max: number, windowMs = 60_000): boolean {
+/** Adds `cost` to the key's count for this window. False once the count passes `max`. */
+export function allow(key: string, max: number, windowMs = 60_000, cost = 1): boolean {
   const now = Date.now();
   const h = hits.get(key);
-  if (h && now < h.reset) return ++h.n <= max;
+  if (h && now < h.reset) return (h.n += cost) <= max;
   if (hits.size > 10_000) for (const [k, v] of hits) if (now >= v.reset) hits.delete(k);
-  hits.set(key, { n: 1, reset: now + windowMs });
-  return max > 0;
+  hits.set(key, { n: cost, reset: now + windowMs });
+  return cost <= max;
 }
+
+/** The first `max` characters, as a string of its own: a plain slice keeps the whole original in memory. */
+export const clip = (v: unknown, max: number): string => (typeof v === 'string' ? Buffer.from(v.slice(0, max)).toString() : '');
 
 // ── Upload memory ────────────────────────────────────────────────────────────
 // Per-visitor limits cannot protect a 512 MB instance from several visitors at once, so every upload
-// held in memory also draws on one shared budget. Analysis briefly needs about 4x the base64 size
-// (decoded copy, re-encoded copy, request body), so 64 MB held is roughly 256 MB at the peak.
+// held in memory also draws on one shared budget: room for a class of 30 with a 3 MB photo each.
 // ponytail: first come, first served; a hostile visitor can use up the budget, which blocks uploads, not lessons.
-const UPLOAD_BUDGET_BYTES = 64 * 1024 * 1024;
+const UPLOAD_BUDGET_BYTES = 100 * 1024 * 1024;
 let uploadBytesHeld = 0;
 /** Claims `bytes` of upload memory. Returns an idempotent release function, or null when full. */
 export function reserveUpload(bytes: number): (() => void) | null {
@@ -53,6 +56,22 @@ export function reserveUpload(bytes: number): (() => void) | null {
   uploadBytesHeld += bytes;
   let held = true;
   return () => { if (held) { held = false; uploadBytesHeld -= bytes; } };
+}
+
+// Reading a file with Gemini briefly needs about 4x its size (base64 copy, request body), so files
+// take turns. One file larger than this still goes, alone.
+const ANALYSIS_BYTES = 12 * 1024 * 1024; // 30 photos of 3 MB at once: peak 350 MB; 24 here peaks at 470
+let analysing = 0;
+const waitingTurn: (() => void)[] = [];
+/** Runs `work` once there is memory for it. Rejects without running it when `alive` says the visitor has left. */
+export async function takeTurn<T>(bytes: number, alive: () => boolean, work: () => Promise<T>): Promise<T> {
+  while (analysing > 0 && analysing + bytes > ANALYSIS_BYTES) await new Promise<void>(r => waitingTurn.push(r));
+  if (!alive()) throw new Error('the visitor left');
+  analysing += bytes;
+  try { return await work(); } finally {
+    analysing -= bytes;
+    for (const wake of waitingTurn.splice(0)) wake();
+  }
 }
 
 // ── Fetching a link a user typed ─────────────────────────────────────────────
@@ -84,7 +103,7 @@ const publicLookup = (host: string, opts: any, cb: any) => {
 };
 
 /** GET a public http(s) page as text. Throws on anything private, non-text, compressed or non-200. */
-export async function fetchPublicText(raw: string, { maxBytes = 200_000, timeoutMs = 8_000, maxHops = 3 } = {}): Promise<string> {
+export async function fetchPublicText(raw: string, { maxBytes = 2_000_000, timeoutMs = 8_000, maxHops = 3 } = {}): Promise<string> {
   const signal = AbortSignal.timeout(timeoutMs); // one deadline for every hop and the body
   let url = new URL(raw);
   for (let hop = 0; hop <= maxHops; hop++) {

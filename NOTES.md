@@ -350,8 +350,13 @@ future model swap goes quiet:
 - A page on a new domain can load but not teach until its origin is in `guard.ts` or `ALLOWED_ORIGINS`.
 - `ai.live.connect()` never settles if Google refuses the connection. Always go through `openLive()`, which
   rejects on an early close, an error or 15 seconds.
-- `npm run verify` runs `scripts/test-abuse.ts`, which attacks a local server backed by a fake Gemini. Add a check
-  there with any new message type or paid route.
+- `npm run verify` runs `scripts/test-abuse.ts`, which attacks a local server backed by a fake Gemini, and
+  `scripts/test-page.mjs`, which runs the page's own code through reconnects, uploads and leaving. Add a check with
+  any new message type or paid route.
+- Text kept for a whole lesson goes through `clip()`: a plain `slice` keeps the entire original message in memory.
+- Anything sent during a lesson goes through `wsSend()`. A new socket is open before the server can use it, so
+  `ws.send` there loses the message. `session_ready` marks the moment it can.
+- Reading files takes turns (`takeTurn()`): 30 people sharing a 3 MB photo at once peaked at 350 MB locally.
 - The content policy is report-only. Before enforcing it, check sign-in, math, voice detection, file previews and
   generated images in Chrome with no violations in the console.
 

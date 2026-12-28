@@ -403,16 +403,10 @@
     }
     setUpload("busy", "Reading…");
     try {
-      const base64 = await new Promise((resolve, reject) => {
-        const r = new FileReader();
-        r.onload = () => resolve(String(r.result).split(",")[1] || "");
-        r.onerror = () => reject(new Error("read failed"));
-        r.readAsDataURL(file);
-      });
       const res = await fetch("/api/learn/material", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: file.name, mimeType: file.type, base64 }),
+        headers: { "Content-Type": file.type || "application/octet-stream", "X-File-Name": encodeURIComponent(file.name) },
+        body: file,
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.text) throw new Error(data.error || `HTTP ${res.status}`);
@@ -1338,11 +1332,13 @@
     window.scrollTo(0, 0);
   }
 
+  let topicAsked = 0;
   async function openTopic(id) {
     if (streamingCount) return;
-    const s = store();
+    const s = store(), asked = ++topicAsked;
     const data = s && await s.loadTree(id);
-    if (!data) return;
+    // An explanation started, or another topic was picked, while this one loaded.
+    if (!data || streamingCount || asked !== topicAsked) return;
     rebuild(data.topic.title, data.topic.language, data.nodes, { saved: true });
     topicId = id;
     topicReady = Promise.resolve(id);

@@ -1,0 +1,243 @@
+// Runs public/app.js and learn.js in a stub page against the real server and a fake Gemini. Offline.
+// Covers what a lesson must not lose: speech, files, the reflection, and control of the camera and mic.
+// Run: node --import tsx scripts/test-page.mjs
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import { WebSocket, WebSocketServer } from 'ws';
+
+const say = console.log.bind(console);
+const wait = (ms) => new Promise(r => setTimeout(r, ms));
+async function until(what, ok, ms = 8000) { for (const end = Date.now() + ms; !ok(); await wait(10)) if (Date.now() > end) throw new Error('timeout: ' + what); }
+setTimeout(() => { say('TIMEOUT'); process.exit(2); }, 60000).unref();
+
+const live = [], prompts = [];
+const cfg = { openDelay: 150 };
+async function startServer() {
+  const gemini = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', d => { body += d; }).on('end', () => {
+      prompts.push(body);
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: body.includes('topicsCovered') ? '{"summary":"ok"}' : 'fine' }] } }] }));
+    });
+  });
+  new WebSocketServer({ server: gemini, verifyClient: (_i, cb) => setTimeout(() => cb(true), cfg.openDelay) })
+    .on('connection', socket => {
+      const e = { socket, got: [] }; live.push(e);
+      e.say = (serverContent) => socket.send(JSON.stringify({ serverContent }));
+      socket.on('message', d => { const m = JSON.parse(d.toString()); e.got.push(m); if (m.setup) socket.send('{"setupComplete":{}}'); });
+    });
+  await new Promise(r => gemini.listen(0, '127.0.0.1', r));
+  process.env.GOOGLE_GEMINI_BASE_URL = `http://127.0.0.1:${gemini.address().port}`;
+  process.env.GEMINI_API_KEY = 'dummy';
+  delete process.env.GOOGLE_API_KEY; delete process.env.NODE_ENV;
+  console.log = console.warn = console.error = () => {};
+  const server = (await import('../api/server.ts')).default;
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  return server.address().port;
+}
+
+// ── Stub DOM ──
+function fakeEl(tag = 'div', id = '') {
+  const listeners = {}, classes = new Set(), kids = {};
+  const el = {
+    tagName: tag.toUpperCase(), id, listeners, children: [], dataset: {}, value: '', checked: false, disabled: false, hidden: false,
+    textContent: '', innerHTML: '', className: '', files: [],
+    style: { setProperty() {}, removeProperty() {} },
+    classList: { add: (...c) => c.forEach(x => classes.add(x)), remove: (...c) => c.forEach(x => classes.delete(x)), contains: c => classes.has(c), toggle: (c, on = !classes.has(c)) => { on ? classes.add(c) : classes.delete(c); return on; } },
+    addEventListener: (t, f) => (listeners[t] ||= []).push(f), removeEventListener() {},
+    fire: (t, e = {}) => Promise.all((listeners[t] || []).map(f => f({ preventDefault() {}, stopPropagation() {}, target: el, ...e }))),
+    click: () => el.fire('click'),
+    appendChild: c => (el.children.push(c), c), append: (...c) => el.children.push(...c), prepend() {}, replaceChildren: (...c) => { el.children = c; }, remove() {}, insertAdjacentElement() {},
+    querySelector: s => (kids[s] ||= fakeEl('div', s)), querySelectorAll: () => [],
+    setAttribute() {}, getAttribute: () => '', focus() {}, scrollIntoView() {}, play: async () => {}, contains: () => false, closest: () => null,
+    getBoundingClientRect: () => ({ width: 100, height: 100, left: 0, top: 0 }),
+    getContext: () => new Proxy({}, { get: () => () => {}, set: () => true }), toDataURL: () => 'data:image/jpeg;base64,AAAA',
+    get lastElementChild() { return (kids.__last ||= fakeEl()); }, get childElementCount() { return el.children.length; }, isConnected: true,
+  };
+  return el;
+}
+function browser(extra = {}) {
+  const els = {};
+  const doc = fakeEl('document');
+  doc.getElementById = id => (els[id] ||= fakeEl('div', id));
+  doc.createElement = t => fakeEl(t);
+  doc.createTextNode = t => ({ textContent: t });
+  doc.querySelector = s => (els[s] ||= fakeEl('div', s));
+  doc.body = fakeEl('body'); doc.documentElement = fakeEl('html');
+  const store = () => { const m = new Map(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: k => m.delete(k) }; };
+  const ctx = {
+    document: doc, els, console: { log() {}, info() {}, warn() {}, error: (...a) => say('  [page error]', ...a) },
+    location: { protocol: 'http:', host: 'x', search: '', href: 'http://localhost/', pathname: '/', hash: '' },
+    sessionStorage: store(), localStorage: store(), navigator: { mediaDevices: {} },
+    setTimeout, clearTimeout, setInterval, clearInterval, URL, URLSearchParams, TextDecoder, TextEncoder, crypto, atob, btoa, Blob,
+    requestAnimationFrame: () => 1, cancelAnimationFrame() {}, fetch: async () => ({ ok: true, json: async () => ({}) }),
+    addEventListener() {}, removeEventListener() {}, scrollTo() {}, scrollY: 0, innerWidth: 1200, innerHeight: 800,
+    MediaStream: class { constructor() {} }, AudioContext: class { addEventListener() {} state = 'running'; currentTime = 0; destination = {}; resume = async () => {}; suspend = async () => {}; close = async () => {}; createGain = () => ({ gain: { value: 0, setTargetAtTime() {} }, connect() {} }); createScriptProcessor = () => ({ connect() {}, disconnect() {} }); createMediaStreamSource = () => ({ connect() {} }); createAnalyser = () => ({ connect() {}, getByteFrequencyData() {}, frequencyBinCount: 8 }); },
+    WebSocket: class { static OPEN = 1; },
+    ...extra,
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  const load = f => vm.runInContext(fs.readFileSync(new URL('../public/' + f, import.meta.url), 'utf8'), ctx, { filename: f });
+  return { ctx, els, load, run: code => vm.runInContext(code, ctx), el: id => doc.getElementById(id) };
+}
+/** app.js in the stub page, talking to the real server over a real WebSocket. */
+function page(port) {
+  const sockets = [];
+  class PageSocket extends WebSocket {
+    constructor(url) { super(url.replace('ws://x', `ws://127.0.0.1:${port}`), { headers: { origin: 'http://localhost:8000' } }); this.sent = []; this.got = []; sockets.push(this); this.on('message', d => this.got.push(JSON.parse(d.toString()))); }
+    send(d) { this.sent.push(typeof d === 'string' ? JSON.parse(d) : 'binary'); super.send(d); }
+  }
+  const b = browser({ WebSocket: PageSocket });
+  b.load('app.js');
+  b.el('customTopic').value = 'Vaccines';
+  b.el('sessionLanguage').value = 'English';
+  return { ...b, sockets };
+}
+
+// ── Checks ───────────────────────────────────────────────────────────────────
+const port = await startServer();
+/** A page with a lesson running. `before` runs ahead of connect(). */
+async function lesson(before = () => {}) {
+  cfg.openDelay = 100;
+  const p = page(port), n = live.length;
+  await before(p);
+  await p.run('connect()');
+  await until('lesson', () => p.run('sessionReady'));
+  await wait(50);
+  return Object.assign(p, { gem: live[n], type: text => p.run(`wsSend(JSON.stringify({ type: 'text_input', text: ${JSON.stringify(text)} }))`) });
+}
+const spinner = p => p.el('reflection-loading-screen').classList.contains('visible');
+const got = (p, type) => p.sockets.flatMap(s => s.got).filter(m => m.type === type);
+const reflectionPrompt = word => prompts.find(b => b.includes('topicsCovered') && b.includes(word));
+const track = () => ({ stopped: false, stop() { this.stopped = true; }, addEventListener() {} });
+const streamOf = (video, audio) => ({ getTracks: () => [...video, ...audio], getVideoTracks: () => video, getAudioTracks: () => audio });
+
+const checks = {
+  'what is said while reconnecting reaches the student, in order': async () => {
+    const p = await lesson();
+    p.type('first'); await until('token', () => p.run('!!resumeToken'));
+    cfg.openDelay = 600;
+    p.run('beginClientHandover(null, "test")');
+    p.type('while connecting');
+    await until('new socket', () => p.sockets[1]?.readyState === 1); await wait(50);
+    p.type('before it is ready');
+    await until('both', () => /while connecting.*before it is ready/s.test(JSON.stringify(live.at(-1).got)));
+    p.run('disconnect(true)');
+  },
+  'a reconnect keeps the Learn notes, the open question and long turns': async () => {
+    const p = await lesson(p => p.run(`window.pokenLearnIndex = () => [{ id: 'node-1', label: 'Memory cells' }]; window.pokenSeedQuestion = { id: 'q', question: 'What for?' };`));
+    p.type('resumekeeps ' + 'words '.repeat(150) + 'LASTWORDS'); p.type('done');
+    await until('token', () => got(p, 'session_state').length >= 2);
+    p.run('beginClientHandover(null, "test")');
+    await until('ready again', () => p.sockets[1]?.got.some(m => m.type === 'session_ready')); await wait(50);
+    p.run('endLesson()');
+    await until('reflection', () => got(p, 'reflection').length);
+    for (const w of ['node-1', 'seededAnswered', 'LASTWORDS']) assert.ok(reflectionPrompt('resumekeeps').includes(w), w);
+  },
+  'muting right after a sentence still finishes the turn': async () => {
+    const p = await lesson();
+    p.run('beginTeacherTurn(); wsSend(new Int16Array(2048).buffer)');
+    p.gem.say({ inputTranscription: { text: 'mutedsentence' } }); await until('heard', () => got(p, 'teacher_transcript').length);
+    await p.el('muteBtn').click();
+    await until('the turn to be saved', () => JSON.stringify(got(p, 'session_state')).includes('mutedsentence'));
+    p.run('disconnect(true)');
+  },
+  'End while reconnecting still brings the reflection': async () => {
+    for (const early of [true, false]) {
+      const p = await lesson();
+      p.type('taught this'); await until('token', () => p.run('!!resumeToken'));
+      cfg.openDelay = 500;
+      p.run('beginClientHandover(null, "test")');
+      if (!early) await until('new socket', () => p.sockets[1]?.readyState === 1);
+      await p.el('stopBtn').click();
+      assert.ok(spinner(p));
+      await until('reflection', () => got(p, 'reflection').length);
+      await wait(20);
+      assert.ok(!spinner(p));
+    }
+  },
+  'a drop, or a handover, while the reflection is written': async () => {
+    const p = await lesson();
+    p.type('dropped later'); await until('token', () => p.run('!!resumeToken'));
+    await p.el('stopBtn').click(); p.sockets[0].terminate();
+    await until('reflection', () => got(p, 'reflection').length); await wait(20);
+    assert.ok(!spinner(p));
+    const q = await lesson();
+    q.type('handed over'); await until('token', () => q.run('!!resumeToken'));
+    await q.el('stopBtn').click(); q.run('beginClientHandover(null, "request timeout")');
+    await until('reflection', () => got(q, 'reflection').length); await wait(20);
+    assert.ok(!spinner(q));
+  },
+  'when the server stays away, the page says so and offers to resume': async () => {
+    const p = await lesson();
+    p.type('kept'); await until('token', () => p.run('!!resumeToken'));
+    p.run('resumeFailures = RESUME_MAX_FAILURES - 1'); // skip the waiting between attempts
+    await p.el('stopBtn').click();
+    p.sockets[0].terminate();
+    await until('the spinner to go', () => !spinner(p), 2_000);
+    assert.match(p.run('lastError'), /reflection/);
+    assert.match(p.run('sessionStorage.getItem("poken_session")'), /kept/);
+    assert.equal(p.run('ws'), null);
+    p.run('clearTimeout(setupTimer)');
+  },
+  'files: pieces arrive whole, refusals are shown': async () => {
+    const p = await lesson(p => p.run(`uploadedFiles.push({ name: 'big.txt', mimeType: 'text/plain', base64: btoa('a'.repeat(12.5 * 1024 * 1024)) }, { name: 'notes.txt', mimeType: 'text/plain', base64: btoa('b'.repeat(1_500_000) + 'x') })`));
+    assert.match(JSON.stringify(p.gem.got[0]), /notes\.txt.*bbbb/s);
+    await until('notice', () => /big\.txt.*too big/.test(p.run('sessionToast.textContent')));
+    assert.equal(p.sockets[0].sent.filter(m => m.name === 'notes.txt').length, 3);
+    p.run('disconnect(true)');
+  },
+  'leaving switches off a camera or mic that arrives late': async () => {
+    const b = browser(); let grant; const tracks = [];
+    b.ctx.navigator.mediaDevices.getUserMedia = () => new Promise(res => { grant = () => { const t = track(); tracks.push(t); res(streamOf([t], [t])); }; });
+    b.load('app.js'); b.el('ambientCanvas').parentElement = b.el('p');
+    await b.el('getStartedBtn').click(); await wait(350);
+    await b.el('setupBackBtn').click(); grant(); await wait(20);
+    assert.ok(tracks[0].stopped, 'setup preview');
+    let sock; b.ctx.WebSocket = class { static OPEN = 1; readyState = 1; send() {} close() {} constructor() { sock = this; } };
+    b.el('customTopic').value = 'x'; b.el('useCamera').checked = false;
+    await b.run('connect()'); await sock.onmessage({ data: '{"type":"session_ready"}' }); await wait(10);
+    await b.el('sessionBackBtn').click(); grant(); await wait(20);
+    assert.ok(tracks[1].stopped, 'lesson mic');
+    assert.equal(b.run('frameInterval || micProcessor'), null);
+  },
+  'turning the camera off leaves the mic on; leaving stops both': async () => {
+    const b = browser(), cam = track(), mic = track(); b.load('app.js');
+    b.ctx.navigator.mediaDevices.getUserMedia = async c => (assert.ok(c.audio), streamOf([cam], [mic]));
+    let sock; b.ctx.WebSocket = class { static OPEN = 1; readyState = 1; send() {} close() {} constructor() { sock = this; } };
+    b.el('customTopic').value = 'x'; b.el('useCamera').checked = true;
+    await b.run('connect()'); await sock.onmessage({ data: '{"type":"session_ready"}' });
+    await until('mic', () => b.run('!!micProcessor'));
+    await b.run('camToggleBtn').click();
+    assert.ok(cam.stopped); assert.ok(!mic.stopped, 'the mic must survive');
+    b.run('disconnect(true)');
+    assert.ok(mic.stopped);
+  },
+  'Learn: a saved topic that loads late does not replace a new explanation': async () => {
+    const b = browser(), c = b.ctx; let releaseTree, releaseStream, explains = 0;
+    c.pokenStore = { onAuthChange: cb => { c.auth = cb; }, listTopics: async () => [{ id: 't1', title: 'Old', language: 'English', updated_at: new Date().toISOString() }],
+      loadTree: () => new Promise(r => { releaseTree = () => r({ topic: { title: 'Old', language: 'English' }, nodes: [] }); }), createTopic: async () => 't2', saveNode: async () => true };
+    c.fetch = async url => (url.includes('explain') ? (explains++, { ok: true, body: { getReader: () => ({ read: () => new Promise(r => { releaseStream = () => r({ done: true }); }) }) } }) : { ok: false, json: async () => ({}) });
+    b.el('learn-screen').style.display = 'block'; b.load('learn.js');
+    c.auth({ id: 'u' }); await wait(20);
+    b.el('learnTopics').children.find(x => x.className === 'learn-topic').children[0].click();
+    b.el('learnTopic').value = 'New';
+    await b.el('learnForm').fire('submit'); await wait(20); releaseTree(); await wait(20);
+    assert.equal(b.el('learnTopic').value, 'New');
+    releaseStream(); await wait(20);
+    await b.el('learnForm').fire('submit'); await wait(20);
+    assert.equal(explains, 2, 'Learn still works afterwards');
+  },
+};
+
+let failed = 0;
+for (const [name, run] of Object.entries(checks)) {
+  try { await run(); say(`  ok   ${name}`); }
+  catch (e) { failed++; say(`  FAIL ${name}\n       ${String(e?.message ?? e).split('\n').slice(0, 5).join('\n       ')}`); }
+}
+say(failed ? `page: ${failed} failed` : 'page: ok');
+process.exit(failed ? 1 : 0);

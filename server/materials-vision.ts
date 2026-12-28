@@ -78,13 +78,14 @@ Format your response with clear section headers.`;
  * (~20 s for 8 pages), so it is kept for scanned and image-only PDFs, which have no text layer.
  * The trade: a text-layer PDF no longer gets its figures described.
  */
-export async function readPdf(ai: GoogleGenAI, buf: Buffer, filename: string): Promise<VisionAnalysisResult> {
+export async function readPdf(ai: GoogleGenAI, buf: Buffer, filename: string, alive: () => boolean = () => true): Promise<VisionAnalysisResult> {
   try {
-    const { text, pages } = await pdfTextLayer(buf);
+    const { text, pages } = await pdfTextLayer(buf, alive);
     if (pages > 0 && text.replace(/\s/g, '').length / pages >= MIN_TEXT_CHARS_PER_PAGE) {
       return { text: text.trim(), visualElements: [], filename, type: 'pdf', pageCount: pages };
     }
   } catch (e: any) {
+    if (!alive()) throw e; // nobody is waiting, so don't pay for vision
     console.warn('[Vision] PDF text layer unreadable, using vision:', e?.message);
   }
   return analyzePdfWithVision(ai, buf, filename);

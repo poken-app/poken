@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import dns from 'node:dns';
 import http from 'node:http';
 import { gzipSync } from 'node:zlib';
-import { allow, clientIp, fetchPublicText, htmlToReadableText, isPublicIp, originAllowed, reserveUpload } from '../server/guard.js';
+import { allow, clientIp, fetchPublicText, htmlToReadableText, isPublicIp, originAllowed, reserveUpload, clip, takeTurn } from '../server/guard.js';
 
 for (const ip of ['127.0.0.1', '10.1.2.3', '169.254.169.254', '172.31.0.1', '192.168.1.1', '100.64.0.1', '0.0.0.0', '::1', '::', 'fe80::1', 'fd00::1', '::ffff:127.0.0.1', '64:ff9b::a00:1', '2002:7f00:1::', 'nope'])
   assert.equal(isPublicIp(ip), false, ip);
@@ -60,8 +60,8 @@ for (const u of ['http://127.0.0.1/', 'http://localhost/', 'http://2130706433/',
 assert.equal(htmlToReadableText('<style>a{}</style><h1>Cells&nbsp;&amp; DNA</h1><script>x("</p>")</script><p>a&lt;b &amp;lt;</p>'), 'Cells & DNA a<b &lt;');
 for (const evil of ['<', '<script', '<style ', '<a ']) {
   const t = Date.now();
-  htmlToReadableText(evil.repeat(200_000 / evil.length));
-  assert.ok(Date.now() - t < 500, `"${evil}" repeated took ${Date.now() - t} ms`);
+  htmlToReadableText(evil.repeat(2_000_000 / evil.length));
+  assert.ok(Date.now() - t < 1_000, `"${evil}" repeated took ${Date.now() - t} ms`);
 }
 
 for (const o of ['https://poken.live', 'https://www.poken.live', 'https://poken-7skula3n3a-uc.a.run.app', 'http://localhost:8000']) assert.equal(originAllowed(o), true, o);
@@ -79,12 +79,25 @@ assert.notEqual(ipOf('2001:db8:1:3::1'), ipOf('2001:db8:1:2::1'));
 assert.deepEqual([1, 2, 3].map(() => allow('k', 2, 50)), [true, true, false]);
 await new Promise(r => setTimeout(r, 60));
 assert.equal(allow('k', 2, 50), true);
+assert.deepEqual([60, 30, 20].map(n => allow('chars', 100, 1_000, n)), [true, true, false]);
 
 const MB = 1024 * 1024;
-const a = reserveUpload(40 * MB)!, b = reserveUpload(20 * MB)!;
-assert.equal(reserveUpload(10 * MB), null);
+const a = reserveUpload(60 * MB)!, b = reserveUpload(30 * MB)!;
+assert.equal(reserveUpload(20 * MB), null);
 a(); a(); // releasing twice must not free anyone else's share
-assert.equal(reserveUpload(45 * MB), null);
+assert.equal(reserveUpload(75 * MB), null);
 b();
-reserveUpload(64 * MB)!();
+reserveUpload(100 * MB)!();
+
+// Files are read a few at a time, a big one still gets its turn, and a visitor who left costs nothing.
+{
+  let now = 0, most = 0, ran = 0;
+  const read = (mb: number, alive = () => true) => takeTurn(mb * MB, alive, async () => { ran++; now += mb; most = Math.max(most, now); await new Promise(r => setTimeout(r, 10)); now -= mb; });
+  const all = await Promise.allSettled([read(10), read(10), read(30), ...Array.from({ length: 10 }, () => read(3)), read(10, () => false)]);
+  assert.equal(most, 30);
+  assert.equal(ran, 13);
+  assert.equal(all.at(-1)!.status, 'rejected');
+}
+assert.equal(clip('héllo', 3), 'hél');
+assert.equal(clip({ toString: 1 }, 3), '');
 console.log('guard: ok');
