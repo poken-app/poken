@@ -97,7 +97,9 @@
   async function signIn(screen) {
     writeReturn(screen);
     try {
-      const sb = await client();
+      // A host that takes the connection and then says nothing would leave the button dead for good.
+      const late = new Promise((_, no) => setTimeout(() => no(new Error("sign-in script timed out")), 30000));
+      const sb = await Promise.race([client(), late]);
       const { error } = await sb.auth.signInWithOAuth({
         provider: "google",
         options: { redirectTo: location.origin + location.pathname },

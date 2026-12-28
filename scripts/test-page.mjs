@@ -830,6 +830,14 @@ const checks = {
     assert.equal(await b.run('pokenAuth.signIn("landing")'), false);
     assert.match(said.join(), /^Couldn't start Google sign-in/);
   },
+  'a sign-in script that never answers is given up on, and said so': async () => {
+    const said = [], b = browser(); b.ctx.alert = m => said.push(m);
+    b.ctx.setTimeout = (fn, ms) => setTimeout(fn, ms === 30000 ? 0 : ms);
+    const hung = fs.readFileSync(new URL('../public/auth.js', import.meta.url), 'utf8').replace('import(SUPABASE_JS_URL)', 'new Promise(() => {})');
+    b.run(hung);
+    assert.equal(await Promise.race([b.run('pokenAuth.signIn("landing")'), wait(100).then(() => 'still waiting')]), false);
+    assert.match(said.join(), /^Couldn't start Google sign-in/);
+  },
   'after a sign-in that could not start, closing the tab still warns about unsaved work': async () => {
     const on = {}, made = [];
     const b = browser({ addEventListener: (t, f) => { on[t] = f; } }), c = b.ctx;
