@@ -836,6 +836,24 @@ const checks = {
     assert.match(p.run('shown'), /^text\/plain/, 'a browser would download a CSV instead of showing it');
     p.run('disconnect(true)');
   },
+  'signing out leaves nothing of that person on the setup screen or in the Ask box': async () => {
+    let auth;
+    const b = browser({ pokenAuth: { onAuthChange: cb => { auth = cb; } }, addEventListener: (t, f) => { if (t === 'DOMContentLoaded') f(); } });
+    b.load('app.js');
+    auth({ id: 'a' });
+    b.run('customTopic.value = "Cells"; materialsEl.value = "my notes"; uploadedFiles.push({ name: "mine.txt", base64: "YQ==", size: 1 }); sessionStorage.setItem(STORED_SESSION_KEY, "{}"); window.pokenSeedQuestion = { question: "why?" }');
+    auth({ id: 'a' }); // a token refresh is the same person
+    assert.equal(b.run('materialsEl.value'), 'my notes');
+    auth(null);
+    assert.equal(b.run('customTopic.value + materialsEl.value + uploadedFiles.length + sessionStorage.getItem(STORED_SESSION_KEY) + window.pokenSeedQuestion'), '0nullnull');
+    const l = browser();
+    let learnAuth;
+    l.ctx.pokenStore = { onAuthChange: cb => { learnAuth = cb; }, listTopics: async () => [] };
+    l.load('learn.js');
+    learnAuth({ id: 'a' }); l.el('learnFollowupInput').value = 'mine';
+    learnAuth({ id: 'b' });
+    assert.equal(l.el('learnFollowupInput').value, '');
+  },
   'a question closed with the × stays closed when an older list arrives': async () => {
     const b = browser(), c = b.ctx, held = [];
     const rows = [{ id: 'q1', topicTitle: 'Cells', question: 'first?' }, { id: 'q2', topicTitle: 'Cells', question: 'second?' }];

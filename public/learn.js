@@ -1604,6 +1604,7 @@
   store()?.onAuthChange((u) => {
     const wasSignedIn = !!user;
     if (user?.id !== u?.id) { topicAsked++; topicsRun++; topicsEl.replaceChildren(); window.dropQuestion?.(); }   // all were the last person's
+    if (wasSignedIn && user?.id !== u?.id) followInput.value = "";   // and so is a question typed but not sent
     user = u;
     renderAccount();
     topicsBtn.hidden = !user;

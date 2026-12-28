@@ -2657,6 +2657,19 @@ window.renderAccountControls = renderAccountControls;
 window.addEventListener("DOMContentLoaded", () => {
   renderAccountControls(null);
   window.pokenAuth?.onAuthChange(renderAccountControls);
+  // Signing out, or changing accounts, leaves nothing of that person's on the setup screen for the next.
+  let accountId;
+  window.pokenAuth?.onAuthChange((user) => {
+    const before = accountId;
+    accountId = user?.id;
+    if (!before || before === accountId) return;
+    customTopic.value = materialsEl.value = "";
+    window.pokenSeedQuestion = null;
+    uploadedFiles = [];
+    renderFileList();
+    clearStoredSession(); // or "Resume last session" gives the next person their notes
+    updateResumeButton();
+  });
 });
 
 function showReflection(data) {
