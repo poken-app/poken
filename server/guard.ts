@@ -157,6 +157,11 @@ const publicLookup = (host: string, opts: any, cb: any) => {
 };
 
 /** GET a public http(s) page as text. Throws on anything private, non-text, compressed or non-200. */
+// By the address only. The path counts at its start, so a guide at /docs/auth is still a page, and the
+// host needs a name in front of its domain, so login.gov is still a site.
+export const isSignIn = (u: URL) => /^(accounts|login|signin|sso|auth)\.[^.]+\./i.test(u.hostname)
+  || /^\/(?:(?:users?|accounts?)\/)?(?:log-?in|sign[-_]?in|servicelogin|sso|auth)(?:[\/.]|$)/i.test(u.pathname);
+
 export async function fetchPublicText(raw: string, { maxBytes = 2_000_000, timeoutMs = 8_000, maxHops = 3 } = {}): Promise<string> {
   const signal = AbortSignal.timeout(timeoutMs); // one deadline for every hop and the body
   let url = new URL(raw);
@@ -175,7 +180,10 @@ export async function fetchPublicText(raw: string, { maxBytes = 2_000_000, timeo
     const status = res.statusCode || 0;
     if (status >= 300 && status < 400 && res.headers.location) {
       res.destroy();
-      url = new URL(res.headers.location, url);
+      const next = new URL(res.headers.location, url);
+      // A private page sends us to its sign-in page, which answers 200 and would pass for the document.
+      if (isSignIn(next) && !isSignIn(url)) throw new Error('sign-in page');
+      url = next;
       continue;
     }
     // Some servers compress whatever we ask for; those bytes would reach the student as gibberish.

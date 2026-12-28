@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import dns from 'node:dns';
 import http from 'node:http';
 import { gzipSync } from 'node:zlib';
-import { decodeText, sharedUrls, allow, clientIp, fetchPublicText, htmlToReadableText, linkNotice, linkText, isPublicIp, originAllowed, reserveUpload, clip, takeTurn } from '../server/guard.js';
+import { decodeText, sharedUrls, allow, clientIp, fetchPublicText, htmlToReadableText, isSignIn, linkNotice, linkText, isPublicIp, originAllowed, reserveUpload, clip, takeTurn } from '../server/guard.js';
 
 for (const ip of ['127.0.0.1', '10.1.2.3', '169.254.169.254', '172.31.0.1', '192.168.1.1', '100.64.0.1', '0.0.0.0', '::1', '::', 'fe80::1', 'fd00::1', '::ffff:127.0.0.1', '64:ff9b::a00:1', '2002:7f00:1::', 'nope'])
   assert.equal(isPublicIp(ip), false, ip);
@@ -19,6 +19,7 @@ for (const u of ['http://127.0.0.1/', 'http://localhost/', 'http://2130706433/',
     if (req.url === '/to-metadata') return void res.writeHead(302, { location: 'http://169.254.169.254/' }).end();
     if (req.url === '/to-private-name') return void res.writeHead(302, { location: 'http://private.test/' }).end();
     if (req.url === '/to-file') return void res.writeHead(302, { location: 'file:///etc/passwd' }).end();
+    if (req.url === '/private') return void res.writeHead(302, { location: '/login?next=%2Fprivate' }).end();
     if (req.url === '/loop') return void res.writeHead(302, { location: '/loop' }).end();
     if (req.url === '/hop') return void res.writeHead(302, { location: '/page' }).end();
     if (req.url === '/gzip') return void res.writeHead(200, { 'content-type': 'text/html', 'content-encoding': 'gzip' }).end(gzipSync('<p>hi</p>'));
@@ -47,6 +48,12 @@ for (const u of ['http://127.0.0.1/', 'http://localhost/', 'http://2130706433/',
     await assert.rejects(at('/to-private-name'), /blocked address/);
     await assert.rejects(at('/to-file'), /blocked scheme/);
     await assert.rejects(at('/loop'), /too many redirects/);
+    await assert.rejects(at('/private'), /sign-in page/);
+    assert.equal(await at('/login'), '<p>hello</p>'); // a sign-in page shared on purpose is still read
+    for (const u of ['https://accounts.google.com/v3/signin/identifier', 'https://school.instructure.com/login/canvas', 'https://x.com/users/sign_in', 'https://login.microsoftonline.com/a'])
+      assert.ok(isSignIn(new URL(u)), u);
+    for (const u of ['https://login.gov/help', 'https://firebase.google.com/docs/auth', 'https://a.org/blog/login-flows', 'https://a.org/authors/kim', 'https://en.wikipedia.org/wiki/Single_sign-on'])
+      assert.ok(!isSignIn(new URL(u)), u);
     await assert.rejects(at('/gzip'), /unusable/);
     await assert.rejects(at('/image'), /unusable/);
     assert.equal(await at('/not16'), '<meta charset="utf-16">caf\u00e9'); // readable, so it cannot be UTF-16
