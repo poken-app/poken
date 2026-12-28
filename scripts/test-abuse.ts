@@ -1254,6 +1254,15 @@ const checks: [string, () => Promise<void>][] = [
     await until('the swap', () => live.length > n);
     c.ws.terminate();
   }],
+  ['a reconnect before the student has asked the saved question asks it', async () => {
+    const c = await connect(), n = live.length;
+    c.send({ type: 'resume', token: { v: 1, key: 'x', handles: { solo: 'h' }, logTail: [], held: [], links: [] }, materialsContext: '' });
+    c.send({ type: 'seed_question', question: 'why do SEEDQ divide' });
+    c.send({ type: 'ready_to_start' });
+    await until('the first note', () => live[n]?.got.some(m => m.realtimeInput?.text));
+    assert.match(live[n].got.find(m => m.realtimeInput?.text).realtimeInput.text, /SEEDQ/);
+    c.ws.terminate();
+  }],
 ];
 
 let failed = 0;
