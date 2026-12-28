@@ -220,20 +220,6 @@ export async function fetchPublicText(raw: string, { maxBytes = 2_000_000, timeo
   throw new Error('too many redirects');
 }
 
-/** What closes the code block or formula a reply was cut off in, so that a note after it is not taken in. */
-export function closeBlock(text: string): string {
-  if (text.length > 20_000) return ''; // too long to be saved, and ten thousand opened fences would take seconds
-  const rest = text.replace(/^[ \t]*(`{3,}|~{3,})[\s\S]*?\n[ \t]*\1[ \t]*$/gm, '');
-  const fence = /^[ \t]*(`{3,}(?=[^`\n]*$)|~{3,})/m.exec(rest);
-  if (fence) return '\n' + fence[1];
-  let open = '';
-  for (const [sign] of rest.replace(/`[^`\n]*`/g, '').matchAll(/\$\$|\\[\[\]()]/g)) {
-    if (!open) open = sign === '$$' ? '$$' : sign === '\\[' ? '\\]' : sign === '\\(' ? '\\)' : '';
-    else if (sign === open) open = '';
-  }
-  return open && '\n' + open;
-}
-
 /** Page HTML to plain text. Every pattern stops at the next `<` or runs to the end once, so hostile
  *  input ("<<<<…", "<script<script…") costs linear time instead of blocking the event loop. */
 /** What of a linked page goes to the student, saying so when that is not all of it. */

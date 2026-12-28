@@ -273,7 +273,10 @@
   // split in proseBlocksOf and become blocks of their own. The prose between them goes through
   // proseBlocksOf unchanged, so text with neither splits exactly as it always has (saved trees
   // address children by block index). Either may still be open mid-stream: what has arrived shows.
+  // The server ends a cut-off reply with this. It is a paragraph of its own, whatever was still open.
   function blocksOf(text) {
+    const CUT_NOTE = "\n\n(This explanation stopped early, so part of it is missing.)";
+    if (text.endsWith(CUT_NOTE)) return [...blocksOf(text.slice(0, -CUT_NOTE.length)), { kind: "paragraph", ...parseInline(CUT_NOTE.trim()) }];
     const blocks = [];
     let prose = [], code = null;
     const flush = () => { if (prose.length) blocks.push(...proseWithMath(prose.join("\n"))); prose = []; };

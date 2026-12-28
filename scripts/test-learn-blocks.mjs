@@ -19,6 +19,16 @@ for (const t of [
 ]) assert.deepEqual(blocksOf(t), proseBlocksOf(t));
 
 // 2. A fenced block becomes one code block, keeping its language and any blank lines inside it.
+// The note on a cut-off reply is never taken into the formula or code the reply stopped in.
+{
+  const note = '(This explanation stopped early, so part of it is missing.)';
+  assert.ok(fs.readFileSync(new URL('../server/learn.ts', import.meta.url), 'utf8').includes(`'\\n\\n${note}'`), 'the server and the page use the same words');
+  const reply = 'Use `$$` here.\n\n$$\nE = mc^2\n$$\n\n~~~~sh\necho $$ ~~~\n~~~~\n\n\\[\nx\n\\]\n\n| a | b |\n|---|---|\n| $$ | 2 |\n\n> one\n> two\n\n- end $x$ \\(y\\)';
+  for (let i = 1; i <= reply.length; i++) {
+    const cut = blocksOf(reply.slice(0, i) + '\n\n' + note), last = cut.pop();
+    assert.deepEqual([last.kind, last.text, cut], ['paragraph', note, blocksOf(reply.slice(0, i))]);
+  }
+}
 // A quoted poem keeps its lines.
 assert.equal(blocksOf('> Two roads diverged\n> in a wood')[0].text, 'Two roads diverged\nin a wood');
 const code = blocksOf('Here is a loop:\n\n```python\nfor i in range(3):\n\n    print(i)\n```\n\nIt prints three lines.');
