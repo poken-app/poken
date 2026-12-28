@@ -525,6 +525,12 @@ const checks = {
     assert.match(p.el('sessionToast').textContent, /first 8,000/);
     p.run('disconnect(true)');
   },
+  'a problem is told over the full-screen board too': async () => {
+    const p = await lesson();
+    p.run('wbCssFullscreen = true; setStatus("No mic.", "error")');
+    assert.equal(p.el('sessionToast').textContent, 'No mic.');
+    p.run('wbCssFullscreen = false; disconnect(true)');
+  },
   'line breaks kept in the chat box are sent as line breaks': async () => {
     const p = await lesson();
     p.el('chatInput').value = 'a\u2028  b'; p.run('sendChatMessage()'); await wait(50);

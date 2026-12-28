@@ -844,6 +844,8 @@ function setStatus(msg, type) {
   if (statusText.textContent !== msg) statusText.textContent = msg; // a screen reader reads every write aloud
   statusText.title = msg; // the line is clipped to one row in CSS; hover shows the full text
   statusDot.className = "status-dot" + (type === "connected" ? " connected" : type === "error" ? " error" : "");
+  // The full-screen board covers the status line; the toast is above it.
+  if (type === "error" && isWbFullscreenActive()) { showSessionToast(msg, "error"); hideSessionToastIn(8000); }
 }
 
 // ── PCM helpers ──────────────────────────────────────────────────────────────
