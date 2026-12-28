@@ -607,8 +607,9 @@ getStartedBtn.addEventListener("click", () => {
   playButtonSound("confirm");
   landingScreen.classList.add("fade-out");
   setTimeout(() => {
-    landingScreen.style.display = "none";
     landingScreen.classList.remove("fade-out");
+    if (landingScreen.style.display === "none") return;   // a double click, or another screen was opened meanwhile
+    landingScreen.style.display = "none";
     setupScreen.style.display = "block";
     setupScreen.classList.add("fade-in");
     setTimeout(() => setupScreen.classList.remove("fade-in"), 300);

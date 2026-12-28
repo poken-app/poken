@@ -525,6 +525,15 @@ const checks = {
     assert.match(p.el('sessionToast').textContent, /first 8,000/);
     p.run('disconnect(true)');
   },
+  '"Get started" opens the setup once, and not over another screen': async () => {
+    const p = page(port); let opened = 0;
+    p.ctx.opened = () => opened++; p.run('startSetupHardware = () => opened(); AmbientVisualizer = class { start() {} }');
+    p.el('getStartedBtn').fire('click'); p.el('getStartedBtn').fire('click'); await wait(350);
+    assert.equal(opened, 1);
+    p.run('clearInterval(proTipInterval)'); p.el('setup-screen').style.display = 'none'; p.el('landing-screen').style.display = 'flex';
+    p.el('getStartedBtn').fire('click'); p.el('landing-screen').style.display = 'none'; await wait(350);   // Learn opened
+    assert.equal(p.el('setup-screen').style.display, 'none');
+  },
   'a problem is told over the full-screen board too': async () => {
     const p = await lesson();
     p.run('wbCssFullscreen = true; setStatus("No mic.", "error")');
