@@ -33,6 +33,7 @@ function db() {
   let uid = null; const authCbs = new Set();
   const check = (table, r) => {
     if (!uid || r.user_id !== uid) return 'rls';
+    if (Object.values(r).some(v => typeof v === 'string' && !v.isWellFormed())) return 'invalid json';   // half an emoji: Postgres refuses the row
     if (table === 'learn_nodes') {
       if (!t.learn_topics.some(x => x.id === r.topic_id && x.user_id === uid)) return 'rls topic';
       if (r.parent_id && !t.learn_nodes.some(p => p.id === r.parent_id && p.topic_id === r.topic_id && p.user_id === uid)) return 'rls parent';
@@ -133,6 +134,11 @@ const checks = {
     const { d, p } = await signedIn(); let k = 0; d.net.lost = t => t === 'learn_topics' && !k++;
     await p.learn('Vaccines'); await p.followup('Why?');
     assert.deepEqual([d.t.learn_topics.length, labels(d)], [1, ['', 'Why?']]);
+  },
+  'a label cut inside an emoji still saves': async () => {
+    const { d, p } = await signedIn(); await p.learn('Vaccines');
+    await p.followup('a'.repeat(89) + '😀 why?');
+    assert.equal(d.t.learn_nodes.length, 2);
   },
   'leaving warns while an explanation failed to save': async () => {
     const { d, p } = await signedIn(); d.net.fail = (t, o) => t === 'learn_nodes' && o === 'upsert';

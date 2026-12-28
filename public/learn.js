@@ -69,7 +69,9 @@
   const trailOf = (node) => [topic, ...chainOf(node).map(c => c.selection)];
   // Breadcrumb label: a multi-paragraph selection or a long question would make an unreadable
   // trail. Also keeps labels inside the database's 400-char limit (a question's full text is saved separately).
-  const shorten = (s) => { const f = s.replace(/\s+/g, " "); return f.length > 90 ? `${f.slice(0, 90).trimEnd()}…` : f; };
+  // A cut inside an emoji or a maths letter leaves half of it, and the database refuses the whole row.
+  const cut = (s, max) => s.slice(0, max).replace(/[\uD800-\uDBFF]$/, "");
+  const shorten = (s) => { const f = s.replace(/\s+/g, " "); return f.length > 90 ? `${cut(f, 90).trimEnd()}…` : f; };
 
   // ── Contents, follow-up box, back to top ────────────────────────────────
   // The contents are rebuilt from the page itself, so they always match what is on screen: every
@@ -1642,7 +1644,7 @@
   // ── Start / navigation ──────────────────────────────────────────────────
   form.addEventListener("submit", (e) => {
     e.preventDefault();
-    const t = topicEl.value.trim().slice(0, 200);   // the database's limit; a filename or concept can be longer
+    const t = cut(topicEl.value.trim(), 200);   // the database's limit; a filename or concept can be longer
     if (!t || streamingCount) return;
     moves++;
     if (atRisk()) mayDrop().then(ok => { if (ok && !streamingCount) startTopic(t); });
