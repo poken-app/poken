@@ -44,10 +44,11 @@ function db() {
   function q(table) {
     let op = 'select', payload, filters = [], one = false, lim = 1e9;
     const run = async () => {
+      const asker = uid;   // the token went out with the request
       const d = net.delay(table, op); if (d) await wait(d);
       net.log.push(`${op} ${table}`);
       if (net.fail(table, op)) return { data: null, error: { message: 'network' } };
-      const mine = t[table].filter(r => r.user_id === uid && filters.every(f => f(r)));
+      const mine = t[table].filter(r => r.user_id === asker && filters.every(f => f(r)));
       if (op === 'insert') { const r = { id: crypto.randomUUID(), user_id: uid, ...payload }; const e = check(table, r); if (e) return { data: null, error: { message: e } }; t[table].push(r); return { data: r, error: null }; }
       if (op === 'upsert') { for (const p of [payload].flat()) { const old = t[table].find(x => x.id === p.id); const r = { user_id: uid, ...old, ...p }; const e = check(table, r); if (e) return { data: null, error: { message: e } }; old ? Object.assign(old, r) : t[table].push(r); } return { error: null }; }
       if (op === 'delete') { for (const r of mine) { t[table].splice(t[table].indexOf(r), 1); if (table === 'learn_topics') t.learn_nodes = t.learn_nodes.filter(n => n.topic_id !== r.id); } return { error: null }; }
@@ -282,6 +283,46 @@ const checks = {
     assert.deepEqual([rows().length, rows().at(-1).title], [50, 'Delete "T50"']);
     d.t.learn_topics.length = 1; await rows()[0].fire('click'); await wait(50);
     assert.equal(p.el('learnTopics').children.length, 0); // no heading over nothing
+  },
+  'what was still loading for one person is not shown to the next, nor saved as theirs': async () => {
+    const all = e => [e, ...(e.children || []).flatMap(all)], text = e => all(e).map(c => c.textContent).join(' ');
+    for (const next of ['B', null]) {
+      const { d, p } = await signedIn(); p.load('open-questions.js'); d.auth('A'); await wait();
+      d.t.learn_topics.push({ id: 'a', user_id: 'A', title: 'Diary', language: 'English' });
+      d.t.learn_nodes.push({ id: 'n', user_id: 'A', topic_id: 'a', parent_id: null, title: 'Diary', body: 'PRIVATE words.', after_block: null });
+      d.t.open_questions.push({ id: 'q', user_id: 'A', topic_title: 'Diary', question: 'PRIVATE question?', reason: 'unsure', language: 'English' });
+      // a saved topic
+      await p.el('learnTopicsBtn').click(); await wait(20);
+      d.net.delay = (t, o) => (o === 'select' ? 80 : 0);
+      const row = all(p.el('learnTopics')).find(e => e.className === 'learn-topic-open'); assert.ok(row);
+      const opening = row.fire('click'); await wait(20); d.auth(next); await opening; await wait(20);
+      assert.doesNotMatch(text(p.el('learnTree')), /PRIVATE/);
+      // the open questions
+      d.auth('A'); await wait(200); p.el('openQuestionsLink').fire('click'); await wait(20); d.auth(next); await wait(200);
+      assert.doesNotMatch(text(p.el('questionsList')), /PRIVATE/);
+      // "Learn about it"
+      d.auth('A'); await wait(200);
+      const learning = p.ctx.pokenLearnFromQuestion({ topicTitle: 'As question', question: 'What did they write there?', language: 'English' });
+      await wait(20); d.auth(next); await learning; await wait(100);
+      assert.ok(!d.t.learn_topics.some(t => t.title === 'As question'), 'not saved for ' + next);
+      assert.ok(!p.el('learnTopic').value, 'not offered to ' + next);
+    }
+  },
+  'a list that fails to load says so, and what could not be deleted or closed stays': async () => {
+    const all = e => [e, ...(e.children || []).flatMap(all)], text = e => all(e).map(c => c.textContent).join(' ');
+    const { d, p } = await signedIn(); p.load('open-questions.js'); d.auth('A'); await wait(); p.ctx.pokenConfirm = async () => true;
+    d.t.learn_topics.push({ id: 'a', user_id: 'A', title: 'Diary', language: 'English' });
+    d.t.open_questions.push({ id: 'q', user_id: 'A', topic_title: 'Diary', question: 'Still open?', reason: 'unsure', language: 'English' });
+    await p.el('learnTopicsBtn').click(); await wait(20);
+    p.el('openQuestionsLink').fire('click'); await wait(20);
+    d.net.fail = (t, o) => o === 'delete' || o === 'update';
+    await all(p.el('learnTopics')).find(e => e.className === 'learn-topic-delete').fire('click'); await wait(20);
+    assert.match(text(p.el('learnTopics')), /Diary.*Couldn't delete this/);
+    await all(p.el('questionsList')).find(e => /Close this question/.test(e.title)).fire('click'); await wait(20);
+    assert.match(text(p.el('questionsList')), /Still open\?/);
+    d.net.fail = () => true;
+    await p.el('learnTopicsBtn').click(); await wait(20);
+    assert.match(text(p.el('learnTopics')), /Couldn't load your topics/);
   },
   'the question about unsaved work does not put the focus on leaving': async () => {
     const { d, p } = await signedIn(); d.net.fail = (t, o) => o === 'insert';

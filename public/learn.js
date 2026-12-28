@@ -1257,7 +1257,7 @@
   window.pokenLearnFromQuestion = async ({ topicId: tid, topicTitle, question, language } = {}) => {
     show();
     clearHighlight();
-    const q = String(question || "").trim();
+    const q = String(question || "").trim(), who = user?.id;
     let ownTopicOpen = false;
     if (tid) {
       // Already open? Don't reload and lose scroll position or unsaved branches.
@@ -1272,6 +1272,7 @@
     // sitting in something else already studied, so search every saved explanation before
     // falling back to writing a new one.
     if (await openBestSavedMatch(q)) return true;
+    if (user?.id !== who) return true;   // the question was the last person's
     // Nothing better found: if we already opened the question's own topic, stay there.
     if (ownTopicOpen) return true;
 
@@ -1379,9 +1380,14 @@
     const list = await s.listTopics();
     if (run !== topicsRun) return;               // a newer call owns the list now
     topicsEl.replaceChildren();
-    if (nodes.length || !list.length) return;   // a tree opened meanwhile, or nothing saved yet
+    if (nodes.length || (list && !list.length)) return;   // a tree opened meanwhile, or nothing saved yet
     const h = document.createElement("div");
     h.className = "learn-topics-title";
+    if (!list) {
+      h.textContent = "Couldn't load your topics. Check your connection and try again.";
+      topicsEl.append(h);
+      return;
+    }
     const hText = document.createElement("span");
     hText.textContent = "Your topics";
     const clearAll = document.createElement("button");
@@ -1428,7 +1434,7 @@
         const ok = await ask({ title: "Delete this topic?", body: `Delete "${t.title}" and everything you explored in it?` });
         if (!ok) return;
         if (await s.deleteTopic(t.id)) showTopics();   // counts again, and the 51st topic moves up
-        if (!topicsEl.querySelector(".learn-topic")) topicsEl.replaceChildren();
+        else meta.textContent = "Couldn't delete this. Check your connection and try again.";
       });
       row.append(open, del);
       topicsEl.append(row);
@@ -1562,6 +1568,7 @@
   let firstAuthEvent = true;
   store()?.onAuthChange((u) => {
     const wasSignedIn = !!user;
+    if (user?.id !== u?.id) topicAsked++;   // a topic still loading was the last person's
     user = u;
     renderAccount();
     topicsBtn.hidden = !user;

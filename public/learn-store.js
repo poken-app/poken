@@ -67,7 +67,7 @@
       return data || [];
     } catch (err) {
       warn("listTopics failed", err);
-      return [];
+      return null;   // not the same as having none
     }
   }
 

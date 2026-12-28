@@ -62,10 +62,12 @@
     else if (landing) landing.style.display = "flex";
   }
 
+  let loads = 0;
   async function load() {
-    const s = store();
+    const s = store(), run = ++loads;
     if (!s || !user) { rows = []; render(); return; }
     const list = await s.listOpenQuestions();
+    if (run !== loads) return;   // loaded again since, maybe for another account
     rows = list || [];
     render();
     if (!list) listEl.replaceChildren(el("div", "q-empty", "Couldn't load your questions. Check your connection and try again."));
@@ -131,9 +133,9 @@
 
   async function closeIt(q) {
     const s = store();
-    rows = rows.filter(r => r.id !== q.id);   // optimistic: the row is gone either way
+    rows = rows.filter(r => r.id !== q.id);   // at once, before the network answers
     render();
-    if (s) await s.closeOpenQuestion(q.id);
+    if (s && !(await s.closeOpenQuestion(q.id))) load();   // it is still open: show it again
   }
 
   // Read about it in Learn Mode, at the paragraph most likely to answer it. The question stays open.
@@ -212,6 +214,7 @@
     user = u;
     linkEl.hidden = !u;
     if (!u) {
+      loads++;
       rows = [];
       if (wasSignedIn && screenEl.style.display === "block") toLanding();
     } else if (screenEl.style.display === "block") {
