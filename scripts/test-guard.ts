@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import dns from 'node:dns';
 import http from 'node:http';
 import { gzipSync } from 'node:zlib';
-import { decodeText, sharedUrls, allow, clientIp, fetchPublicText, htmlToReadableText, isSignIn, readableAddress, linkNotice, linkText, isPublicIp, originAllowed, reserveUpload, clip, takeTurn } from '../server/guard.js';
+import { closeBlock, decodeText, sharedUrls, allow, clientIp, fetchPublicText, htmlToReadableText, isSignIn, readableAddress, linkNotice, linkText, isPublicIp, originAllowed, reserveUpload, clip, takeTurn } from '../server/guard.js';
 
 for (const ip of ['127.0.0.1', '10.1.2.3', '169.254.169.254', '172.31.0.1', '192.168.1.1', '100.64.0.1', '0.0.0.0', '::1', '::', 'fe80::1', 'fd00::1', '::ffff:127.0.0.1', '64:ff9b::a00:1', '2002:7f00:1::', 'nope'])
   assert.equal(isPublicIp(ip), false, ip);
@@ -119,6 +119,10 @@ assert.deepEqual([1, 2, 3].map(() => allow('k', 2, 50)), [true, true, false]);
 await new Promise(r => setTimeout(r, 60));
 assert.equal(allow('k', 2, 50), true);
 assert.deepEqual([60, 30, 20].map(n => allow('chars', 100, 1_000, n)), [true, true, false]);
+
+// A reply cut off inside code or a formula: only what is really open is closed.
+for (const [t, close] of [['Plain.', ''], ['A\n\n$$\nE = mc', '\n$$'], ['$$\nx\n$$\nB', ''], ['\\[\nx', '\n\\]'], ['\\[x\\] b', ''], ['```js\nlet a', '\n```'],
+  ['```sh\necho $$\n```\nThen', ''], ['```sh\necho $$', '\n```'], ['```\na\n```\n$$\nx', '\n$$']]) assert.equal(closeBlock(t), close, t);
 
 // Powers, empty cells and rows survive a web page.
 {

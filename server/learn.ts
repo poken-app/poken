@@ -13,7 +13,7 @@ import type { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { Modality, Type } from '@google/genai';
 import type { GoogleGenAI } from '@google/genai';
-import { takeTurn } from './guard.js';
+import { closeBlock, takeTurn } from './guard.js';
 import { extractFromBuffer } from './materials-extract.js';
 import { readPdf, analyzeImageWithVision, formatForContext } from './materials-vision.js';
 
@@ -262,15 +262,17 @@ export function registerLearnRoutes(app: Hono, ai: GoogleGenAI, normalizeLanguag
           contents: [{ role: 'user', parts: [{ text: userPrompt(topic, chain, selection, parentText, question, simplify) + materialBlock(material) + sourcesBlock(sources) }] }],
           config: { systemInstruction: systemInstruction(language), abortSignal: left.signal },
         });
-        let finish: string | undefined, sent = false;
+        let finish: string | undefined, sent = false, all = '';
         for await (const chunk of result) {
           const text = chunk.text;
-          if (text) { sent = true; await stream.writeSSE({ data: JSON.stringify({ text }) }); }
+          if (text) { sent = true; all += text; await stream.writeSSE({ data: JSON.stringify({ text }) }); }
           finish = chunk.candidates?.[0]?.finishReason ?? finish;
         }
         // Gemini can end a reply part-way (length, safety, recitation, or no reason at all) without an error. What came is kept:
         // the page drops the text on an error, and the same topic may stop at the same place every time.
-        if (sent && finish !== 'STOP') await stream.writeSSE({ data: JSON.stringify({ text: '\n\n(This explanation stopped early, so part of it is missing.)' }) });
+        if (sent && finish !== 'STOP') {
+          await stream.writeSSE({ data: JSON.stringify({ text: closeBlock(all) + '\n\n(This explanation stopped early, so part of it is missing.)' }) });
+        }
         await stream.writeSSE({ data: JSON.stringify({ done: true }) });
       } catch (err: any) {
         if (left.signal.aborted) return;

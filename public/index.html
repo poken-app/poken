@@ -1503,6 +1503,8 @@
     .learn-ask { display: flex; gap: 0.25rem; align-items: center; }
     /* A display rule beats the hidden attribute — without this both were always shown. */
     .learn-toolbar [hidden] { display: none; }
+    p.learn-block, blockquote.learn-block { white-space: pre-line; }   /* poems keep their lines */
+    .katex-mathml { user-select: none; }   /* or a copied formula is pasted twice */
     .learn-term {
       border-bottom: 1.5px dotted var(--poken-accent); cursor: help; position: relative;
     }

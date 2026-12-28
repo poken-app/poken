@@ -19,6 +19,8 @@ for (const t of [
 ]) assert.deepEqual(blocksOf(t), proseBlocksOf(t));
 
 // 2. A fenced block becomes one code block, keeping its language and any blank lines inside it.
+// A quoted poem keeps its lines.
+assert.equal(blocksOf('> Two roads diverged\n> in a wood')[0].text, 'Two roads diverged\nin a wood');
 const code = blocksOf('Here is a loop:\n\n```python\nfor i in range(3):\n\n    print(i)\n```\n\nIt prints three lines.');
 assert.deepEqual(code.map(b => b.kind), ['paragraph', 'code', 'paragraph']);
 assert.equal(code[1].lang, 'python');

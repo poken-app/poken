@@ -221,7 +221,7 @@
         }
         if (list?.items.length) blocks.push({ ...list, text: list.items.map(i => i.text).join("\n") });
         if (quote.length) {
-          const inline = parseInline(quote.join(" "));
+          const inline = parseInline(quote.join("\n"));
           if (inline.text) blocks.push({ kind: "quote", ...inline });
         }
         // One row and no |---| line is a sentence such as |x| + |y|, not a table.
