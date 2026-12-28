@@ -350,7 +350,7 @@ const checks = {
     assert.match(fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8'), /id="chatInput" dir="auto"/);
   },
   'a long word cannot widen the Learn page': async () => {
-    assert.match(fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8'), /#learn-screen \{ overflow-wrap: anywhere; \}/);
+    assert.match(fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8'), /#learn-screen, #questions-screen \{ overflow-wrap: anywhere; \}/);
   },
   'a narrow window gets narrow side panels and a toolbar that wraps': async () => {
     for (const [innerWidth, left, right] of [[1366, '300px', '260px'], [768, '192px', '192px']]) {
