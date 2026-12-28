@@ -39,7 +39,7 @@ const gemini = http.createServer((req, res) => {
       return void res.on('close', () => clearInterval(t));
     }
     res.setHeader('content-type', 'application/json');
-    if (httpReply) { const r = httpReply(); if (r === null) res.statusCode = 429; return void res.end(r ?? '{"error":{"code":429,"message":"quota"}}'); }
+    if (httpReply) { const r = httpReply(); if (r === '') return void req.socket.destroy(); if (r === null) res.statusCode = 429; return void res.end(r ?? '{"error":{"code":429,"message":"quota"}}'); }
     res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: fileReply }] } }] }));
   });
 });
@@ -388,6 +388,8 @@ const checks: [string, () => Promise<void>][] = [
     httpReply = () => null;
     const busy = await to('/api/learn/material', new Uint8Array([1, 2, 3]), 'image/png');
     assert.equal(busy.status, 503);
+    httpReply = () => ''; // no answer at all: the connection drops
+    assert.equal((await to('/api/learn/material', new Uint8Array([1, 2, 3]), 'image/png')).status, 503);
     httpReply = undefined; fileReply = was;
   }],
   ['the teacher is told when notes or a file are too long to read in full', async () => {

@@ -338,8 +338,8 @@ Style: clean flat-vector textbook illustration on a white background, simple sha
       return c.json({ name, chars: trimmed.length, truncated: text.length > MAX_MATERIAL_CHARS || text.includes(CUT_MARK), text: trimmed });
     } catch (e: any) {
       console.error('[Poken][Learn] material failed:', e?.message);
-      // A full quota or a fault at Gemini is not the file's fault.
-      if (e?.status === 429 || e?.status >= 500) return c.json({ error: 'Too busy to read that just now. Try again in a minute.' }, 503);
+      // A full quota, a fault at Gemini or no answer from it is not the file's fault.
+      if (e?.status === 429 || e?.status >= 500 || /abort|fetch failed/i.test(e?.message)) return c.json({ error: 'Too busy to read that just now. Try again in a minute.' }, 503);
       return c.json({ error: 'Could not read that file' }, 422);
     }
   });
