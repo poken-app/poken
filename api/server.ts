@@ -1205,6 +1205,9 @@ function buildServer(): http.Server {
     let session: LiveSession | null = null;
     const sessionOpenedAt = new Map<string, number>();
     let studentTranscriptBuf = '';
+    // The teacher has said something the student has not finished answering; a swap now would lose the answer.
+    let replyOwed = false;
+    let goAwaySwap: (() => void) | null = null;
     let sent = 0, arrived = 0; // characters: each ping carries `sent`, and its pong brings it back
 
     function sendJson(data: object) {
@@ -1453,7 +1456,13 @@ function buildServer(): http.Server {
         // reply; refresh it whenever Gemini issues a newer one so resume never loses a turn.
         if (sessionReady) pushSessionState();
       }
-      if (msg.goAway) reopenGemini(`Gemini goAway${msg.goAway.timeLeft ? ' (' + msg.goAway.timeLeft + ' left)' : ''}`);
+      if (msg.goAway) {
+        const why = `Gemini goAway${msg.goAway.timeLeft ? ' (' + msg.goAway.timeLeft + ' left)' : ''}`, due = session;
+        // goAway comes well ahead of the close, so let a reply on its way finish first.
+        goAwaySwap = () => { goAwaySwap = null; if (session === due) reopenGemini(why); };
+        if (replyOwed || studentTranscriptBuf) setTimeout(() => goAwaySwap?.(), 8_000);
+        else goAwaySwap();
+      }
     }
 
     // ── Teacher speech plumbing ────────────────────────────────────────────
@@ -1591,6 +1600,7 @@ function buildServer(): http.Server {
     }
 
     async function onTeacherSpeechEnd(media?: { camera?: boolean; whiteboard?: boolean; screen?: boolean }) {
+      replyOwed = true;
       // "Please speak English" in a Chinese lesson is filtered out of the transcript, so read what was held back.
       const asked = droppedRaw && detectLanguageSwitchRequest(droppedRaw);
       if (asked) switchLanguage(asked, 'request'); // puts the held words back
@@ -1663,6 +1673,7 @@ function buildServer(): http.Server {
     }
 
     function onTextInput(userText: string) {
+      replyOwed = true;
       markTeacherSpoken('text input');
       const requested = detectLanguageSwitchRequest(userText);
       if (requested) switchLanguage(requested, 'request');
@@ -1840,6 +1851,8 @@ function buildServer(): http.Server {
               const full = studentTranscriptBuf.trim();
               studentTranscriptBuf = '';
               if (full) onStudentSpeech('Student', full);
+              replyOwed = false;
+              goAwaySwap?.();
             }
           },
           onerror: (e: any) => {

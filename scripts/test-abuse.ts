@@ -422,6 +422,19 @@ const checks: [string, () => Promise<void>][] = [
     assert.equal(other.ws.readyState, WebSocket.OPEN);
     other.ws.close();
   }],
+  ['a goAway just after the teacher speaks still lets the student answer', async () => {
+    const { c, gem } = await lesson(), n = live.length;
+    await until('the greeting', () => gem.got.some(m => m.realtimeInput?.text));
+    c.send({ type: 'text_input', text: 'LASTQUESTION' });
+    await until('the line', () => gem.got.some(m => m.realtimeInput?.text === 'LASTQUESTION'));
+    gem.socket.send(JSON.stringify({ goAway: { timeLeft: '50s' } }));
+    await wait(200);
+    gem.socket.send(JSON.stringify({ serverContent: { outputTranscription: { text: 'The answer.' } } }));
+    gem.socket.send(JSON.stringify({ serverContent: { turnComplete: true } }));
+    await until('the answer', () => c.of('transcript').some(t => /answer/.test(t.text)));
+    await until('the new session', () => live[n]?.got.length);
+    c.ws.terminate();
+  }],
   ['a screenshot dropped during a Gemini swap is not announced', async () => {
     const { c, gem } = await lesson(), n = live.length;
     gem.socket.send(JSON.stringify({ goAway: { timeLeft: '10s' } }));
