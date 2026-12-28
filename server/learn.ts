@@ -8,7 +8,7 @@
  * lines and the client splits on those, then parses a closed allowlist of markdown
  * (bold, subheads, lists) — addressable enough for drag-select, so no structuring pass.
  */
-import type { IncomingMessage } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { Modality, Type } from '@google/genai';
@@ -237,6 +237,9 @@ export function registerLearnRoutes(app: Hono, ai: GoogleGenAI, normalizeLanguag
     // Simplify always needs a span (a question with no chain is a topic-wide follow-up).
     if (simplify && !chain.length) return c.json({ error: 'simplify requires a selection' }, 400);
 
+    // Cancels the Gemini request when the learner leaves, so nobody pays for the rest.
+    const left = new AbortController();
+    (c.env as { outgoing: ServerResponse }).outgoing.once('close', () => left.abort());
     return streamSSE(c, async (stream) => {
       try {
         // Sources: the topic for a root explanation, the highlighted span for a branch (a question
@@ -253,7 +256,7 @@ export function registerLearnRoutes(app: Hono, ai: GoogleGenAI, normalizeLanguag
         const result = await ai.models.generateContentStream({
           model: LEARN_MODEL,
           contents: [{ role: 'user', parts: [{ text: userPrompt(topic, chain, selection, parentText, question, simplify) + materialBlock(material) + sourcesBlock(sources) }] }],
-          config: { systemInstruction: systemInstruction(language) },
+          config: { systemInstruction: systemInstruction(language), abortSignal: left.signal },
         });
         for await (const chunk of result) {
           const text = chunk.text;
@@ -261,6 +264,7 @@ export function registerLearnRoutes(app: Hono, ai: GoogleGenAI, normalizeLanguag
         }
         await stream.writeSSE({ data: JSON.stringify({ done: true }) });
       } catch (err: any) {
+        if (left.signal.aborted) return;
         console.error('[Poken][Learn] explain failed:', err?.message ?? err);
         await stream.writeSSE({ data: JSON.stringify({ error: 'Explanation failed. Try again.' }) });
       }

@@ -2450,7 +2450,7 @@ window.addEventListener("DOMContentLoaded", () => {
 
 function showReflection(data) {
   // Learn Mode marks the explanations behind any gaps as shaky, so the tree shows what to dig into.
-  try { window.pokenLearnReflection?.(data); } catch (e) { console.warn("[Poken] learn reflection hook:", e); }
+  try { if (!data.failed) window.pokenLearnReflection?.(data); } catch (e) { console.warn("[Poken] learn reflection hook:", e); }
   // Open questions: save what this session left hanging, and close the one it was started to
   // answer. Both are fire-and-forget — a storage failure must never block the reflection.
   try {
@@ -2491,7 +2491,7 @@ function showReflection(data) {
   changeTopicBtn.textContent = L("changeTopic", "Change topic");
 
   reflectionSummary.textContent = data.summary || "";
-  setText("reflectionPokeyLine", pokeyReflectionLine((data.gaps || []).length, L));
+  setText("reflectionPokeyLine", data.failed ? "Can we go over that again?" : pokeyReflectionLine((data.gaps || []).length, L));
   setText("reflectionRecapTopic", sessionTopic || "—");
   setText("reflectionRecapDuration", formatTime(sessionDuration) || "0:00");
 
@@ -2539,7 +2539,8 @@ function showReflection(data) {
   const gapHint = document.getElementById("reflectionGapHint");
   if (gapsList && gapsEmpty) {
     gapsList.replaceChildren();
-    gapsEmpty.textContent = L("gapsEmpty", "Mastery achieved! You explained every point clearly.");
+    gapsEmpty.textContent = data.failed ? "This lesson wasn't assessed, so there is nothing to show here."
+      : L("gapsEmpty", "Mastery achieved! You explained every point clearly.");
     const gaps = data.gaps || [];
     gapsEmpty.style.display = gaps.length ? "none" : "block";
     if (gapHint) gapHint.style.display = gaps.length ? "" : "none";

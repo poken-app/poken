@@ -527,6 +527,8 @@ export interface Reflection {
   // Only meaningful when the session was started to answer one specific open question.
   seededAnswered?: boolean;
   uiLabels?: Record<string, string>;
+  // Nothing was assessed, so an empty `gaps` must not read as a perfect lesson.
+  failed?: boolean;
 }
 
 const REFLECTION_UI_LABEL_KEYS = ['title', 'topics', 'vocabulary', 'gaps', 'gapsEmpty', 'revisitCta', 'topicLabel', 'sessionLabel', 'teachAgain', 'backToLearning', 'changeTopic', 'pokeyNoGaps', 'pokeyFewGaps', 'pokeyManyGaps'];
@@ -573,7 +575,7 @@ export function buildReflectionSchema(hasIndex: boolean, hasSeed: boolean = fals
 }
 
 function fallbackReflection(summary: string): Reflection {
-  return { summary, topicsCovered: [], gaps: [], gapNodes: [], keyVocabulary: [], openQuestions: [] };
+  return { summary, topicsCovered: [], gaps: [], gapNodes: [], keyVocabulary: [], openQuestions: [], failed: true };
 }
 
 const reflectionFailed = (topic: string) =>

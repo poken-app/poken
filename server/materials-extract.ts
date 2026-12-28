@@ -101,7 +101,11 @@ async function zipXmlText(buf: Buffer, entry: RegExp, toText: (xml: string) => s
 }
 
 const XML_ENTITIES: Record<string, string> = { '&lt;': '<', '&gt;': '>', '&quot;': '"', '&apos;': "'", '&amp;': '&' };
-const unescapeXml = (s: string) => s.replace(/&(?:lt|gt|quot|apos|amp);/g, e => XML_ENTITIES[e]);
+const unescapeXml = (s: string) => s.replace(/&(?:lt|gt|quot|apos|amp|#\d{1,7}|#x[\da-f]{1,6});/gi, e => {
+  if (e[1] !== '#') return XML_ENTITIES[e] ?? e;
+  const code = /x/i.test(e) ? parseInt(e.slice(3), 16) : parseInt(e.slice(2), 10);
+  return code <= 0x10ffff ? String.fromCodePoint(code) : '';
+});
 
 // `[^<>]*`, not `[^>]*`: the latter is quadratic on a file that repeats an unclosed tag. Matches are
 // taken one at a time and stop at the text limit: 20 MB of "<a:t/>" is millions of them.
@@ -116,8 +120,9 @@ function slideText(xml: string): string {
 }
 function wordText(xml: string): string {
   let out = '', midLine = false;
-  for (const m of xml.matchAll(/<w:t(?:\s[^<>]*)?>([^<]*)<\/w:t>|<\/w:p>/g)) {
+  for (const m of xml.matchAll(/<w:t(?:\s[^<>]*)?>([^<]*)<\/w:t>|<w:(tab|br)(?:\s[^<>]*)?\/>|<\/w:p>/g)) {
     if (m[1]) { out += unescapeXml(m[1]); midLine = true; }
+    else if (m[2]) { if (midLine) out += m[2] === 'br' ? '\n' : '\t'; }
     else if (m[1] === undefined && midLine) { out += '\n'; midLine = false; }
     if (out.length > MAX_EXTRACT_CHARS) break;
   }

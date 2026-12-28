@@ -15,13 +15,19 @@ async function until(what: string, ok: () => unknown, ms = 5_000) {
 }
 
 // ── Fake Gemini ──────────────────────────────────────────────────────────────
-let opened = 0, closed = 0, refuseLive = false;
+let opened = 0, closed = 0, refuseLive = false, streamed = 0;
 const live: { socket: WebSocket; got: any[] }[] = [];
 const prompts: string[] = [];
 const gemini = http.createServer((req, res) => {
   let body = '';
   req.on('data', d => { body += d; }).on('end', () => {
     prompts.push(body);
+    if (req.url!.includes('alt=sse')) {
+      res.setHeader('content-type', 'text/event-stream');
+      let n = 0;
+      const t = setInterval(() => { streamed++; res.write('data: {"candidates":[{"content":{"parts":[{"text":"word "}]}}]}\n\n'); if (++n === 40) res.end(); }, 25);
+      return void res.on('close', () => clearInterval(t));
+    }
     res.setHeader('content-type', 'application/json');
     res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: 'fine' }] } }] }));
   });
@@ -210,6 +216,14 @@ const checks: [string, () => Promise<void>][] = [
     assert.ok(Date.now() - t < 5_000, `waited ${Date.now() - t} ms`);
     assert.ok(prompts.length - before <= 4, `${prompts.length - before} Gemini calls`);
   }],
+  ['an explanation nobody is reading stops being generated', async () => {
+    const leave = new AbortController(), was = streamed;
+    const res = await fetch(H + '/api/learn/explain', { method: 'POST', signal: leave.signal, headers: { origin: OK, 'x-forwarded-for': freshIp() }, body: JSON.stringify({ topic: 'cells', chain: [{ selection: 'a' }], selection: 'a', mode: 'simplify' }) });
+    await res.body!.getReader().read();
+    leave.abort();
+    await wait(1_500);
+    assert.ok(streamed - was < 15, `${streamed - was} of 40 pieces were generated`);
+  }],
   ['a flood of pictures, typing or audio is cut off', async () => {
     const { c, gem } = await lesson();
     for (let i = 0; i < 100; i++) c.send({ type: 'video_frame', base64: 'AAAA' });
@@ -354,8 +368,8 @@ const checks: [string, () => Promise<void>][] = [
       for (const [n, x] of Object.entries(entries)) z.file(n, x);
       return z.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
     };
-    const doc = await zip({ 'word/document.xml': '<w:p><w:r><w:t>Cells </w:t></w:r><w:r><w:t xml:space="preserve">&amp; DNA</w:t></w:r></w:p><w:tbl/><w:p><w:t>Second</w:t></w:p>' });
-    assert.equal((await extractFromBuffer(doc, '', 'a.docx')).text, 'Cells & DNA\nSecond');
+    const doc = await zip({ 'word/document.xml': '<w:p><w:r><w:t>Cells </w:t></w:r><w:r><w:t xml:space="preserve">&amp; DNA</w:t></w:r></w:p><w:tbl/><w:p><w:tabs><w:tab w:val="left"/></w:tabs><w:t>Second</w:t><w:tab/><w:t>It&#8217;s</w:t><w:br/><w:t>&#x4E2D;</w:t></w:p>' });
+    assert.equal((await extractFromBuffer(doc, '', 'a.docx')).text, 'Cells & DNA\nSecond\tIt’s\n中');
     const deck = await zip({ 'ppt/slides/slide10.xml': '<a:t>ten</a:t>', 'ppt/slides/slide2.xml': '<a:tbl><a:t>two</a:t></a:tbl>', 'ppt/other.xml': '<a:t>no</a:t>' });
     assert.equal((await extractFromBuffer(deck, '', 'a.pptx')).text, 'two\nten');
     const bomb = await zip({ 'ppt/slides/slide1.xml': 'a'.repeat(60 * MB) });

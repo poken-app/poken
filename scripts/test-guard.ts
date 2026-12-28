@@ -64,7 +64,7 @@ for (const evil of ['<', '<script', '<style ', '<a ']) {
   assert.ok(Date.now() - t < 1_000, `"${evil}" repeated took ${Date.now() - t} ms`);
 }
 
-for (const o of ['https://poken.live', 'https://www.poken.live', 'https://poken-7skula3n3a-uc.a.run.app', 'http://localhost:8000']) assert.equal(originAllowed(o), true, o);
+for (const o of ['https://poken.live', 'https://www.poken.live', 'https://poken-7skula3n3a-uc.a.run.app', 'https://poken-619178789674.us-central1.run.app', 'http://localhost:8000']) assert.equal(originAllowed(o), true, o);
 for (const o of [undefined, 'null', 'https://evil.example', 'https://poken.live.evil.example', 'http://poken.live']) assert.equal(originAllowed(o), false, String(o));
 
 const ipOf = (xff?: string, remoteAddress = '1.1.1.1') => clientIp({ headers: xff ? { 'x-forwarded-for': xff } : {}, socket: { remoteAddress } } as any);

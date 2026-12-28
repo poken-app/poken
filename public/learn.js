@@ -108,7 +108,7 @@
     }));
     // The title alone is nothing to navigate; the list earns its space once there is a second entry.
     tocEl.hidden = items.length < 2;
-    followForm.hidden = !nodes.some(n => n.parentId == null);
+    followForm.hidden = !nodes.some(n => n.parentId == null && n.text.trim());
   }
 
   // A question about the topic as a whole, not about a highlight. It hangs under the root's last
@@ -118,7 +118,7 @@
     e.preventDefault();
     const question = followInput.value.trim();
     const root = nodes.find(n => n.parentId == null);
-    if (!question || !root || streamingCount) return;
+    if (!question || !root?.text.trim() || streamingCount) return;
     followInput.value = "";
     const node = createNode(root.id, shorten(question), Math.max(0, blocksOf(root.text).length - 1), question, { kind: "ask" });
     node.el.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -1356,7 +1356,7 @@
     const rows = [...nodes].sort((a, b) => a.seq - b.seq).map(n => ({
       id: n.id, parent_id: n.parentId, kind: n.kind, label: n.label, question: n.question,
       after_block: n.afterBlock, body: n.text, created_at: n.createdAt,
-      extras: extrasOf(n),
+      extras: extrasOf(n), mastery: n.mastery,
       image_data: n.imageData || null,
     }));
     const stash = { topic, language: langEl.value, rows };
@@ -1426,7 +1426,12 @@
       if (stash?.rows?.length) rebuild(stash.topic, stash.language, stash.rows);
     }
     if (user && !wasSignedIn) saveAll();
-    if (!user && wasSignedIn) { topicReady = null; topicId = null; }   // keep the tree on screen, stop saving
+    if (!user && wasSignedIn) {
+      topicReady = null; topicId = null;   // stop saving
+      // An unsaved tree stays on screen. A saved one goes: signing in again would save it a second
+      // time under the same ids, which empties the first copy.
+      if (!hasUnsavedWork()) { reset(); topic = ""; topicEl.value = ""; }
+    }
     if (!nodes.length && screen.style.display === "block") showTopics();
     updateBanner();
   });
@@ -1434,7 +1439,7 @@
   // ── Start / navigation ──────────────────────────────────────────────────
   form.addEventListener("submit", (e) => {
     e.preventDefault();
-    const t = topicEl.value.trim();
+    const t = topicEl.value.trim().slice(0, 200);   // the database's limit; a filename or concept can be longer
     if (!t || streamingCount) return;
     topic = t;
     reset();

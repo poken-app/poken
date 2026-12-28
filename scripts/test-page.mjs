@@ -239,6 +239,29 @@ const checks = {
     b.run('disconnect(true)');
     assert.ok(mic.stopped);
   },
+  'a reflection that failed does not claim mastery': async () => {
+    const p = await lesson(); let marked = 0;
+    p.ctx.pokenLearnReflection = () => marked++;
+    await p.el('stopBtn').click(); // nothing taught
+    await until('reflection', () => got(p, 'reflection').length); await wait(20);
+    assert.equal(marked, 0);
+    assert.doesNotMatch(p.el('reflectionGapsEmpty').textContent + p.el('reflectionPokeyLine').textContent, /Mastery|get it/);
+  },
+  'Learn: signing out clears a saved topic and keeps an unsaved one': async () => {
+    for (const saves of [true, false]) {
+      const b = browser(), c = b.ctx;
+      c.pokenStore = { onAuthChange: cb => { c.auth = cb; }, listTopics: async () => [], createTopic: async () => 't1', saveNode: async () => saves };
+      let sent = false;
+      c.fetch = async url => (url.includes('explain') ? { ok: true, body: { getReader: () => ({ read: async () => (sent ? { done: true } : (sent = true, { value: new TextEncoder().encode('data: {"text":"Cells divide."}\n\ndata: {"done":true}\n\n') })) }) } } : { ok: false, json: async () => ({}) });
+      b.el('learn-screen').style.display = 'block'; b.load('learn.js');
+      c.auth({ id: 'u' });
+      b.el('learnTopic').value = 'T'.repeat(275);
+      await b.el('learnForm').fire('submit'); await wait(50);
+      assert.equal(b.run('pokenLearnIndex("T".repeat(200)).length'), 1);
+      c.auth(null);
+      assert.equal(b.run('pokenLearnIndex("T".repeat(200)).length'), saves ? 0 : 1);
+    }
+  },
   'Learn: a saved topic that loads late does not replace a new explanation': async () => {
     const b = browser(), c = b.ctx; let releaseTree, releaseStream, explains = 0;
     c.pokenStore = { onAuthChange: cb => { c.auth = cb; }, listTopics: async () => [{ id: 't1', title: 'Old', language: 'English', updated_at: new Date().toISOString() }],
