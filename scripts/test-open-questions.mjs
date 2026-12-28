@@ -96,7 +96,7 @@ const topic = { id: 't1', title: 'How vaccines work', language: 'English' };
 // ── signed out: failure values, never throws ────────────────────────────────
 {
   const out = load({ signedIn: false });
-  assert.deepEqual(plain(await out.listOpenQuestions()), [], 'signed out lists nothing');
+  assert.deepEqual(plain(await out.listOpenQuestions()), null, 'signed out there is no list, which is not an empty one');
   assert.equal(await out.saveOpenQuestions(topic, [{ id: 'q', question: 'x', reason: 'wrong' }]), 0);
   assert.equal(await out.closeOpenQuestion('q1'), false);
   assert.equal(await out.reopenOpenQuestion('q1'), false);
@@ -104,7 +104,7 @@ const topic = { id: 't1', title: 'How vaccines work', language: 'English' };
 
 // Signed in but with no reachable client: still a failure value, not a throw.
 {
-  assert.deepEqual(plain(await store.listOpenQuestions()), []);
+  assert.deepEqual(plain(await store.listOpenQuestions()), null);
   assert.equal(await store.saveOpenQuestions(topic, [{ id: 'q', question: 'x', reason: 'wrong' }]), 0);
   assert.equal(await store.closeOpenQuestion('q1'), false);
 }

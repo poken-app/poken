@@ -67,7 +67,7 @@ function db() {
   }
   const sb = {
     from: q,
-    auth: { getSession: async () => ({ data: { session: uid ? { user: { id: uid } } : null } }) },
+    auth: { getSession: async () => (net.unreadable ? { data: { session: null }, error: new Error('refresh failed') } : { data: { session: uid ? { user: { id: uid } } : null } }) },
     storage: { from: () => ({ upload: async (p, bytes) => net.fail('storage', 'upload') ? { error: { message: 'network' } } : (images.set(p, bytes), { error: null }), remove: async ps => (ps.forEach(p => images.delete(p)), { error: null }), createSignedUrl: async p => ({ data: { signedUrl: 'https://x/' + p }, error: null }) }) },
   };
   const hooks = [];
@@ -365,9 +365,13 @@ const checks = {
     assert.match(text(p.el('learnTopics')), /Diary.*Couldn't delete this/);
     await all(p.el('questionsList')).find(e => /Close this question/.test(e.title)).fire('click'); await wait(20);
     assert.match(text(p.el('questionsList')), /Still open\?/);
-    d.net.fail = () => true;
-    await p.el('learnTopicsBtn').click(); await wait(20);
-    assert.match(text(p.el('learnTopics')), /Couldn't load your topics/);
+    for (const broken of [{ fail: () => true }, { fail: () => false, unreadable: true }]) {
+      Object.assign(d.net, broken); d.auth('A'); await wait(20);   // the store reads the session again
+      p.el('learnTopics').replaceChildren(); p.el('questionsList').replaceChildren();
+      await p.el('learnTopicsBtn').click(); p.el('openQuestionsLink').fire('click'); await wait(20);
+      assert.match(text(p.el('learnTopics')), /Couldn't load your topics/);
+      assert.match(text(p.el('questionsList')), /Couldn't load your questions/);
+    }
   },
   'why an upload was refused is shown whole': async () => {
     const { p } = await signedIn(), said = 'Too busy to read that just now. Try again in a minute.';

@@ -57,7 +57,7 @@
   async function listTopics() {
     try {
       const ctx = await authed();
-      if (!ctx) return [];
+      if (!ctx) return null;   // signed in, or nobody would ask: the session could not be read
       const { data, error } = await ctx.sb
         .from("learn_topics")
         .select("id, title, language, updated_at")
@@ -291,7 +291,7 @@
   async function listOpenQuestions({ includeClosed = false } = {}) {
     try {
       const ctx = await authed();
-      if (!ctx) return [];
+      if (!ctx) return null;   // signed in, or nobody would ask: the session could not be read
       let q = ctx.sb
         .from("open_questions")
         .select("id, topic_id, topic_title, language, question, reason, created_at, closed_at")
