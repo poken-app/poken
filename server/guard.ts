@@ -62,15 +62,24 @@ export function reserveUpload(bytes: number): (() => void) | null {
 // take turns. One file larger than this still goes, alone.
 const ANALYSIS_BYTES = 12 * 1024 * 1024; // 30 photos of 3 MB at once: peak 350 MB; 24 here peaks at 470
 let analysing = 0;
-const waitingTurn: (() => void)[] = [];
+const waitingTurn: { bytes: number; go: () => void }[] = [];
+// Strictly first come, first served, or a stream of small files would keep a large one waiting for ever.
+function admitWaiting() {
+  while (waitingTurn.length && (analysing === 0 || analysing + waitingTurn[0].bytes <= ANALYSIS_BYTES)) {
+    const next = waitingTurn.shift()!;
+    analysing += next.bytes;
+    next.go();
+  }
+}
 /** Runs `work` once there is memory for it. Rejects without running it when `alive` says the visitor has left. */
 export async function takeTurn<T>(bytes: number, alive: () => boolean, work: () => Promise<T>): Promise<T> {
-  while (analysing > 0 && analysing + bytes > ANALYSIS_BYTES) await new Promise<void>(r => waitingTurn.push(r));
-  if (!alive()) throw new Error('the visitor left');
-  analysing += bytes;
-  try { return await work(); } finally {
+  await new Promise<void>(go => { waitingTurn.push({ bytes, go }); admitWaiting(); });
+  try {
+    if (!alive()) throw new Error('the visitor left');
+    return await work();
+  } finally {
     analysing -= bytes;
-    for (const wake of waitingTurn.splice(0)) wake();
+    admitWaiting();
   }
 }
 

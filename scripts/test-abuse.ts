@@ -3,6 +3,7 @@
 // The small heap is part of the test: several of these attacks used to end in "out of memory".
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { deflateSync } from 'node:zlib';
 import JSZip from 'jszip';
 import { WebSocket, WebSocketServer } from 'ws';
 
@@ -49,6 +50,7 @@ delete process.env.NODE_ENV;
 console.log = console.warn = console.error = () => {}; // quiet; the server's wrappers still fill the ring
 
 const server = (await import('../api/server.js')).default;
+const { pdfTextLayer } = await import('../server/materials-extract.js');
 await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
 const port = (server.address() as any).port;
 const H = `http://127.0.0.1:${port}`, OK = 'http://localhost:8000';
@@ -234,7 +236,7 @@ const checks: [string, () => Promise<void>][] = [
     const n = (k: string) => gem.got.filter(m => m.realtimeInput?.[k]).length;
     assert.equal(n('video'), 45);
     assert.equal(gem.got.filter(m => /^typed/.test(m.realtimeInput?.text)).length, 40);
-    assert.ok(n('audio') <= 2_304, String(n('audio')));
+    assert.ok(n('audio') <= 4_608, String(n('audio')));
     for (let i = 0; i < 300; i++) c.send({ type: 'media_state', camera: true });
     await until('close', () => c.code);
     assert.equal(c.code, 1008);
@@ -302,6 +304,41 @@ const checks: [string, () => Promise<void>][] = [
     const long = await lesson({}, c => c.send(token('x', 'h'.repeat(5_000))));
     assert.equal(long.gem.got[0].setup.sessionResumption.handle, undefined);
     long.c.ws.close();
+  }],
+  ['the rest of a resume token is not kept in memory', async () => {
+    const token = '{"v":1,"x":[' + '{},'.repeat(330_000) + '{}]}'; // 1 MB of text, about 20 MB once parsed
+    const all = await Promise.all(Array.from({ length: 20 }, () => connect({ ip: '198.51.100.77' })));
+    for (const c of all) { c.ws.send(`{"type":"resume","token":${token}}`); await wait(20); }
+    assert.equal(await fetch(H + '/').then(r => r.status), 200);
+    for (const c of all) c.ws.close();
+    await wait(100);
+  }],
+  ['what the page says about its camera cannot fill a prompt', async () => {
+    const { c, gem } = await lesson(), was = prompts.length;
+    c.send({ type: 'speech_start' });
+    gem.socket.send(JSON.stringify({ serverContent: { inputTranscription: { text: 'memory cells remember an invader for many years so the body answers faster' } } }));
+    await until('transcript', () => c.of('teacher_transcript').length);
+    c.send({ type: 'speech_end', media: { camera: 'A'.repeat(500_000) } });
+    await until('coaching', () => c.of('coaching_tip').length);
+    assert.ok(prompts.slice(was).every(p => p.length < 50_000));
+    c.ws.close();
+  }],
+  ['a PDF is read, and a small one that unpacks to 600 MB is stopped early', async () => {
+    const pdf = (page: Buffer) => {
+      const stream = deflateSync(deflateSync(page));
+      const objs = ['<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Kids[3 0 R]/Count 1>>',
+        '<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Contents 4 0 R/Resources<</Font<</F 5 0 R>>>>>>',
+        `<</Length ${stream.length}/Filter[/FlateDecode/FlateDecode]>>\nstream\n${stream.toString('latin1')}\nendstream`,
+        '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>'];
+      let out = '%PDF-1.7\n', xref = 'xref\n0 6\n0000000000 65535 f \n';
+      objs.forEach((o, i) => { xref += String(out.length).padStart(10, '0') + ' 00000 n \n'; out += `${i + 1} 0 obj\n${o}\nendobj\n`; });
+      return Buffer.from(`${out}${xref}trailer<</Size 6/Root 1 0 R>>\nstartxref\n${out.length}\n%%EOF`, 'latin1');
+    };
+    const read = await pdfTextLayer(pdf(Buffer.from('BT /F 12 Tf 50 700 Td (Cells divide) Tj ET')));
+    assert.match(read.text, /Cells divide/);
+    assert.equal(read.pages, 1);
+    // Windows reports a killed process as "exited 1".
+    await assert.rejects(pdfTextLayer(pdf(Buffer.alloc(600 * MB, 0x20))), /PDF text worker (killed|exited 1$)/);
   }],
   ['8-9. Gemini routes: origin, size and rate', async () => {
     const paths = { '/api/cleanup-transcript': 65, '/api/learn/explain': 257, '/api/learn/extras': 65, '/api/learn/visual': 65, '/api/learn/material': 8 * 1024 + 1 };

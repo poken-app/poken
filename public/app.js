@@ -194,7 +194,7 @@ let handoverQueue      = [];
 let resumeFailures     = 0;
 let resumeRetryTimer   = null;
 let oldWs              = null; // socket being replaced; kept open until the new one is ready
-const HANDOVER_QUEUE_MAX  = 400; // ≈50s of speech at 128ms chunks
+const HANDOVER_AUDIO_BYTES = 1_600_000; // 50 s of 16 kHz speech
 const RESUME_MAX_FAILURES = 3;
 const STORED_SESSION_KEY  = "poken_session";
 const STORED_SESSION_TTL_MS = 15 * 60 * 1000;
@@ -209,7 +209,7 @@ function wsSend(payload) {
   if (handoverInProgress) {
     handoverQueue.push(payload);
     // Full: drop the oldest audio, never a message.
-    if (handoverQueue.length > HANDOVER_QUEUE_MAX) handoverQueue.splice(Math.max(0, handoverQueue.findIndex(f => typeof f !== "string")), 1);
+    if (handoverQueue.reduce((sum, f) => sum + (f.byteLength || 0), 0) > HANDOVER_AUDIO_BYTES) handoverQueue.splice(handoverQueue.findIndex(f => f.byteLength), 1);
   } else if (wsOpen()) { try { ws.send(payload); } catch (_) {} }
 }
 
@@ -224,6 +224,7 @@ function sendFile(sock, { name, mimeType, base64 }) {
 // Goes up whenever a screen that uses the camera or mic is left. The browser can take seconds to hand
 // over a stream (a permission prompt), and one that arrives after that must be switched off, not used.
 let mediaGeneration = 0;
+let mediaStarting = -1; // the generation whose camera and mic are being opened
 class LeftScreen extends Error {}
 async function openMedia(request, generation = mediaGeneration) {
   const stream = await request;
@@ -1350,10 +1351,12 @@ window.addEventListener("resize", () => applyCameraPosition());
 
 // ── Camera management ────────────────────────────────────────────────────────
 async function startCamera(withAudio = false) {
-  const stream = cameraStream = await openMedia(navigator.mediaDevices.getUserMedia({
+  const stream = await openMedia(navigator.mediaDevices.getUserMedia({
     video: { width: 640, height: 360, frameRate: 30 },
     audio: withAudio,
   }));
+  stopCamera(); // switched off and on while the browser was asking: keep one
+  cameraStream = stream;
   cameraFeed.srcObject = cameraStream;
   cameraPipFeed.srcObject = cameraStream;
   await cameraFeed.play().catch(() => {});
@@ -1696,10 +1699,17 @@ function hideSessionToast() {
 let materialAnalysesInFlight = 0;
 // Pre-session files whose material_progress 'done' frame has arrived.
 let setupFilesDone = 0;
-function resetMaterialAnalyses() {
+function resetMaterialAnalyses(lessonGoesOn = false) {
   if (materialAnalysesInFlight === 0) return;
   materialAnalysesInFlight = 0;
   hideSessionToast();
+  if (!lessonGoesOn) return;
+  // The connection that was reading these files is gone, so the student never got them.
+  const lost = sessionDocs.filter(d => d.reading);
+  for (const d of lost) { URL.revokeObjectURL(d.url); sessionDocs.splice(sessionDocs.indexOf(d), 1); }
+  if (viewMaterialBtn) viewMaterialBtn.hidden = !sessionDocs.length;
+  showSessionToast(`The connection dropped before your student read ${lost.map(d => `"${d.name}"`).join(", ")}. Share it again.`, "error");
+  setTimeout(() => { if (!materialAnalysesInFlight) hideSessionToast(); }, 8000);
 }
 
 // In-session uploads only infer document types from the extension; other untyped files are refused.
@@ -1724,7 +1734,7 @@ async function sendSessionMaterialFile(file) {
   } else {
     try {
       sendFile(ws, { name: file.name, mimeType, base64 });
-      sessionDocs.push({ name: file.name, mimeType, url: URL.createObjectURL(file) });
+      sessionDocs.push({ name: file.name, mimeType, url: URL.createObjectURL(file), reading: true });
       if (viewMaterialBtn) viewMaterialBtn.hidden = false;
       materialAnalysesInFlight++;
       showSessionToast(`Analyzing "${file.name}"…`, "processing", true);
@@ -2677,7 +2687,7 @@ function beginClientHandover(token, reason) {
   if (!resumeToken) return;
   handoverInProgress = true;
   handoverQueue = [];
-  resetMaterialAnalyses();
+  resetMaterialAnalyses(true);
   debugLog('warn', `Session handover: ${reason || 'server request'}`);
   setStatus("Reconnecting…", "");
   if (ws) { oldWs = ws; oldWs.onclose = null; oldWs.onerror = null; }
@@ -2713,6 +2723,7 @@ async function connect(opts = {}) {
     cameraEnabled = useCameraEl.checked;
     whiteboardEnabled = useWhiteboardEl.checked;
     screenEnabled = false; // screen share is only ever started mid-session
+    if (!resuming) handoverQueue = [];
     handoverInProgress = resuming; // after a reload too, a failed attempt is retried and typing is queued
   }
 
@@ -2731,7 +2742,9 @@ async function connect(opts = {}) {
   }
 
   if (!playbackContext) playbackContext = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: RECV_SAMPLE_RATE });
+  const generation = mediaGeneration;
   if (playbackContext.state === "suspended") await playbackContext.resume();
+  if (generation !== mediaGeneration) return; // the teacher has left
 
   const protocol = location.protocol === "https:" ? "wss:" : "ws:";
   const url = `${protocol}//${location.host}/ws/live`
@@ -2778,7 +2791,7 @@ async function connect(opts = {}) {
   sock.onclose = (ev) => {
     if (ws !== sock) return; // replaced by a handover — ignore
     debugLog('error', `WebSocket closed (code ${ev.code}${ev.reason ? ': ' + ev.reason : ''})`);
-    resetMaterialAnalyses();
+    resetMaterialAnalyses(sessionReady && !!resumeToken);
     if (handoverInProgress) {
       // The replacement socket died before session_ready. The server caps connections per address,
       // so give back the old one's place before trying again.
@@ -2794,9 +2807,11 @@ async function connect(opts = {}) {
     if (resumeFailures >= RESUME_MAX_FAILURES) {
       lastError = lastError || (awaitingReflection ? "The connection was lost before your reflection was written." : "Could not reconnect to the session.");
       const held = [resumeToken, materialsContext];
+      const typed = handoverQueue.filter(f => typeof f === "string" && f.includes('"type":"text_input"'));
       disconnect();
       [resumeToken, materialsContext] = held;
       storeSessionForResume(); // the setup screen offers to resume it
+      handoverQueue = typed;   // sent if they do
       resumeToken = null; materialsContext = "";
     } else {
       scheduleResume(`connection closed (code ${ev.code}), ${resumeFailures} failed attempts`);
@@ -2805,8 +2820,7 @@ async function connect(opts = {}) {
 
   sock.onerror = () => {
     if (ws !== sock) return;
-    debugLog('error', 'WebSocket connection error');
-    resetMaterialAnalyses();
+    debugLog('error', 'WebSocket connection error'); // onclose always follows
     if (!handoverInProgress && !(sessionReady && resumeToken)) {
       // The browser hides why a connection was refused; the usual reason is the server's limits.
       lastError = "Could not start. Poken may be busy, so try again in a minute.";
@@ -2851,13 +2865,15 @@ async function connect(opts = {}) {
           storeSessionForResume();
           setStatus("Reconnected — keep going.", "connected");
         }
-        if (!micProcessor && !awaitingReflection) {
+        // A reconnect can finish while the browser is still asking for the mic.
+        if (!micProcessor && !awaitingReflection && mediaStarting !== mediaGeneration) {
           // The session clock runs even if the hardware fails — typed teaching still counts.
           if (!timerInterval) startTimer(resuming ? (resumeToken.elapsedMs || 0) : 0);
-          const generation = mediaGeneration;
+          const generation = mediaStarting = mediaGeneration;
           (async () => {
             try {
               const stream = cameraEnabled ? await startCamera(true) : null;
+              if (!cameraEnabled) stopCamera(); // switched off while the browser was asking
               if (generation === mediaGeneration) await startMic(stream);
               if (generation !== mediaGeneration) return; // the teacher has left
               if (whiteboardEnabled) {
@@ -2867,6 +2883,8 @@ async function connect(opts = {}) {
               startFrameSending();
             } catch (e) {
               if (!(e instanceof LeftScreen)) setStatus("Camera/mic failed: " + e.message, "error");
+            } finally {
+              if (mediaStarting === generation) mediaStarting = -1;
             }
           })();
         }
@@ -2897,6 +2915,8 @@ async function connect(opts = {}) {
       }
       if (msg.type === "material_processed" && materialAnalysesInFlight > 0) {
         materialAnalysesInFlight--;
+        const read = sessionDocs.find(d => d.reading && d.name === msg.filename);
+        if (read) read.reading = false;
         if (materialAnalysesInFlight === 0 || msg.reason) {
           showSessionToast(msg.failed ? (msg.reason || `Couldn't read "${msg.filename}"`) : `Shared "${msg.filename}" with class`, msg.failed ? "error" : "success");
           setTimeout(() => hideSessionToast(), msg.reason ? 5000 : 2800);

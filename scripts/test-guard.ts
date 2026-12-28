@@ -98,6 +98,18 @@ reserveUpload(100 * MB)!();
   assert.equal(ran, 13);
   assert.equal(all.at(-1)!.status, 'rejected');
 }
+// A stream of small files cannot keep a large one waiting.
+{
+  let done = false, going = true;
+  const nap = () => new Promise(r => setTimeout(r, 20));
+  const small = [0, 1, 2, 3].map(async () => { while (going) await takeTurn(2 * MB, () => true, nap); });
+  await nap();
+  const large = takeTurn(9 * MB, () => true, async () => { done = true; });
+  await new Promise(r => setTimeout(r, 200));
+  assert.ok(done);
+  going = false;
+  await Promise.all([large, ...small]);
+}
 assert.equal(clip('héllo', 3), 'hél');
 assert.equal(clip({ toString: 1 }, 3), '');
 console.log('guard: ok');

@@ -357,6 +357,14 @@ future model swap goes quiet:
 - Anything sent during a lesson goes through `wsSend()`. A new socket is open before the server can use it, so
   `ws.send` there loses the message. `session_ready` marks the moment it can.
 - Reading files takes turns (`takeTurn()`): 30 people sharing a 3 MB photo at once peaked at 350 MB locally.
+- The timed handover waits for a pause (at most 20 s), then puts words still being processed in the token. The
+  token is all the next connection knows.
+- `--max-old-space-size` does not count buffers, so the PDF helper watches its own memory. Real PDFs peaked at
+  100 to 146 MB; it stops at 250 MB and the file goes to Gemini vision instead.
+- An empty `gaps` list means a perfect lesson. A reflection that could not be written carries `failed: true`, or
+  Learn Mode marks the topic as mastered.
+- Signing out clears a saved Learn topic from the page. Saving it again on the next sign-in reused the same row ids
+  and emptied the first copy.
 - The content policy is report-only. Before enforcing it, check sign-in, math, voice detection, file previews and
   generated images in Chrome with no violations in the console.
 

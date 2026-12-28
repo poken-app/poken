@@ -1081,7 +1081,7 @@ function buildServer(): http.Server {
     let seedQuestion = '';
 
     // Resume state (set by a `resume` frame before ready_to_start)
-    let resumeInfo: ResumeToken | null = null;
+    let resumed = false;
     let elapsedBaseMs = 0;
     let handleIssuedAt = 0;
     let lastExchangeAt = 0;
@@ -1194,14 +1194,37 @@ function buildServer(): http.Server {
     function beginHandover(reason: string, opts: { dropHandles?: boolean } = {}) {
       if (handoverStarted || tearingDown || socket.readyState !== WebSocket.OPEN) return;
       handoverStarted = true;
+      logPendingWords(); // the token is all the next connection knows
       console.log(`[Poken] Handover (${reason}) | est tokens=${estimatedTokens()} | handles=${opts.dropHandles ? 0 : resumeHandles.size}`);
       sendDebug('warn', `Session handover: ${reason}`);
       sendJson({ type: 'session_handover', reason, resumeToken: buildResumeToken(opts) });
     }
 
+    /** Puts what has been said but not yet processed in the log. */
+    function logPendingWords() {
+      if (speechEndSettleTimer) { clearTimeout(speechEndSettleTimer); speechEndSettleTimer = null; }
+      const teacher = teacherTranscriptBuf.trim(), student = studentTranscriptBuf.trim();
+      teacherTranscriptBuf = studentTranscriptBuf = '';
+      if (teacher) logTurn('teacher', 'Teacher', teacher);
+      if (student) logTurn('student', 'Student', student);
+    }
+
+    /** Hands over in a pause, so no sentence is split between two connections. After 20 s of speech it stops waiting. */
+    async function handoverInPause() {
+      for (const end = Date.now() + 20_000; (teacherSpeaking || speechEndSettleTimer) && Date.now() < end;) {
+        if (tearingDown) return;
+        await new Promise(r => setTimeout(r, 100));
+      }
+      if (teacherSpeaking && !tearingDown) {
+        closeTeacherTurn();
+        await new Promise(r => setTimeout(r, SPEECH_END_SETTLE_MS));
+      }
+      beginHandover('request timeout');
+    }
+
     const startDeadline = setTimeout(() => { if (!startRequested) socket.close(1008, 'not started'); }, START_DEADLINE_MS);
     // Cloud Run closes the request — and this socket — at --timeout; hand the client over first.
-    const handoverTimer = setTimeout(() => beginHandover('request timeout'), Math.max(5_000, SESSION_TIMEOUT_MS - HANDOVER_LEAD_MS));
+    const handoverTimer = setTimeout(handoverInPause, Math.max(5_000, SESSION_TIMEOUT_MS - HANDOVER_LEAD_MS));
 
     async function refreshDigestSummary() {
       const transcript = sessionLog.slice(-40).map(e => `${e.role === 'teacher' ? 'Teacher' : e.name}: ${e.text}`).join('\n');
@@ -1259,7 +1282,7 @@ function buildServer(): http.Server {
       }
       reopenTimes.push(now);
       // A session that died young was probably rejected as resumed; rebuild it from the digest.
-      if (age < 10_000 && (resumeInfo || rejoining)) resumeHandles.delete(id);
+      if (age < 10_000 && (resumed || rejoining)) resumeHandles.delete(id);
       reopenGemini(`Gemini session closed after ${Math.round(age / 1000)}s (code ${code}${reason ? ': ' + reason.slice(0, 80) : ''})`);
     }
 
@@ -1473,7 +1496,7 @@ function buildServer(): http.Server {
     // ── Session creation ───────────────────────────────────────────────────
     /** Build the materials string (pasted notes + analyzed files, or the resumed context), then create the Live session. */
     async function startSessionWithMaterials() {
-      let fullMaterials = resumeInfo ? resumeMaterialsContext : materials;
+      let fullMaterials = resumed ? resumeMaterialsContext : materials;
       const total = pendingMaterialFiles.length;
 
       if (total > 0) {
@@ -1563,7 +1586,7 @@ function buildServer(): http.Server {
       // its own state by a few seconds, so a handle issued right after an exchange can resume a
       // model that is missing that exchange (seen: the student forgot a word taught 4s earlier).
       // A redundant reminder to a model that does remember is harmless; a lost turn is not.
-      const text = (resumeInfo || rejoining) ? resumeBlock() : greeting;
+      const text = (resumed || rejoining) ? resumeBlock() : greeting;
       setTimeout(() => { try { getSess()?.sendRealtimeInput({ text }); } catch (_) {} }, GREETING_KICK_DELAY_MS);
     }
 
@@ -1580,7 +1603,7 @@ function buildServer(): http.Server {
               sendJson({ type: 'info', message: `Reconnected — keep going: ${topic}` });
             } else {
               sendJson({ type: 'session_ready' });
-              sendJson({ type: 'info', message: resumeInfo ? `Reconnected. Keep going: ${topic}` : `Your student is ready. Start explaining: ${topic}` });
+              sendJson({ type: 'info', message: resumed ? `Reconnected. Keep going: ${topic}` : `Your student is ready. Start explaining: ${topic}` });
               if (notices.length) sendJson({ type: 'notice', message: notices.splice(0).join(' ') });
             }
             afterOpen(() => sess, 'solo', seedQuestion
@@ -1639,7 +1662,7 @@ function buildServer(): http.Server {
     socket.on('message', (data: Buffer, isBinary: boolean) => { try {
       if (isBinary) {
         // Small chunks count as 2 KB, so the limit also bounds how many there are.
-        if (sessionReady && data.length <= MAX_AUDIO_BYTES && allow(`audio:${id}`, AUDIO_BYTES_PER_MIN, 60_000, Math.max(data.length, 2048))) {
+        if (sessionReady && data.length <= MAX_AUDIO_BYTES && allow(`audio:${id}`, AUDIO_BYTES_PER_MIN, 60_000, Math.max(data.length, 1024))) {
           teacherSpeaking = true; // after a reconnect the speech_start went to the old connection
           onTeacherAudio(data);
         }
@@ -1670,9 +1693,9 @@ function buildServer(): http.Server {
           else if (file) pendingMaterialFiles.push(file);
           return;
         }
-        if (parsed.type === 'resume' && parsed.token && parsed.token.v === 1 && !resumeInfo && !startRequested) {
+        if (parsed.type === 'resume' && parsed.token && parsed.token.v === 1 && !resumed && !startRequested) {
           const t = parsed.token as ResumeToken;
-          resumeInfo = { ...t, logTail: [], digest: '' }; // copied below, trimmed
+          resumed = true; // the token itself is not kept: a hostile one can hold 1 MB of anything
           elapsedBaseMs = Number(t.elapsedMs) || 0;
           handleIssuedAt = Number(t.handleAt) || 0;
           lastExchangeAt = Number(t.lastExchangeAt) || 0;
@@ -1714,7 +1737,8 @@ function buildServer(): http.Server {
         case 'speech_end': {
           closeTeacherTurn();
           if (speechEndSettleTimer) clearTimeout(speechEndSettleTimer);
-          const media = msg.media;
+          // Only yes or no: these words go into a prompt.
+          const media = msg.media && { camera: !!msg.media.camera, whiteboard: !!msg.media.whiteboard, screen: !!msg.media.screen };
           speechEndSettleTimer = setTimeout(() => {
             speechEndSettleTimer = null;
             onTeacherSpeechEnd(media);
@@ -1732,11 +1756,7 @@ function buildServer(): http.Server {
             await new Promise(r => setTimeout(r, SPEECH_END_SETTLE_MS + blackoutLeft));
           })().then(() => {
             if (tearingDown) return;
-            if (speechEndSettleTimer) { clearTimeout(speechEndSettleTimer); speechEndSettleTimer = null; }
-            const lastWords = teacherTranscriptBuf.trim(), studentWords = studentTranscriptBuf.trim();
-            teacherTranscriptBuf = studentTranscriptBuf = '';
-            if (lastWords) logTurn('teacher', 'Teacher', lastWords);
-            if (studentWords) logTurn('student', 'Student', studentWords);
+            logPendingWords();
             pushSessionState(); // if the connection drops now, the page asks again with these words included
             return generateReflection(ai, topic, sessionLog, language, learnIndex, seedQuestion).then(data => sendJson({ type: 'reflection', data }));
           });

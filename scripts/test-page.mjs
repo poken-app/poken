@@ -32,6 +32,7 @@ async function startServer() {
   await new Promise(r => gemini.listen(0, '127.0.0.1', r));
   process.env.GOOGLE_GEMINI_BASE_URL = `http://127.0.0.1:${gemini.address().port}`;
   process.env.GEMINI_API_KEY = 'dummy';
+  process.env.SESSION_TIMEOUT_S = '53'; // the server asks for a handover 8 s after a page connects
   delete process.env.GOOGLE_API_KEY; delete process.env.NODE_ENV;
   console.log = console.warn = console.error = () => {};
   const server = (await import('../api/server.ts')).default;
@@ -177,9 +178,11 @@ const checks = {
     p.type('queue lesson'); await until('token', () => p.run('!!resumeToken'));
     p.run('beginClientHandover(null, "test")');
     p.type('keepthis');
-    p.run('for (let i = 0; i < 500; i++) wsSend(new Int16Array(8).buffer)');
-    assert.equal(p.run('handoverQueue.length'), 400);
+    p.run('for (let i = 0; i < 1700; i++) wsSend(new Int16Array(512).buffer)'); // 54 s of speech in 32 ms pieces
+    assert.equal(p.run('handoverQueue.length'), 1 + Math.floor(1_600_000 / 1024));
     await until('the message', () => JSON.stringify(live.at(-1).got).includes('keepthis'));
+    await wait(200);
+    assert.equal(p.sockets[1].readyState, 1); // that much audio at once is within the server's limits
     p.run('disconnect(true)');
   },
   'a drop, or a handover, while the reflection is written': async () => {
@@ -205,6 +208,57 @@ const checks = {
     assert.match(p.run('sessionStorage.getItem("poken_session")'), /kept/);
     assert.equal(p.run('ws'), null);
     p.run('clearTimeout(setupTimer)');
+  },
+  'giving up on a reconnect keeps what was typed for "Resume last session"': async () => {
+    const p = await lesson();
+    p.type('hi'); await until('token', () => p.run('!!resumeToken'));
+    cfg.openDelay = 800;
+    p.run('resumeFailures = RESUME_MAX_FAILURES - 1; beginClientHandover(null, "test")');
+    p.type('TYPEDANSWER');
+    await until('new socket', () => p.sockets[1]?.readyState === 1); p.sockets[1].terminate();
+    await until('giving up', () => p.run('ws === null'));
+    p.run('clearTimeout(setupTimer)'); cfg.openDelay = 100;
+    await p.el('resumeSessionBtn').click();
+    await until('the typed answer', () => JSON.stringify(live.at(-1).got).includes('TYPEDANSWER'));
+    p.run('disconnect(true)');
+  },
+  'a handover waits for the sentence to end': async () => {
+    const p = await lesson();
+    p.type('pausetest');
+    p.run('beginTeacherTurn(); wsSend(new Int16Array(2048).buffer)');
+    await wait(8_000);
+    assert.equal(got(p, 'session_handover').length, 0); // still talking
+    p.gem.say({ inputTranscription: { text: 'LASTSENTENCE' } });
+    p.run('endTeacherTurn()');
+    await until('handover', () => got(p, 'session_handover').length);
+    assert.match(JSON.stringify(got(p, 'session_handover')[0].resumeToken.logTail), /LASTSENTENCE/);
+    p.run('disconnect(true)');
+  },
+  'a file the student had not read when the connection dropped is reported': async () => {
+    const p = await lesson();
+    p.type('hi'); await until('token', () => p.run('!!resumeToken'));
+    p.run('sessionDocs.push({ name: "read.txt", url: "blob:1" }, { name: "slides.txt", url: "blob:2", reading: true }); materialAnalysesInFlight = 1');
+    p.sockets[0].terminate();
+    await until('the message', () => /slides\.txt/.test(p.el('sessionToast').textContent));
+    assert.equal(p.run('sessionDocs.map(d => d.name).join()'), 'read.txt');
+    p.run('disconnect(true)');
+  },
+  'camera switched off while it starts stays off, and a reconnect opens one mic': async () => {
+    const grants = [], cams = [], mics = [];
+    const p = await lesson(p => {
+      p.el('useCamera').checked = true;
+      p.ctx.navigator.mediaDevices.getUserMedia = () => new Promise(r => grants.push(() => { cams.push(track()); mics.push(track()); r(streamOf([cams.at(-1)], [mics.at(-1)])); }));
+    });
+    p.type('hi'); await until('token', () => p.run('!!resumeToken'));
+    p.sockets[0].terminate();
+    await until('ready again', () => p.sockets[1]?.got.some(m => m.type === 'session_ready')); await wait(50);
+    assert.equal(grants.length, 1);
+    await p.el('camToggleBtn').click();
+    grants[0](); await wait(50);
+    assert.equal(cams[0].stopped, true);
+    p.run('disconnect(true)');
+    await wait(20);
+    assert.equal(mics[0].stopped, true);
   },
   'files: pieces arrive whole, refusals are shown': async () => {
     const p = await lesson(p => p.run(`uploadedFiles.push({ name: 'big.txt', mimeType: 'text/plain', base64: btoa('a'.repeat(12.5 * 1024 * 1024)) }, { name: 'notes.txt', mimeType: 'text/plain', base64: btoa('b'.repeat(1_500_000) + 'x') })`));
