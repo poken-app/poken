@@ -1093,6 +1093,18 @@ const checks = {
     c.pokenStashForSignIn();
     assert.doesNotMatch(c.sessionStorage.getItem('poken_learn_stash'), /HALF/);
   },
+  'Learn: a topic deleted elsewhere is saved again when it is added to': async () => {
+    const b = browser(), c = b.ctx, topics = new Set(), saved = [];
+    c.pokenStore = { onAuthChange: cb => { c.auth = cb; }, listTopics: async () => [], createTopic: async t => (topics.add(t.id), t.id),
+      saveNode: async n => topics.has(n.topic_id) && (saved.push(n), true), topicGone: async id => !topics.has(id) };
+    c.fetch = async () => new Response('data: {"text":"Cells are small."}\n\ndata: {"done":true}\n\n');
+    b.load('learn.js'); c.auth({ id: 'u' });
+    b.el('learnTopic').value = 'Cells'; await b.el('learnForm').fire('submit'); await wait(30);
+    topics.clear(); saved.length = 0;
+    b.el('learnFollowupInput').value = 'more'; await b.el('learnFollowup').fire('submit'); await wait(30);
+    assert.equal(topics.size, 1);
+    assert.deepEqual(saved.map(n => n.kind), ['root', 'ask']);
+  },
   'Learn: a branch dated before the explanation it grew from is still shown': async () => {
     const b = browser(), c = b.ctx;
     const row = (id, parent_id, kind) => ({ id, parent_id, kind, label: id, question: '', after_block: 0, body: 'Text.', mastery: 'read' });

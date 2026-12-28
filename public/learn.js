@@ -594,6 +594,12 @@
       });
       // Signed out meanwhile: this node now has a new id, which this save did not write.
       if (ok && tid === topicId) n.saved = true;
+      // Deleted in another tab or on another device and still being added to here: save all that is on screen again.
+      if (!ok && await s.topicGone?.(tid, owner) && tid === topicId) {
+        topicReady = null; topicId = null; draftId = crypto.randomUUID();
+        nodes.forEach(x => { x.saved = false; if (x.imageData) x.imagePath = null; });   // its pictures went with it
+        return persist(node);
+      }
     }
     updateBanner();
   }

@@ -137,6 +137,16 @@
     "after_block", "body", "extras", "image_path", "mastery", "created_at",
   ];
 
+  // True only when the database answered `who` that the topic is not there: to anyone else it always looks gone.
+  async function topicGone(id, who) {
+    try {
+      const ctx = await authed();
+      if (!ctx) return false;
+      const { data, error } = await ctx.sb.from("learn_topics").select("id").eq("id", id).maybeSingle();
+      return !error && !data && (await currentSessionUser())?.id === who;   // not ctx.userId: that one is remembered
+    } catch (_) { return false; }
+  }
+
   async function saveNode(row) {
     try {
       const ctx = await authed();
@@ -360,7 +370,7 @@
     signInWithGoogle: () => auth().signIn("learn"),
     signOut: (...a) => auth().signOut(...a),
     onAuthChange: (...a) => auth().onAuthChange(...a),
-    listTopics, createTopic, saveNode, loadTree, deleteTopic, uploadDiagram, diagramUrl, searchNodes,
+    listTopics, topicGone, createTopic, saveNode, loadTree, deleteTopic, uploadDiagram, diagramUrl, searchNodes,
     listOpenQuestions, saveOpenQuestions, closeOpenQuestion, reopenOpenQuestion,
     _openQuestions: { toOpenQuestion, toOpenQuestionRow, OPEN_QUESTION_REASONS },
   };

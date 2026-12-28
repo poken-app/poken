@@ -31,3 +31,5 @@ Append decisions here as they are made (date, decision, why).
   screen keeps it, or Mute and End would be hidden while the mic and camera are on.
 - 2026-12-28: **No code for pages opened before a deploy.** After a deploy or a rollback, reload open tabs: an old page
   cannot upload in Learn or send files over about 780 KB to the new server.
+- 2026-12-28: **A topic deleted in one tab comes back if it is added to in another.** The alternative loses what the
+  learner went on writing there, and only their own next question or note brings it back.

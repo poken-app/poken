@@ -437,6 +437,15 @@ const checks = {
     assert.equal(p.el('questionsList').children.length, 0);
     await wait(100); assert.match(p.el('questionsList').children[0].textContent, /Nothing open/);
   },
+  'a topic deleted in another tab is saved again when it is added to, and never into another account': async () => {
+    for (const now of ['A', 'B']) {
+      const { d, p } = await signedIn(); await p.learn('Volcanoes'); await wait(60);
+      d.t.learn_topics.length = d.t.learn_nodes.length = 0; d.setUid(now);   // B: signed in from the other tab, this one not told yet
+      p.el('learnFollowupInput').value = 'more'; await p.el('learnFollowup').fire('submit'); await wait(60);
+      assert.deepEqual(d.t.learn_topics.map(t => t.user_id), now === 'A' ? ['A'] : [], now);
+      assert.equal(d.t.learn_nodes.length, now === 'A' ? 2 : 0);
+    }
+  },
   'a topic that could not be deleted says so, after "Delete all" and in a list drawn again meanwhile too': async () => {
     const all = e => [e, ...(e.children || []).flatMap(all)], text = e => all(e).map(c => c.textContent).join(' ');
     for (const [button, again] of [['learn-topics-clear', false], ['learn-topic-delete', true]]) {
