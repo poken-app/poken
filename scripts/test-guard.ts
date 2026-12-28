@@ -23,6 +23,7 @@ for (const u of ['http://127.0.0.1/', 'http://localhost/', 'http://2130706433/',
     if (req.url === '/loop') return void res.writeHead(302, { location: '/loop' }).end();
     if (req.url === '/hop') return void res.writeHead(302, { location: '/page' }).end();
     if (req.url === '/gzip') return void res.writeHead(200, { 'content-type': 'text/html', 'content-encoding': 'gzip' }).end(gzipSync('<p>hi</p>'));
+    if (req.url === '/plain') return void res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }).end('\ufeff#include <stdio.h>\r\nif a<b and c>d:\r\n    x &lt; 5\r\n\r\n\r\n\r\nend\r\n');
     if (req.url === '/image') return void res.writeHead(200, { 'content-type': 'image/png' }).end('x');
     if (req.url === '/not16') return void res.writeHead(200, { 'content-type': 'text/html' }).end('<meta charset="utf-16">caf\u00e9');
     if (req.url === '/gbk') return void res.writeHead(200, { 'content-type': 'text/html' }).end(Buffer.concat([Buffer.from('<meta charset="gbk">'), Buffer.from('b9e2', 'hex')]));
@@ -42,22 +43,23 @@ for (const u of ['http://127.0.0.1/', 'http://localhost/', 'http://2130706433/',
   }, cb);
   try {
     const at = (p: string, o = {}) => fetchPublicText('http://public.test' + p, o);
-    assert.equal(await at('/page'), '<p>hello</p>');
-    assert.equal(await at('/hop'), '<p>hello</p>');
+    assert.equal(await at('/page'), 'hello');
+    assert.equal(await at('/hop'), 'hello');
     await assert.rejects(at('/to-metadata'), /blocked address/);
     await assert.rejects(at('/to-private-name'), /blocked address/);
     await assert.rejects(at('/to-file'), /blocked scheme/);
     await assert.rejects(at('/loop'), /too many redirects/);
     await assert.rejects(at('/private'), /sign-in page/);
-    assert.equal(await at('/login'), '<p>hello</p>'); // a sign-in page shared on purpose is still read
+    assert.equal(await at('/login'), 'hello'); // a sign-in page shared on purpose is still read
     for (const u of ['https://accounts.google.com/v3/signin/identifier', 'https://school.instructure.com/login/canvas', 'https://x.com/users/sign_in', 'https://login.microsoftonline.com/a'])
       assert.ok(isSignIn(new URL(u)), u);
     for (const u of ['https://login.gov/help', 'https://firebase.google.com/docs/auth', 'https://a.org/blog/login-flows', 'https://a.org/authors/kim', 'https://en.wikipedia.org/wiki/Single_sign-on'])
       assert.ok(!isSignIn(new URL(u)), u);
     await assert.rejects(at('/gzip'), /unusable/);
     await assert.rejects(at('/image'), /unusable/);
-    assert.equal(await at('/not16'), '<meta charset="utf-16">caf\u00e9'); // readable, so it cannot be UTF-16
-    assert.equal(await at('/gbk'), '<meta charset="gbk">光');
+    assert.equal((await at('/plain')).replace(/\r/g, ''), '#include <stdio.h>\nif a<b and c>d:\n    x &lt; 5\n\nend');
+    assert.equal(await at('/not16'), 'caf\u00e9'); // readable, so it cannot be UTF-16
+    assert.equal(await at('/gbk'), '光');
     assert.equal((await at('/huge', { maxBytes: 100_000 })).length, 100_000);
     const t = Date.now();
     await assert.rejects(at('/slow', { timeoutMs: 300 }));
@@ -93,8 +95,8 @@ assert.deepEqual(sharedUrls('هل https://ex.org/x؟ https://ex.org/h॥'), ['ht
 
 // A long page says that it was cut, to the student and, once for all links, to the teacher.
 {
-  assert.equal(linkText('<p>short</p>').cut, false);
-  const long = linkText(`<p>${'word '.repeat(2000)}</p>`);
+  assert.equal(linkText('short').cut, false);
+  const long = linkText('word '.repeat(2000));
   assert.equal(long.cut, true);
   assert.match(long.text, /only have this first part/);
   assert.equal(linkNotice([], []), '');
@@ -356,10 +358,10 @@ for (const c of ["https://a.com/'", "https://a.com/)", 'http://', "'"]) {
   assert.ok(Date.now() - t < 3_000, JSON.stringify(c));
 }
 // A video or a Google file's own menus must not be passed off as read.
-for (const u of ['https://www.youtube.com/watch?v=x', 'https://youtube.com/shorts/x', 'https://docs.google.com/presentation/d/AB/edit', 'https://docs.google.com/spreadsheets/u/0/d/AB/edit'])
+for (const u of ['https://www.youtube.com/watch?v=x', 'https://youtube.com/shorts/x', 'https://www.youtube.com/@channel', 'https://m.youtube.com/playlist?list=x', 'https://drive.google.com/file/d/AB/view', 'https://docs.google.com/a/school.edu/presentation/d/AB/edit', 'https://docs.google.com/presentation/d/AB/edit', 'https://docs.google.com/spreadsheets/u/0/d/AB/edit'])
   assert.throws(() => readableAddress(new URL(u)), u);
 assert.equal(readableAddress(new URL('https://docs.google.com/document/d/A-b_1/edit?usp=sharing')).href, 'https://docs.google.com/document/d/A-b_1/export?format=txt');
-assert.equal(readableAddress(new URL('https://docs.google.com/document/u/1/d/AB/edit')).href, 'https://docs.google.com/document/d/AB/export?format=txt');
-for (const u of ['https://docs.google.com/document/d/e/2PACX-1/pub', 'https://www.youtube.com/@channel', 'https://example.com/watch'])
+assert.equal(readableAddress(new URL('https://docs.google.com/a/school.edu/document/u/1/d/AB/edit')).href, 'https://docs.google.com/document/d/AB/export?format=txt');
+for (const u of ['https://docs.google.com/document/d/e/2PACX-1/pub', 'https://notyoutube.com/watch', 'https://docs.google.com.example.com/document/d/AB/edit', 'https://example.com/watch'])
   assert.equal(readableAddress(new URL(u)).href, u);
 console.log('guard: ok');

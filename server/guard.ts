@@ -166,10 +166,10 @@ export const isSignIn = (u: URL) => /^(accounts|login|signin|sso|auth)\.[^.]+\./
 // Some pages answer 200 with their own menus and none of what the teacher meant, which would be passed off as
 // read. A Google document has a plain-text export; a video, slides and sheets are reported as not opened.
 export function readableAddress(u: URL): URL {
-  if (/(^|\.)youtube\.com$/i.test(u.hostname) && /^\/(watch|shorts|live)\b/.test(u.pathname)) throw new Error('a video');
+  if (/(^|\.)youtube\.com$/i.test(u.hostname) || u.hostname === 'drive.google.com') throw new Error('not a text page');
   if (u.hostname !== 'docs.google.com') return u;
-  if (/^\/(presentation|spreadsheets)\/(u\/\d+\/)?d\/(?!e\/)/.test(u.pathname)) throw new Error('not a text page');
-  const id = /^\/document\/(?:u\/\d+\/)?d\/(?!e\/)([\w-]+)/.exec(u.pathname)?.[1];
+  if (/^\/(?:a\/[^/]+\/)?(presentation|spreadsheets)\/(u\/\d+\/)?d\/(?!e\/)/.test(u.pathname)) throw new Error('not a text page');
+  const id = /^\/(?:a\/[^/]+\/)?document\/(?:u\/\d+\/)?d\/(?!e\/)([\w-]+)/.exec(u.pathname)?.[1];
   return id ? new URL(`https://docs.google.com/document/d/${id}/export?format=txt`) : u;
 }
 
@@ -213,7 +213,9 @@ export async function fetchPublicText(raw: string, { maxBytes = 2_000_000, timeo
     const body = Buffer.concat(chunks).subarray(0, maxBytes);
     const charset = /charset=["']?([\w-]+)/i.exec(String(res.headers['content-type']))?.[1]
       || /<meta[^<>]+charset=["']?(?!utf-16)([\w-]+)/i.exec(body.subarray(0, 4096).toString('latin1'))?.[1]; // a tag we can read is not UTF-16
-    return decodeText(body, charset);
+    const text = decodeText(body, charset);
+    // In plain text "a < b" and <stdio.h> are not tags, and line breaks count.
+    return /text\/plain/i.test(String(res.headers['content-type'])) ? text.replace(/\n\s*\n/g, '\n\n').trim() : htmlToReadableText(text);
   }
   throw new Error('too many redirects');
 }
@@ -221,8 +223,7 @@ export async function fetchPublicText(raw: string, { maxBytes = 2_000_000, timeo
 /** Page HTML to plain text. Every pattern stops at the next `<` or runs to the end once, so hostile
  *  input ("<<<<…", "<script<script…") costs linear time instead of blocking the event loop. */
 /** What of a linked page goes to the student, saying so when that is not all of it. */
-export function linkText(html: string, max = 6000) {
-  const all = htmlToReadableText(html);
+export function linkText(all: string, max = 6000) {
   return all.length > max ? { text: `${clip(all, max)}\n\n[The page goes on. You only have this first part of it.]`, cut: true } : { text: all, cut: false };
 }
 
