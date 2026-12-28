@@ -1450,7 +1450,7 @@ function buildServer(): http.Server {
       const old = session;
       session = null; // teacher audio queues in blackoutBuffer until the new session opens
       primed = false;
-      replyOpen = interrupted = false; // the reply before went with its session
+      replyOpen = interrupted = replyOwed = false; // the reply before went with its session
       try { old?.close(); } catch (_) {}
       try {
         await startSolo(materialsContext);
@@ -1691,8 +1691,9 @@ function buildServer(): http.Server {
     }
 
     function onTextInput(userText: string) {
+      // With a reply under way, or one owed and not yet begun, the next turnComplete may be for that one.
+      if (replyOpen || replyOwed) interrupted = true;
       replyOwed = true;
-      if (replyOpen) interrupted = true; // the next turnComplete is still the last reply's
       markTeacherSpoken('text input');
       const requested = detectLanguageSwitchRequest(userText);
       if (requested) switchLanguage(requested, 'request');

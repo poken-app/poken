@@ -758,10 +758,11 @@ const checks = {
     p.run('disconnect(true)');
   },
   'speech that went unanswered when the connection dropped is said': async () => {
-    for (const unheard of [true, false]) {
+    for (const [answered, spoke, unheard] of [[true, 5000, true], [true, 0, false], [false, 0, true]]) {   // the last: typed, taken, not answered
       const p = await lesson();
       p.type('hi'); await until('token', () => p.run('!!resumeToken'));
-      p.run(`hideSessionToast(); lastSpeechFrameTime = Date.now() + ${unheard ? 5000 : 0}`);
+      if (answered) { p.gem.say({ outputTranscription: { text: 'oh' } }); p.gem.say({ turnComplete: true }); await until('the answer', () => !p.run('typedUnanswered') && got(p, 'transcript').length); }
+      p.run(`hideSessionToast(); lastWordsHeardAt = Date.now(); lastSpeechFrameTime = lastWordsHeardAt + ${spoke}`);
       p.sockets[0].terminate();
       await until('the lesson back', () => p.sockets[1]?.got.some(m => m.type === 'session_ready'));
       assert.equal(/missed what you just said/.test(p.el('sessionToast').textContent), unheard);
@@ -771,7 +772,7 @@ const checks = {
   'noise long before a drop is not called lost speech': async () => {
     const p = await lesson();
     p.type('hi'); await until('token', () => p.run('!!resumeToken'));
-    p.run('hideSessionToast(); lastWordsHeardAt = Date.now() - 600_000; lastSpeechFrameTime = Date.now() - 590_000');
+    p.run('hideSessionToast(); typedUnanswered = lastWordsHeardAt = Date.now() - 600_000; lastSpeechFrameTime = Date.now() - 590_000');
     p.sockets[0].terminate();
     await until('the lesson back', () => p.sockets[1]?.got.some(m => m.type === 'session_ready'));
     assert.doesNotMatch(p.el('sessionToast').textContent, /missed what you just said/);

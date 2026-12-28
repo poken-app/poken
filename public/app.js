@@ -231,6 +231,7 @@ function wsSend(payload) {
 // Typed lines sent and not yet answered with typed_ok. One lost on the way (a drop, or a handover that was
 // already on its way here) goes again on the next connection.
 let unheard = [];
+let typedUnanswered = 0;   // when the server took the last typed line, until the student says anything
 function noteTyped(frame) {
   if (typeof frame === "string" && frame.startsWith('{"type":"text_input"')) unheard.push(frame);
 }
@@ -3034,7 +3035,7 @@ async function connect(opts = {}) {
     cameraEnabled = useCameraEl.checked;
     whiteboardEnabled = useWhiteboardEl.checked;
     screenEnabled = false; // screen share is only ever started mid-session
-    if (!resuming) { handoverQueue = []; unheard = []; }
+    if (!resuming) { handoverQueue = []; unheard = []; typedUnanswered = 0; }
     handoverInProgress = resuming; // after a reload too, a failed attempt is retried and typing is queued
   }
 
@@ -3106,8 +3107,10 @@ async function connect(opts = {}) {
     debugLog('error', `WebSocket closed (code ${ev.code}${ev.reason ? ': ' + ev.reason : ''})`);
     resetMaterialAnalyses(sessionReady && !!resumeToken);
     // Speech sent into a connection that was already dead is gone, and only the missing transcript shows it.
-    if (sessionReady && !handoverInProgress && !awaitingReflection && lastSpeechFrameTime - lastWordsHeardAt > 3000
-        && Date.now() - lastSpeechFrameTime < 120_000) {   // a noise long ago is not "just said"
+    // A typed line it had taken is known to the next session, which waits for the teacher to speak first.
+    if (sessionReady && !handoverInProgress && !awaitingReflection && (Date.now() - typedUnanswered < 120_000 || (lastSpeechFrameTime - lastWordsHeardAt > 3000
+        && Date.now() - lastSpeechFrameTime < 120_000))) {   // a noise long ago is not "just said"
+      typedUnanswered = 0;
       showProblem("The connection dropped. Your student may have missed what you just said.");
     }
     if (handoverInProgress) {
@@ -3244,7 +3247,7 @@ async function connect(opts = {}) {
 
       // Handover / resume bookkeeping
       if (msg.type === "session_context") { materialsContext = msg.materialsContext || ""; }
-      if (msg.type === "typed_ok") unheard.shift();
+      if (msg.type === "typed_ok") { unheard.shift(); typedUnanswered = Date.now(); }
       if (msg.type === "notice" && msg.message) {
         showProblem(msg.message);
         if (msg.refused) markNotSent(msg.refused);
@@ -3336,6 +3339,7 @@ async function connect(opts = {}) {
       // from a stale speech_start when no student audio was playing), clear it.
       // Transcript confirms the model is generating a NEW response.
       if (msg.type === "transcript" && msg.text) {
+        typedUnanswered = 0;
         if (suppressAudio && !vadInSpeech) suppressAudio = false;
         const expectedSpeaker = "Student";
 

@@ -1195,6 +1195,21 @@ const checks: [string, () => Promise<void>][] = [
     await until('a swap at once', () => live.length > n + 1, 3_000);
     c.ws.terminate();
   }],
+  ['a line typed before the reply to the one before has begun still gets its answer', async () => {
+    const { c, gem } = await lesson(), n = live.length;
+    const fromGemini = (m: object) => gem.socket.send(JSON.stringify(m));
+    await until('the greeting', () => gem.got.some(m => m.realtimeInput?.text));
+    fromGemini({ serverContent: { turnComplete: true } });
+    for (const text of ['FIRSTLINE', 'SECONDLINE']) c.send({ type: 'text_input', text });
+    await until('both lines', () => gem.got.some(m => m.realtimeInput?.text === 'SECONDLINE'));
+    fromGemini({ goAway: { timeLeft: '50s' } });
+    fromGemini({ serverContent: { turnComplete: true } }); // the answer to the first
+    await wait(600);
+    assert.equal(live.length, n, 'swapped before the second line was answered');
+    fromGemini({ serverContent: { turnComplete: true } });
+    await until('the swap', () => live.length > n);
+    c.ws.terminate();
+  }],
 ];
 
 let failed = 0;
