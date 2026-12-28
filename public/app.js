@@ -2,6 +2,14 @@
  * Poken — Frontend: mic/camera, WebSocket, whiteboard, transcript, coaching, playback.
  */
 
+// Only a device that never had room for the app gets the desktop-only screen. Over a tablet made small mid-lesson
+// (split screen) it would hide Mute and End while the mic and camera are on.
+function noteRoom() {
+  if (getComputedStyle(document.getElementById("mobile-block")).display === "none") document.body.classList.add("had-room");
+}
+noteRoom();
+window.addEventListener("resize", noteRoom);
+
 // ── DOM refs ─────────────────────────────────────────────────────────────────
 const landingScreen   = document.getElementById("landing-screen");
 const setupScreen     = document.getElementById("setup-screen");

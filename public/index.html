@@ -1622,11 +1622,11 @@
        phone-sized screen in either orientation (under 600px wide, or under 500px tall when
        turned sideways), so a tablet, a touchscreen laptop or a narrow desktop window is never
        locked out. The app still loads underneath; it just isn't shown or reachable.
-       Never during a lesson: split screen can make a tablet this small, and the mic is live. */
+       A tablet that had the room keeps the app when split screen makes it small: see noteRoom() in app.js. */
     #mobile-block { display: none; }
     @media (pointer: coarse) and (max-width: 37.5rem), (pointer: coarse) and (max-height: 31.25rem) {
-      body:not(:has(> #session-screen[style*="flex"])) > :not(#mobile-block) { display: none !important; }
-      body:not(:has(> #session-screen[style*="flex"])) > #mobile-block {
+      body:not(.had-room) > :not(#mobile-block) { display: none !important; }
+      body:not(.had-room) > #mobile-block {
         display: flex; position: fixed; inset: 0; z-index: 2147483647;
         flex-direction: column; align-items: center; justify-content: center; gap: 0.9rem;
         padding: 2rem 1.75rem; text-align: center; background: #FAF9F5;

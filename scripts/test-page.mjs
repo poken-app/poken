@@ -75,7 +75,7 @@ function browser(extra = {}) {
     sessionStorage: store(), localStorage: store(), navigator: { mediaDevices: {} },
     setTimeout, clearTimeout, setInterval, clearInterval, URL, URLSearchParams, TextDecoder, TextEncoder, crypto, AbortSignal, AbortController, DOMException, atob, btoa, Blob,
     requestAnimationFrame: () => 1, cancelAnimationFrame() {}, fetch: async () => ({ ok: true, json: async () => ({}) }),
-    addEventListener() {}, removeEventListener() {}, scrollTo() {}, scrollY: 0, innerWidth: 1200, innerHeight: 800,
+    addEventListener() {}, removeEventListener() {}, scrollTo() {}, scrollY: 0, getComputedStyle: () => ({ display: 'none' }), innerWidth: 1200, innerHeight: 800,
     MediaStream: class { constructor() {} }, AudioContext: class { addEventListener() {} state = 'running'; currentTime = 0; destination = {}; resume = async () => {}; suspend = async () => {}; close = async () => {}; createGain = () => ({ gain: { value: 0, setTargetAtTime() {} }, connect() {} }); createScriptProcessor = () => ({ connect() {}, disconnect() {} }); createMediaStreamSource = () => ({ connect() {} }); createAnalyser = () => ({ connect() {}, getByteFrequencyData() {}, frequencyBinCount: 8 }); },
     WebSocket: class { static OPEN = 1; },
     ...extra,
@@ -919,14 +919,19 @@ const checks = {
     assert.equal(p.run('sessionToast.textContent'), 'Could not start.');
     p.run('clearTimeout(setupTimer); clearInterval(proTipInterval)');
   },
-  'tablet: the board gets the width when upright, and a lesson is never covered by the desktop-only screen': async () => {
+  'tablet: the board gets the width when upright, and a tablet made small keeps the app': async () => {
     const p = page(port);
     p.ctx.innerWidth = 820; p.ctx.window.innerWidth = 820;
     await p.el('wbToggleBtn').click();
     assert.deepEqual(p.run('[transcriptCollapsed, coachingCollapsed]').join(), 'true,true');
+    const had = () => p.run('document.body.classList.contains("had-room")');
+    p.run('document.body.classList.remove("had-room")');
+    p.ctx.getComputedStyle = () => ({ display: 'flex' }); p.run('noteRoom()'); assert.equal(had(), false);   // a phone
+    p.ctx.getComputedStyle = () => ({ display: 'none' }); p.run('noteRoom()'); assert.equal(had(), true);
+    p.ctx.getComputedStyle = () => ({ display: 'flex' }); p.run('noteRoom()'); assert.equal(had(), true);    // made small
     const css = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
     const gate = css.slice(css.indexOf('@media (pointer: coarse) and (max-width: 37.5rem)')).split('#mobile-block .pk-blob')[0];
-    assert.equal(gate.match(/body:not\(:has\(> #session-screen/g)?.length, 2);
+    assert.equal(gate.match(/body:not\(\.had-room\) >/g)?.length, 2);
   },
 };
 
