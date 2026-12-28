@@ -931,7 +931,11 @@ const checks = {
     p.ctx.setTimeout = (f, ms) => real(f, ms === 4000 ? 0 : ms);   // the four seconds the error stays on the lesson screen
     p.run("lastError = 'Could not start.'; disconnect()");
     await wait(50);
-    assert.equal(p.run('sessionToast.textContent'), 'Could not start.');
+    // The toast is inside the lesson screen, which is hidden by now.
+    assert.deepEqual([p.run('setupError.textContent'), p.run('setupError.hidden')], ['Could not start.', false]);
+    const html = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+    const at = html.indexOf('id="setupError"');
+    assert.ok(at > html.indexOf('id="setup-screen"') && at < html.indexOf('id="session-screen"'), 'on the setup screen');
     p.run('clearTimeout(setupTimer); clearInterval(proTipInterval)');
   },
   'tablet: the board gets the width when upright, and a tablet made small keeps the app': async () => {

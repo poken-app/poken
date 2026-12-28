@@ -67,6 +67,7 @@ const resizerRight     = document.getElementById("resizerRight");
 const toggleTranscriptBtn = document.getElementById("toggleTranscriptBtn");
 const toggleCoachingBtn   = document.getElementById("toggleCoachingBtn");
 const cameraDragHandle    = document.getElementById("cameraDragHandle");
+const setupError          = document.getElementById("setupError");
 const uploadMaterialBtn   = document.getElementById("uploadMaterialBtn");
 const sessionFileInput    = document.getElementById("sessionFileInput");
 const sessionToast        = document.getElementById("sessionToast");
@@ -2404,6 +2405,7 @@ function showSetup() {
   setProTip();
   proTipInterval = setInterval(setProTip, 10000);
   markPersona(); // it can be changed during a lesson
+  setupError.hidden = true;
   updateStartButton();
   updateResumeButton();
   setOrbState("idle");
@@ -2804,7 +2806,8 @@ function disconnect(keepScreen = false) {
     if (lastError) setStatus(lastError, "error");
     setupTimer = setTimeout(() => {
       showSetup();
-      if (lastError) { showSessionToast(lastError, "error"); hideSessionToastIn(8000); }   // setup does not say why otherwise
+      // Setup does not say why otherwise; the toast is inside the hidden lesson screen.
+      if (lastError) { setupError.textContent = lastError; setupError.hidden = false; }
     }, lastError ? 4000 : 800);
   }
 }

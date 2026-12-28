@@ -895,6 +895,8 @@
     .toolbar-spacer { flex: 1; }
 
     /* Toast (in-session file shared) */
+    .setup-error { margin: 0.75rem 0 0; font-size: 0.875rem; color: #B91C1C; text-align: center; }
+
     .session-toast {
       position: fixed; bottom: 100px; left: 50%; transform: translateX(-50%);
       padding: 0.6rem 1rem; background: #111827; color: #fff;
@@ -2005,6 +2007,7 @@
 
             <button id="startBtn" type="button">Start teaching</button>
             <button id="resumeSessionBtn" type="button" class="resume-session-btn" style="display:none">Resume last session</button>
+            <p class="setup-error" id="setupError" role="alert" hidden></p>
           </div>
         </div>
       </main>
