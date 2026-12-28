@@ -4,6 +4,8 @@ import http from 'node:http';
 import https from 'node:https';
 import dns from 'node:dns';
 import { BlockList, isIP } from 'node:net';
+import { pipeline } from 'node:stream';
+import zlib from 'node:zlib';
 import { raisedMark } from './raised.mjs';
 
 // ── Who is calling ───────────────────────────────────────────────────────────
@@ -157,7 +159,7 @@ const publicLookup = (host: string, opts: any, cb: any) => {
   });
 };
 
-/** GET a public http(s) page as text. Throws on anything private, non-text, compressed or non-200. */
+/** GET a public http(s) page as text. Throws on anything private, non-text or non-200. */
 // By the address only. The path counts at its start, so a guide at /docs/auth is still a page, and the
 // host needs a name in front of its domain, so login.gov is still a site.
 export const isSignIn = (u: URL) => /^(accounts|login|signin|sso|auth)\.[^.]+\./i.test(u.hostname)
@@ -173,7 +175,7 @@ export function readableAddress(u: URL): URL {
   return id ? new URL(`https://docs.google.com/document/d/${id}/export?format=txt`) : u;
 }
 
-export async function fetchPublicText(raw: string, { maxBytes = 2_000_000, timeoutMs = 8_000, maxHops = 3 } = {}): Promise<string> {
+export async function fetchPublicText(raw: string, { maxBytes = 2_000_000, timeoutMs = 8_000, maxHops = 8 } = {}): Promise<string> {
   const signal = AbortSignal.timeout(timeoutMs); // one deadline for every hop and the body
   let url = new URL(raw);
   for (let hop = 0; hop <= maxHops; hop++) {
@@ -199,14 +201,16 @@ export async function fetchPublicText(raw: string, { maxBytes = 2_000_000, timeo
       continue;
     }
     // Some servers compress whatever we ask for; those bytes would reach the student as gibberish.
-    const encoded = !/^(identity)?$/i.test(String(res.headers['content-encoding'] || ''));
-    if (status !== 200 || encoded || !/text\/(html|plain)/i.test(String(res.headers['content-type'] || ''))) {
+    const encoding = String(res.headers['content-encoding'] || 'identity').toLowerCase();
+    const unzip = { gzip: zlib.createGunzip, br: zlib.createBrotliDecompress }[encoding as 'gzip' | 'br'];
+    if (status !== 200 || (encoding !== 'identity' && typeof unzip !== 'function') || !/text\/(html|plain)/i.test(String(res.headers['content-type'] || ''))) {
       res.destroy();
       throw new Error('unusable response');
     }
     const chunks: Buffer[] = [];
     let size = 0;
-    for await (const chunk of res) {
+    // The size limit below counts what comes out, so a small file that unpacks to gigabytes stops at it too.
+    for await (const chunk of unzip ? pipeline(res, unzip(), () => {}) : res) {
       chunks.push(chunk as Buffer);
       if ((size += chunk.length) >= maxBytes) break; // leaving the loop destroys the stream
     }

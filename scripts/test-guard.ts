@@ -22,6 +22,13 @@ for (const u of ['http://127.0.0.1/', 'http://localhost/', 'http://2130706433/',
     if (req.url === '/private') return void res.writeHead(302, { location: '/login?next=%2Fprivate' }).end();
     if (req.url === '/loop') return void res.writeHead(302, { location: '/loop' }).end();
     if (req.url === '/hop') return void res.writeHead(302, { location: '/page' }).end();
+    if (req.url === '/five') return void res.writeHead(302, { location: '/four' }).end();
+    if (req.url === '/four') return void res.writeHead(302, { location: '/three' }).end();
+    if (req.url === '/three') return void res.writeHead(302, { location: '/two' }).end();
+    if (req.url === '/two') return void res.writeHead(302, { location: '/one' }).end();
+    if (req.url === '/one') return void res.writeHead(302, { location: '/page' }).end();
+    if (req.url === '/bomb') return void res.writeHead(200, { 'content-type': 'text/html', 'content-encoding': 'gzip' }).end(gzipSync('a'.repeat(50_000_000)));
+    if (req.url === '/zstd') return void res.writeHead(200, { 'content-type': 'text/html', 'content-encoding': 'zstd' }).end('x');
     if (req.url === '/gzip') return void res.writeHead(200, { 'content-type': 'text/html', 'content-encoding': 'gzip' }).end(gzipSync('<p>hi</p>'));
     if (req.url === '/plain') return void res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }).end('\ufeff#include <stdio.h>\r\nif a<b and c>d:\r\n    x &lt; 5\r\n\r\n\r\n\r\nend\r\n');
     if (req.url === '/image') return void res.writeHead(200, { 'content-type': 'image/png' }).end('x');
@@ -55,7 +62,10 @@ for (const u of ['http://127.0.0.1/', 'http://localhost/', 'http://2130706433/',
       assert.ok(isSignIn(new URL(u)), u);
     for (const u of ['https://login.gov/help', 'https://firebase.google.com/docs/auth', 'https://a.org/blog/login-flows', 'https://a.org/authors/kim', 'https://en.wikipedia.org/wiki/Single_sign-on'])
       assert.ok(!isSignIn(new URL(u)), u);
-    await assert.rejects(at('/gzip'), /unusable/);
+    assert.equal(await at('/gzip'), 'hi'); // some servers compress whatever is asked
+    assert.equal((await at('/bomb', { maxBytes: 1000 })).length, 1000);
+    await assert.rejects(at('/zstd'), /unusable/);
+    assert.equal(await at('/five'), 'hello');
     await assert.rejects(at('/image'), /unusable/);
     assert.equal((await at('/plain')).replace(/\r/g, ''), '#include <stdio.h>\nif a<b and c>d:\n    x &lt; 5\n\nend');
     assert.equal(await at('/not16'), 'caf\u00e9'); // readable, so it cannot be UTF-16
