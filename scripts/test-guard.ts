@@ -127,6 +127,25 @@ reserveUpload(100 * MB)!();
   assert.equal(ran, 13);
   assert.equal(all.at(-1)!.status, 'rejected');
 }
+// A power in a PDF's text layer keeps its mark; dates, formulas, citations and turned text are left alone.
+{
+  const { extractFromBuffer } = await import('../server/materials-extract.js');
+  const F = (s: number, rise: number, t: string) => `/F ${s} Tf ${rise} Ts (${t}) Tj `;
+  const n = (t: string) => F(12, 0, t), up = (t: string) => F(7, 5, t), down = (t: string) => F(7, -2, t);
+  const ops = 'BT 72 700 Td ' + n('water is 10') + up('-') + up('7') + n(' M, 5') + up('th') + n(' May, H') + down('2') + n('O, SO') + down('4') + up('2-') + n(' as shown.') + up('3')
+    + 'ET BT 0 1 -1 0 300 300 Tm ' + n('side 10') + up('2') + 'ET';
+  const objs = ['<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Kids[3 0 R]/Count 1>>',
+    '<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Resources<</Font<</F 4 0 R>>>>/Contents 5 0 R>>',
+    '<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>', `<</Length ${ops.length}>>stream\n${ops}\nendstream`];
+  let pdf = '%PDF-1.4\n';
+  const at = objs.map((o, i) => { const here = pdf.length; pdf += `${i + 1} 0 obj\n${o}\nendobj\n`; return here; });
+  const xref = pdf.length;
+  pdf += `xref\n0 6\n0000000000 65535 f \n${at.map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('')}trailer\n<</Size 6/Root 1 0 R>>\nstartxref\n${xref}\n%%EOF`;
+  const { text } = await extractFromBuffer(Buffer.from(pdf), 'application/pdf', 'p.pdf');
+  assert.match(text, /water is 10\^-7 M, 5th May, H2O, SO4\^2- as shown\.3/);
+  assert.match(text, /side 10\n2/);
+}
+
 // A scanned PDF's description reaches the student whole.
 {
   const { readPdf, formatForContext } = await import('../server/materials-vision.js');
