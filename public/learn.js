@@ -588,6 +588,7 @@
   }
   // KaTeX loads deferred so a slow CDN never holds up the app; anything drawn before it arrived
   // (a saved topic restored at page load) is redrawn once it does.
+  document.getElementById("katexCss")?.setAttribute("media", "all"); // "print" kept it from blocking first paint
   document.getElementById("katexJs")?.addEventListener("load", () => nodes.forEach(n => n.text && renderBlocks(n)), { once: true });
 
   // Append text[from, to) to el, wrapping bold ranges in <strong> and italic ranges in <em>.

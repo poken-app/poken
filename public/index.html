@@ -9,7 +9,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
   <!-- KaTeX renders Learn Mode's equations. Pinned by integrity hash; the stylesheet doesn't block
        first paint and the script is deferred, so a slow CDN never holds up the rest of the app. -->
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.18.9/dist/katex.min.css" integrity="sha384-lPx0C4zIUZLpveABMwOFcFeGZwsvKBJfhJ85FN1PYOV7xApBcFMhcAEMVKF8loOI" crossorigin="anonymous" media="print" onload="this.media='all'" />
+  <link id="katexCss" rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.18.9/dist/katex.min.css" integrity="sha384-lPx0C4zIUZLpveABMwOFcFeGZwsvKBJfhJ85FN1PYOV7xApBcFMhcAEMVKF8loOI" crossorigin="anonymous" media="print" />
   <script id="katexJs" defer src="https://cdn.jsdelivr.net/npm/katex@0.18.9/dist/katex.min.js" integrity="sha384-19KE2cFb3U+RUWmyhBz7aLOGDG8WrRC6hE3oY/HTZZlAAVWYTdmvLC//+TIV3zUx" crossorigin="anonymous"></script>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -2193,7 +2193,7 @@
         <button class="toolbar-btn" id="uploadMaterialBtn" type="button"><span class="icon">&#x1F4CE;</span> Upload Material</button>
         <button class="toolbar-btn" id="viewMaterialBtn" type="button" hidden><span class="icon">&#x1F4C4;</span> Materials</button>
         <span class="toolbar-note" id="uploadMaterialHint" title="Allowed: PDF, JPG/JPEG, PNG, GIF, WEBP, TXT, MD, CSV. You can also paste a URL in chat and the student will read it.">
-          PDF/JPG/PNG/TXT/MD/CSV • links via chat supported
+          PDF, slides, Word, images, text • links via chat supported
         </span>
         <div class="toolbar-spacer"></div>
         <button class="toolbar-btn danger" id="stopBtn" type="button"><span class="icon">&#x23F9;&#xFE0F;</span> End session</button>
