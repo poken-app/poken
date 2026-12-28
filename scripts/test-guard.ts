@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import dns from 'node:dns';
 import http from 'node:http';
 import { gzipSync } from 'node:zlib';
-import { decodeText, sharedUrls, allow, clientIp, fetchPublicText, htmlToReadableText, isSignIn, linkNotice, linkText, isPublicIp, originAllowed, reserveUpload, clip, takeTurn } from '../server/guard.js';
+import { decodeText, sharedUrls, allow, clientIp, fetchPublicText, htmlToReadableText, isSignIn, readableAddress, linkNotice, linkText, isPublicIp, originAllowed, reserveUpload, clip, takeTurn } from '../server/guard.js';
 
 for (const ip of ['127.0.0.1', '10.1.2.3', '169.254.169.254', '172.31.0.1', '192.168.1.1', '100.64.0.1', '0.0.0.0', '::1', '::', 'fe80::1', 'fd00::1', '::ffff:127.0.0.1', '64:ff9b::a00:1', '2002:7f00:1::', 'nope'])
   assert.equal(isPublicIp(ip), false, ip);
@@ -355,4 +355,11 @@ for (const c of ["https://a.com/'", "https://a.com/)", 'http://', "'"]) {
   sharedUrls('https://a.com/' + c.repeat(400_000));
   assert.ok(Date.now() - t < 3_000, JSON.stringify(c));
 }
+// A video or a Google file's own menus must not be passed off as read.
+for (const u of ['https://www.youtube.com/watch?v=x', 'https://youtube.com/shorts/x', 'https://docs.google.com/presentation/d/AB/edit', 'https://docs.google.com/spreadsheets/u/0/d/AB/edit'])
+  assert.throws(() => readableAddress(new URL(u)), u);
+assert.equal(readableAddress(new URL('https://docs.google.com/document/d/A-b_1/edit?usp=sharing')).href, 'https://docs.google.com/document/d/A-b_1/export?format=txt');
+assert.equal(readableAddress(new URL('https://docs.google.com/document/u/1/d/AB/edit')).href, 'https://docs.google.com/document/d/AB/export?format=txt');
+for (const u of ['https://docs.google.com/document/d/e/2PACX-1/pub', 'https://www.youtube.com/@channel', 'https://example.com/watch'])
+  assert.equal(readableAddress(new URL(u)).href, u);
 console.log('guard: ok');

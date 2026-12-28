@@ -163,11 +163,22 @@ const publicLookup = (host: string, opts: any, cb: any) => {
 export const isSignIn = (u: URL) => /^(accounts|login|signin|sso|auth)\.[^.]+\./i.test(u.hostname)
   || /^\/(?:(?:users?|accounts?)\/)?(?:log-?in|sign[-_]?in|servicelogin|sso|auth)(?:[\/.]|$)/i.test(u.pathname);
 
+// Some pages answer 200 with their own menus and none of what the teacher meant, which would be passed off as
+// read. A Google document has a plain-text export; a video, slides and sheets are reported as not opened.
+export function readableAddress(u: URL): URL {
+  if (/(^|\.)youtube\.com$/i.test(u.hostname) && /^\/(watch|shorts|live)\b/.test(u.pathname)) throw new Error('a video');
+  if (u.hostname !== 'docs.google.com') return u;
+  if (/^\/(presentation|spreadsheets)\/(u\/\d+\/)?d\/(?!e\/)/.test(u.pathname)) throw new Error('not a text page');
+  const id = /^\/document\/(?:u\/\d+\/)?d\/(?!e\/)([\w-]+)/.exec(u.pathname)?.[1];
+  return id ? new URL(`https://docs.google.com/document/d/${id}/export?format=txt`) : u;
+}
+
 export async function fetchPublicText(raw: string, { maxBytes = 2_000_000, timeoutMs = 8_000, maxHops = 3 } = {}): Promise<string> {
   const signal = AbortSignal.timeout(timeoutMs); // one deadline for every hop and the body
   let url = new URL(raw);
   for (let hop = 0; hop <= maxHops; hop++) {
     if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('blocked scheme');
+    url = readableAddress(url);
     if (url.port || url.username || url.password) throw new Error('blocked url'); // default ports only
     const host = url.hostname.replace(/^\[|\]$/g, '');
     if (isIP(host) && !isPublicIp(host)) throw new Error('blocked address'); // literals never reach lookup()
