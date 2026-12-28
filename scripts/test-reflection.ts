@@ -227,4 +227,13 @@ for (const text of [undefined, '', '{}', '[]', '{"summary":"Cel'])
   assert.equal((await generateReflection(answering(text), topic, lesson)).failed, true, `reply ${text}`);
 assert.equal((await generateReflection(answering('{"summary":"Cells.","gaps":[]}'), topic, lesson)).failed, undefined);
 
+// A busy server is asked once more; any other error is not.
+for (const [status, expected] of [[503, 2], [429, 2], [400, 1]]) {
+  let calls = 0;
+  const busy = { models: { generateContent: async () => { if (++calls === 1) throw Object.assign(new Error('busy'), { status }); return { text: '{"summary":"Cells."}' }; } } } as any;
+  const r = await generateReflection(busy, topic, lesson);
+  assert.equal(calls, expected, `status ${status}`);
+  assert.equal(!!r.failed, expected === 1);
+}
+
 console.log('test-reflection: all assertions passed');

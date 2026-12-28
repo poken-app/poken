@@ -709,7 +709,7 @@ export async function generateReflection(
   const hasIndex = learnIndex.length > 0;
 
   try {
-    const result = await ai.models.generateContent({
+    const ask = () => ai.models.generateContent({
       model: FAST_MODEL,
       config: {
         responseMimeType: 'application/json',
@@ -750,7 +750,13 @@ export async function generateReflection(
         }]
       }],
     });
-
+    // One more try for a quick refusal (busy or over quota): there is no other way to get this lesson's reflection.
+    // A timeout is not tried again, the teacher has already waited two minutes.
+    const result = await ask().catch(async (e) => {
+      if (![429, 500, 503].includes(e?.status)) throw e;
+      await new Promise(r => setTimeout(r, 2000));
+      return ask();
+    });
     // A blocked or empty reply must count as failed: without that flag it reads as a perfect lesson.
     const parsed = JSON.parse(result.text?.trim() || 'null');
     return parsed?.summary ? coerceReflection(parsed, learnIndex.map(n => n.id), topic) : reflectionFailed(topic);
