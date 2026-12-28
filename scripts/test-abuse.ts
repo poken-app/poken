@@ -400,6 +400,36 @@ const checks: [string, () => Promise<void>][] = [
     assert.ok(prompts.some(p => p.includes('topicsCovered') && p.includes('FIRSTFACT')));
     d.ws.terminate();
   }],
+  ['text held for a Gemini that never opens reaches the next connection once', async () => {
+    const { c, gem } = await lesson(), n = live.length;
+    await until('the greeting', () => gem.got.some(m => m.realtimeInput?.text));
+    refuseLive = true;
+    gem.socket.send(JSON.stringify({ goAway: { timeLeft: '10s' } }));
+    await until('the swap', () => c.of('debug').some(d => /Reopening/.test(d.message)));
+    c.send({ type: 'text_input', text: 'HELDQUESTION' });
+    await until('the handover', () => c.of('session_handover').length);
+    const token = c.of('session_handover')[0].resumeToken;
+    refuseLive = false;
+    c.ws.terminate();
+    const { c: d, gem: next } = await lesson({}, d => d.send({ type: 'resume', token }));
+    const texts = () => next.got.map(m => m.realtimeInput?.text).filter(Boolean) as string[];
+    await until('the question', () => texts().includes('HELDQUESTION'));
+    assert.match(texts()[0], /^\[RESUME\]/);
+    assert.equal(texts().filter(t => t === 'HELDQUESTION').length, 1);
+    await until('a token without it', () => d.of('session_state').at(-1)?.resumeToken.held.length === 0);
+    d.ws.terminate();
+    assert.equal(live.length, n + 1);
+  }],
+  ['a forged resume token cannot send Gemini more held text than a real one', async () => {
+    const token = { v: 1, held: Array.from({ length: 33 }, (_, i) => `FORGED${i} ` + 'a'.repeat(30_000)) };
+    const { c, gem } = await lesson({}, c => c.send({ type: 'resume', token }));
+    const texts = () => gem.got.map(m => m.realtimeInput?.text).filter(t => t?.startsWith('FORGED')) as string[];
+    await until('the held text', () => texts().length);
+    await wait(100);
+    assert.ok(texts().every(t => t.length <= 8_000), 'per message');
+    assert.ok(texts().join('').length <= 30_000, `${texts().join('').length} characters`);
+    c.ws.terminate();
+  }],
   ['resume data is trimmed and accepted once', async () => {
     const token = (word: string, handle: unknown) => ({ type: 'resume', token: { v: 1, handles: { solo: handle, evil: 'h' }, digest: '', logTail: [{ role: 'teacher', name: 'n'.repeat(500), text: word + 'z'.repeat(9_000) }] } });
     const { c, gem } = await lesson({}, c => { c.send(token('first', 'handle-1')); c.send(token('second', 'handle-2')); });

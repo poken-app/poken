@@ -99,6 +99,7 @@ const MAX_REFLECTION_CHARS = 200_000;  // about two hours of talk; also how much
 const MAX_HANDLE_CHARS     = 4_096;
 // The lesson a resume token carries: what the reflection still knows after a reconnect. Must fit MAX_FRAME_BYTES.
 const RESUME_TAIL_CHARS    = 60_000, RESUME_TAIL_ENTRIES = 600;
+const RESUME_HELD_CHARS    = 30_000; // one shared file and plenty of typing
 // Per connection and minute. The page sends 8 mic chunks a second and a picture every 2 s, and can
 // add 50 s of queued speech after a reconnect.
 const AUDIO_BYTES_PER_MIN = 4.5 * MB, PICTURES_PER_MIN = 45, TYPED_PER_MIN = 40, MESSAGES_PER_MIN = 300;
@@ -131,6 +132,7 @@ type ResumeToken = {
   digest: string;                    // fallback memory when a handle is missing or rejected
   logTail: SessionEntry[];
   elapsedMs: number;
+  held?: string[];                   // typed or shared while no Gemini session could take it
   issuedAt: number;
 };
 
@@ -1202,7 +1204,18 @@ function buildServer(): http.Server {
         chars += text.length;
         logTail.unshift({ ...sessionLog[i], text });
       }
+      // What the teacher typed or shared that no session has received yet. Notes about language, persona
+      // and media are left out: the next connection sets those up itself.
+      const held: string[] = [];
+      for (let i = heldTexts.length - 1, chars = 0; i >= 0; i--) {
+        const text = heldTexts[i];
+        if (text.startsWith('[SYSTEM]') || text.startsWith('[MEDIA]') || text === VISION_SCREENSHOT_NOTE) continue;
+        if (chars + text.length > RESUME_HELD_CHARS) continue; // a big file note must not push out typed lines
+        chars += text.length;
+        held.unshift(text);
+      }
       return {
+        held,
         v: 1,
         topic, persona, language, video,
         handles,
@@ -1637,7 +1650,9 @@ function buildServer(): http.Server {
         if (!sess || sess !== session) return; // replaced meanwhile; the next one gets the held texts
         try { sess.sendRealtimeInput({ text }); } catch (_) {}
         primed = true;
-        for (const held of heldTexts.splice(0)) sendText(held);
+        const held = heldTexts.splice(0);
+        for (const t of held) sendText(t);
+        if (held.length) pushSessionState(); // the page's token must not deliver them again
       }, GREETING_KICK_DELAY_MS);
     }
 
@@ -1761,6 +1776,12 @@ function buildServer(): http.Server {
           digestSummary = clip(t.digest, 4000);
           for (const e of (Array.isArray(t.logTail) ? t.logTail : []).slice(-RESUME_TAIL_ENTRIES)) {
             if (e && typeof e.text === 'string') logTurn(e.role === 'teacher' ? 'teacher' : 'student', clip(e.name, 100), clip(e.text, 2000), Number(e.time) || Date.now());
+          }
+          // The token is whatever the page sends, so the limits apply again on the way in. A file note cut here
+          // loses nothing: the file's text is in materialsContext.
+          for (let i = 0, chars = 0, list = (Array.isArray(t.held) ? t.held : []).slice(-50); i < list.length; i++) {
+            const h = clip(list[i], MAX_TEXT_INPUT_CHARS);
+            if (h && (chars += h.length) <= RESUME_HELD_CHARS) heldTexts.push(h);
           }
           teacherHasSpoken = true; // mid-lesson: never gate transcription on resume
           console.log(`[Poken] Resume requested | handles=${resumeHandles.size} | log=${sessionLog.length} | elapsed=${Math.round((t.elapsedMs || 0) / 1000)}s`);
