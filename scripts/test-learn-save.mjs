@@ -199,6 +199,12 @@ const checks = {
     const { d, p } = await signedIn(); p.load('open-questions.js'); d.auth('A'); await wait();
     assert.equal(await p.ctx.pokenSaveOpenQuestions({ id: 'gone', title: 'Vaccines' }, { openQuestions: [{ question: 'Why?', reason: 'wrong' }] }), 1);
   },
+  'an answer with Windows line endings keeps its headings and lists': async () => {
+    const d = db(), p = page(d, { explain: 'manual' });
+    await p.learn('Cells'); d.auth('A'); await wait(); p.gates[0]('## Head\r\n\r\n- one\r\n- two'); await wait(50);
+    const tags = p.el('learnTree').children[0].children.filter(c => c.className === 'learn-block').map(c => c.tagName);
+    assert.deepEqual(tags.slice(-2), ['H4', 'UL']);   // the stub page keeps earlier renders
+  },
   'generated text takes its direction from its own language': async () => {
     const { p } = await signedIn(); await p.learn('اللقاحات');
     const block = p.el('learnTree').children[0].children.find(c => c.className === 'learn-block');

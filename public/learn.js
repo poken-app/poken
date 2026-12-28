@@ -277,7 +277,7 @@
     const blocks = [];
     let prose = [], code = null;
     const flush = () => { if (prose.length) blocks.push(...proseWithMath(prose.join("\n"))); prose = []; };
-    for (const line of text.split("\n")) {
+    for (const line of text.split(/\r?\n/)) {
       const f = LINE.fence.exec(line);
       if (code) {
         // A fence closes on a line of the same character, at least as long, with nothing after it.
