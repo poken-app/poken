@@ -188,11 +188,15 @@
     rows = rows.filter(r => r.id !== seed.id);
   };
 
+  // Another account can sign in before the lesson ends; its questions are not theirs.
+  let teacher = null;
+  window.pokenLessonStarts = () => { teacher = user?.id; };
+
   // Saves what a reflection found. Called by app.js with the session's topic.
   window.pokenSaveOpenQuestions = async (topic, data) => {
     const s = store();
     const list = Array.isArray(data?.openQuestions) ? data.openQuestions : [];
-    if (!s || !user || !list.length || !topic?.title) return 0;
+    if (!s || !user || (teacher && teacher !== user.id) || !list.length || !topic?.title) return 0;
     const uid = user.id;   // the account may change while the list is read
     // A question still open is not saved twice: a seeded one that went unanswered comes back here.
     // Only sentence punctuation is ignored: C++ and C, or x > 0 and x < 0, are different questions.

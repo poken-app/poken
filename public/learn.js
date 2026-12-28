@@ -1588,7 +1588,7 @@
   let firstAuthEvent = true;
   store()?.onAuthChange((u) => {
     const wasSignedIn = !!user;
-    if (user?.id !== u?.id) { topicAsked++; topicsRun++; topicsEl.replaceChildren(); }   // both were the last person's
+    if (user?.id !== u?.id) { topicAsked++; topicsRun++; topicsEl.replaceChildren(); window.dropQuestion?.(); }   // all were the last person's
     user = u;
     renderAccount();
     topicsBtn.hidden = !user;

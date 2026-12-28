@@ -2345,7 +2345,7 @@ function endLesson() {
 
 /** Ask the server for the reflection and show the loading screen while it is written. */
 function endSessionForReflection() {
-  dropLeaveQuestion();
+  dropQuestion();
   if (screenEnabled) turnOffScreenShare();
   awaitingReflection = true;
   stopTimer(); // the lesson is over; writing the reflection is not part of it
@@ -2418,6 +2418,7 @@ function setProTip() {
 }
 
 function showSetup() {
+  dropQuestion();
   sessionScreen.style.display = "none";
   reflectionScreen.style.display = "none";
   landingScreen.style.display = "none";
@@ -2512,6 +2513,8 @@ window.pokenScreens.register("setup", () => {
 // Always resolves: cancel, Escape and a click on the backdrop resolve false, and a
 // second call while one is open resolves false immediately instead of stacking.
 let confirmOpen = false;
+// What it asks about can go while it is up: the lesson ends (idle countdown, lost connection), another account signs in.
+window.dropQuestion = () => { if (confirmOpen) document.getElementById("pokenConfirmCancel").click(); };
 window.pokenConfirm = function pokenConfirm({ title = "Are you sure?", body = "", confirmLabel = "Delete", danger = false, focusCancel = false } = {}) {
   return new Promise((resolve) => {
     const root = document.getElementById("pokenConfirm");
@@ -2759,7 +2762,7 @@ function enableLessonControls(on) {
 }
 
 function disconnect(keepScreen = false) {
-  dropLeaveQuestion();
+  dropQuestion();
   enableLessonControls(false);
   clearTimeout(setupTimer);
   // A session started from Open Questions carries a seed question that is settled when the
@@ -2880,7 +2883,7 @@ async function connect(opts = {}) {
 
   if (freshScreen) {
     lastError = null;
-    if (!resuming) { debugEvents.length = 0; chatInput.value = ""; }   // a draft belongs to the lesson it was typed in
+    if (!resuming) { debugEvents.length = 0; chatInput.value = ""; window.pokenLessonStarts?.(); }   // a draft belongs to the lesson it was typed in
     awaitingReflection = false;
     // Learn Mode and Open Questions call connect() directly, skipping showSetup(), so re-enable End here.
     stopBtn.disabled = false;
@@ -3412,24 +3415,16 @@ changeTopicBtn.addEventListener("click", () => {
 // ── Leaving a session ────────────────────────────────────────────────────────
 // The logo and the labelled Back button both leave without a reflection, so nothing will
 // settle the seed question; clear it here.
-// The lesson can end while the question is up (idle countdown, lost connection): then it asks about nothing,
-// and would sit on the reflection.
-let askingToLeave = false;
-function dropLeaveQuestion() {
-  if (askingToLeave) document.getElementById("pokenConfirmCancel").click();
-}
 
 async function leaveSession() {
   // One tap on the logo would otherwise throw away a lesson: no reflection, and nothing to resume.
   const taught = Array.from(transcriptBody.children).some(e => e.children[0]?.className.includes("teacher"));
   if (taught) {
-    askingToLeave = true;
     const leave = await window.pokenConfirm({
       title: "Leave this lesson?",
       body: "You won't get a reflection, and you can't resume it. To keep it, stay and press End session.",
       confirmLabel: "Leave", danger: true, focusCancel: true,
     });
-    askingToLeave = false;
     if (!leave) return;
   }
   if (sessionScreen.style.display === "none") return; // it ended meanwhile, and its reflection is on screen

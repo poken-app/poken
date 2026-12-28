@@ -1007,6 +1007,11 @@ const checks = {
     assert.equal(open(), true);
     p.run('disconnect(true)'); await wait(20);
     assert.equal(open(), false);
+    // Asked while a failed lesson waits to go back to the setup.
+    p.el('sessionBackBtn').click(); await wait(20);
+    assert.equal(open(), true);
+    p.run('ambientViz = { start() {}, stop() {} }; showSetup(); stopSetupHardware()'); await wait(20);
+    assert.equal(open(), false);
   },
   'the debug log is laid out after the setup screen, not over it': async () => {
     const css = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8').match(/^    #debugPanel \{[^}]*\}/m)[0];

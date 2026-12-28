@@ -177,6 +177,19 @@ const checks = {
     await p.ctx.pokenSaveOpenQuestions(topic, q('Why two doses?'));
     assert.equal(d.t.open_questions.length, 2);
   },
+  'questions from a lesson go to nobody who signed in during it, and a guest who signs in keeps theirs': async () => {
+    const { d, p } = await signedIn(); p.load('open-questions.js'); d.auth('A'); await wait();
+    const save = () => p.ctx.pokenSaveOpenQuestions({ id: null, title: 'Vaccines' }, { openQuestions: [{ question: 'Why?', reason: 'wrong' }] });
+    p.ctx.pokenLessonStarts(); d.auth(null); d.auth('B'); await wait();
+    assert.equal(await save(), 0);
+    d.auth(null); await wait(); p.ctx.pokenLessonStarts(); d.auth('B'); await wait();
+    assert.equal(await save(), 1);
+  },
+  'a question on screen goes when another account signs in': async () => {
+    const { d, p } = await signedIn(); let dropped = 0; p.ctx.dropQuestion = () => { dropped++; };
+    d.auth('A'); await wait(); assert.equal(dropped, 0, 'the same account');
+    d.auth('B'); await wait(); assert.equal(dropped, 1);
+  },
   'questions from a lesson whose topic was deleted are still kept': async () => {
     const { d, p } = await signedIn(); p.load('open-questions.js'); d.auth('A'); await wait();
     assert.equal(await p.ctx.pokenSaveOpenQuestions({ id: 'gone', title: 'Vaccines' }, { openQuestions: [{ question: 'Why?', reason: 'wrong' }] }), 1);
