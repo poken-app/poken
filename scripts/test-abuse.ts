@@ -413,6 +413,14 @@ const checks: [string, () => Promise<void>][] = [
       for (const c of [gone, quiet, slow, idle]) c.ws.terminate();
     } finally { globalThis.setInterval = real; }
   }],
+  ['a Chinese sentence gets a coaching tip, though it has no spaces', async () => {
+    const { c } = await lesson();
+    const n = () => prompts.filter(p => p.includes('Write ONE coaching tip')).length;
+    const before = n();
+    c.send({ type: 'text_input', text: '光合作用是植物利用光能把二氧化碳和水变成有机物并且放出氧气的过程。' });
+    await until('a coaching call', () => n() > before);
+    c.ws.close();
+  }],
   ['a typed lesson is summarised for a fresh session, like a spoken one', async () => {
     const { c } = await lesson();
     for (let i = 0; i < 10; i++) c.send({ type: 'text_input', text: `TYPEDLINE${i} about cells` });

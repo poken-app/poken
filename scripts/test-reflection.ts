@@ -5,6 +5,8 @@
 //  so any placeholder value in .env is enough to run these.)
 import assert from 'node:assert/strict';
 import { buildReflectionSchema, coerceReflection, generateReflection, parseLearnIndex, LEARN_INDEX_MAX_ENTRIES, OPEN_QUESTION_REASONS } from '../api/server.js';
+// api/server.ts logs uncaught errors and carries on; here a failed assertion has to fail the run.
+process.removeAllListeners('uncaughtException').removeAllListeners('unhandledRejection');
 
 const ids = ['n-light', 'n-calvin', 'n-atp'];
 const topic = 'Photosynthesis';
@@ -237,3 +239,8 @@ for (const [status, expected] of [[503, 2], [429, 2], [400, 1]]) {
 }
 
 console.log('test-reflection: all assertions passed');
+
+for (const [asked, saved] of [['Why is **pH 7** neutral?', 'Why is pH 7 neutral?'], ['* Why does ice float?', 'Why does ice float?'], ['Is 2 ** 3 ** 2 = 512?', 'Is 2 ** 3 ** 2 = 512?'], ['Why is 3*4 the same as 4*3?', 'Why is 3*4 the same as 4*3?'], ['What does x**2 or int *p mean?', 'What does x**2 or int *p mean?'], ['Is that actually*cells*? **Why?**', 'Is that actually cells? Why?']]) {
+  assert.equal(coerceReflection({ summary: 's', openQuestions: [{ question: asked, reason: 'skipped' }] }, [], 't').openQuestions[0].question, saved);
+}
+console.log('test-reflection: maths questions kept');

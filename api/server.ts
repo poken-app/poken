@@ -202,11 +202,16 @@ const toSimplified = Converter({ from: 'tw', to: 'cn' });
  *  - the word break arrives as a leading space on the chunk, which enforceTranscriptLanguage trims;
  *  - Chinese comes back spaced out ("光 合 作 用"), which is not how the script is written.
  */
+const CJK = String.raw`\p{Script=Han}\u3000-\u303f\uff00-\uff65`;
+// Chinese only: matched on any punctuation, these joined English words ("is-5", 'called"mitosis"').
+const CJK_GAP = new RegExp(String.raw`(?<=[${CJK}])\s+(?=[${CJK}\p{P}])|(?<=\p{P})\s+(?=[${CJK}])`, 'gu');
+const NO_SPACE_BEFORE = new RegExp(String.raw`^(?:[${CJK},.;:!?%)\]}،؟।]|['’](?=\p{L}))`, 'u');
+
 export function transcriptChunk(raw: string, language: string): string {
   const body = enforceTranscriptLanguage(raw, language)
-    .replace(/(?<=[\p{Script=Han}\p{P}])\s+(?=[\p{Script=Han}\p{P}])/gu, '');
+    .replace(CJK_GAP, '');
   if (!body) return '';
-  return /^\s/.test(raw) && !/^[\p{Script=Han}\p{P}]/u.test(body) ? ' ' + body : body;
+  return /^\s/.test(raw) && !NO_SPACE_BEFORE.test(body) ? ' ' + body : body;
 }
 
 // A guess by shape. It loses lower-case units and names of three letters or more (mol is listed)
@@ -616,7 +621,9 @@ const reflectionFailed = (topic: string) =>
 function cleanQuestionText(raw: string): string {
   return raw
     // A space, not nothing: the asterisks are often the only word boundary ("actually*cells*").
-    .replace(/\*+/g, ' ')
+    .replace(/\*{1,3}(?=\p{L})([^*]*(?!\*)[\p{L}\p{P}])\*{1,3}(?![A-Za-z0-9*])/gu, ' $1 ') // only around words: 3*4 and x**2 stay
+    .replace(/(?<![\p{L}\p{N}*])\*\*(?=[^\s*])([^*]*[^\s*])\*\*(?![\p{L}\p{N}*])/gu, '$1') // **pH 7**
+    .replace(/(?<=\p{L})\*+(?=[?.!,;:]|$)|^\s*\*+(?:\s+|$)/gu, '') // a stray one, or nothing but asterisks
     .replace(/\s+/g, ' ')
     .replace(/\s+([,.;:!?])/g, '$1')
     .trim()
@@ -1555,7 +1562,7 @@ function buildServer(): http.Server {
     function maybeCoach(text: string, media?: MediaFlags) {
       const now = Date.now();
       if (now <= coachingCooldown) return;
-      if (text.split(/\s+/).length < 12) return;   // too short to coach — and must not consume the cooldown
+      if ((text.match(/\p{Script=Han}|[^\s\p{Script=Han}]+/gu)?.length ?? 0) < 12) return; // Chinese has no spaces   // too short to coach — and must not consume the cooldown
       coachingCooldown = now + COACHING_COOLDOWN_MS;
       generateCoachingTip(ai, topic, text, media ?? mediaState).then(tip => {
         if (tip) sendJson({ type: 'coaching_tip', tip });

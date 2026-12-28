@@ -4,6 +4,8 @@
 //  so any placeholder value in .env is enough to run these.)
 import assert from 'node:assert/strict';
 import { detectLanguageSwitchRequest, dominantScript, cleanupLooksBroken, joinChunk, enforceTranscriptLanguage, transcriptChunk, silencePcmBase64 } from '../api/server.js';
+// api/server.ts logs uncaught errors and carries on; here a failed assertion has to fail the run.
+process.removeAllListeners('uncaughtException').removeAllListeners('unhandledRejection');
 
 // explicit requests, including Gemini's fragmented ASR and CJK phrasing
 assert.equal(detectLanguageSwitchRequest('Can we switch to Chinese now?'), 'Simplified Chinese');
@@ -120,3 +122,15 @@ console.log('language + cleanup checks OK');
   if (/\p{Script=Greek}/u.test(f('the cell καλημέρα και', 'English'))) throw new Error('Greek words kept');
   console.log('symbol checks OK');
 }
+
+// A space before a quote, bracket or minus sign is a word break in every language but Chinese.
+for (const [chunks, want] of [
+  [['The answer is', ' -5.'], 'The answer is -5.'],
+  [['It is called', ' "mitosis",', ' (a unit).'], 'It is called "mitosis", (a unit).'],
+  [['So, "mitosis"', ' .'], 'So, "mitosis".'],
+] as const) {
+  const got = chunks.map(c => transcriptChunk(c, 'English')).join('');
+  if (got !== want) throw new Error('glued transcript: ' + got);
+}
+if (transcriptChunk('他说 ， 很重要', 'Simplified Chinese') !== '他说，很重要') throw new Error('Chinese spacing');
+console.log('transcript spacing checks OK');
