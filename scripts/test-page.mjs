@@ -223,6 +223,17 @@ const checks = {
     await made.find(e => /q-x/.test(e.className)).fire('click'); await wait(10);
     assert.match(said, /close that question/);
   },
+  'a question closed without an answer coming back is not said to be open': async () => {
+    const b = browser(), c = b.ctx, made = []; let said = '', closed = false;
+    const make = c.document.createElement; c.document.createElement = t => { const e = make(t); made.push(e); return e; };
+    b.el('questionsList').prepend = e => { said = e.textContent; };
+    c.pokenAuth = { onAuthChange: cb => { c.auth = cb; } };
+    c.pokenStore = { listOpenQuestions: async () => (closed ? [] : [{ id: 'q1', topicTitle: 'Cells', question: 'Why?' }]), closeOpenQuestion: async () => !(closed = true) };
+    b.load('open-questions.js'); c.auth({ id: 'u' });
+    await b.el('openQuestionsLink').fire('click'); await wait(5);
+    await made.find(e => /q-x/.test(e.className)).fire('click'); await wait(10);
+    assert.equal(said, '');
+  },
   'Learn: a topic deleted elsewhere is not blamed on the connection': async () => {
     const b = browser(), c = b.ctx, made = [];
     const make = c.document.createElement; c.document.createElement = t => { const e = make(t); made.push(e); return e; };

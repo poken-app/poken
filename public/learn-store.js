@@ -96,7 +96,8 @@
       // The paths go with the topic's rows, so read them first; remove the files only once it is gone.
       const paths = await topicDiagramPaths(ctx, id);
       const { error } = await ctx.sb.from("learn_topics").delete().eq("id", id);
-      if (error) throw error;
+      // An answer that never came does not mean it was not done: ask before saying it wasn't.
+      if (error && !(await topicGone(id, ctx.userId))) throw error;
       await removeDiagrams(ctx, id, paths);
       return true;
     } catch (err) {

@@ -149,6 +149,8 @@
     if (s && !(await s.closeOpenQuestion(q.id))) {   // it is still open: show it again, and say why it is back
       dismissed.delete(q.id);
       await load();
+      // Closed all the same when only the answer was lost: the list just read does not have it.
+      if (!unread && !rows.some(r => r.id === q.id)) return;
       listEl.prepend(el("div", "q-empty", "Couldn't close that question. Check your connection and try again."));
     }
   }

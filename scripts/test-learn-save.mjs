@@ -216,6 +216,12 @@ const checks = {
     const block = p.el('learnTree').children[0].children.find(c => c.className === 'learn-block');
     assert.equal(block.dir, 'auto');
   },
+  'a delete that was done but never answered is not called failed': async () => {
+    const { d, p } = await signedIn(); await p.learn('Vaccines'); const { id } = d.t.learn_topics[0];
+    d.net.delay = (t, o) => (t === 'learn_topics' && o === 'delete' ? (d.t.learn_topics.length = 0) : 0);
+    d.net.fail = (t, o) => t === 'learn_topics' && o === 'delete';
+    assert.equal(await p.ctx.pokenStore.deleteTopic(id), true);
+  },
   'a topic delete that fails keeps its pictures, one that works removes them': async () => {
     const { d, p } = await signedIn(); await p.learn('Vaccines'); const { id } = d.t.learn_topics[0];
     d.t.learn_nodes[0].image_path = 'A/x.png'; d.images.set('A/x.png', 1); once(d, 'learn_topics', 'delete');
