@@ -1208,7 +1208,7 @@ function buildServer(): http.Server {
     let studentTranscriptBuf = '';
     // The teacher has said something the student has not finished answering; a swap now would lose the answer.
     let replyOwed = false;
-    let interrupted = false; // the turnComplete after it ends the reply that was cut off, not the one owed
+    let interrupted = false; // the next turnComplete ends the reply before, not the one owed
     const midExchange = () => teacherSpeaking || speechEndSettleTimer || teacherTranscriptBuf || replyOwed || studentTranscriptBuf;
     let sent = 0, arrived = 0; // characters: each ping carries `sent`, and its pong brings it back
 
@@ -1682,6 +1682,7 @@ function buildServer(): http.Server {
 
     function onTextInput(userText: string) {
       replyOwed = true;
+      if (studentTranscriptBuf) interrupted = true; // the next turnComplete is still the last reply's
       markTeacherSpoken('text input');
       const requested = detectLanguageSwitchRequest(userText);
       if (requested) switchLanguage(requested, 'request');

@@ -781,6 +781,22 @@ const checks: [string, () => Promise<void>][] = [
     assert.deepEqual(c.of('transcript').map((m: any) => m.text), ['half a', ' sentence']);
     c.ws.terminate();
   }],
+  ['a line typed as the last reply ends is answered before a goAway swap', async () => {
+    const { c, gem } = await lesson(), n = live.length;
+    const say = (serverContent: object) => gem.socket.send(JSON.stringify({ serverContent }));
+    await until('the greeting', () => gem.got.some(m => m.realtimeInput?.text));
+    say({ outputTranscription: { text: 'the last reply' } });
+    await until('the words', () => c.of('transcript').length);
+    c.send({ type: 'text_input', text: 'LATELINE' });
+    await until('the line', () => gem.got.some(m => m.realtimeInput?.text === 'LATELINE'));
+    gem.socket.send(JSON.stringify({ goAway: { timeLeft: '50s' } }));
+    say({ turnComplete: true }); // the last reply's, already on its way
+    await wait(500); // a new Gemini session takes 150 ms here
+    assert.equal(live.length, n, 'swapped before the typed line was answered');
+    say({ turnComplete: true });
+    await until('the new session', () => live[n]?.got.length);
+    c.ws.terminate();
+  }],
   ['a replaced Gemini session cannot add to the next reply', async () => {
     const { c, gem } = await lesson(), n = live.length;
     const say = (s: typeof gem, serverContent: object) => s.socket.send(JSON.stringify({ serverContent }));
