@@ -223,6 +223,15 @@ const checks = {
       await p.learn('Vaccines'); release(); await opening; await wait();
       assert.equal(p.el('learnTopic').value, 'Vaccines');
     }
+    // Leaving Learn while it loads counts too.
+    const { d, p } = await signedIn(); d.t.learn_topics.push({ id: 'saved', user_id: 'A', title: 'Old', language: 'English' });
+    await p.el('learnTopicsBtn').click(); await wait();
+    let release; const load = p.ctx.pokenStore.loadTree;
+    p.ctx.pokenStore.loadTree = async id => { await new Promise(r => (release = r)); return load(id); };
+    const opening = p.el('learnTopics').children.at(-1).children[0].click(); await wait();
+    await p.el('learnBackBtn').click(); release(); await opening; await wait();
+    assert.equal(p.el('learn-screen').style.display, 'none');
+    assert.notEqual(p.el('learnTopic').value, 'Old');
   },
   'work that will not save is not dropped without asking': async () => {
     for (const leave of [p => p.learn('Other'), p => p.el('learnTopicsBtn').click(), p => p.ctx.pokenLearnFromQuestion({ topicId: 'saved', question: 'why?' })]) {

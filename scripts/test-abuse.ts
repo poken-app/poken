@@ -493,6 +493,39 @@ const checks: [string, () => Promise<void>][] = [
     await until('the new session', () => live[n]?.got.length);
     c.ws.terminate();
   }],
+  ['a goAway waits for a spoken question or a reply under way, but not for ever', async () => {
+    const { c, gem } = await lesson(), n = live.length;
+    const fromGemini = (m: object) => gem.socket.send(JSON.stringify(m));
+    const goAway = () => fromGemini({ goAway: { timeLeft: '50s' } });
+    await until('the greeting', () => gem.got.some(m => m.realtimeInput?.text));
+    fromGemini({ serverContent: { outputTranscription: { text: 'Hi ' } } });
+    goAway();
+    await wait(400);
+    assert.equal(live.length, n, 'swapped in the middle of a reply');
+    fromGemini({ serverContent: { turnComplete: true } });
+    await until('the swap after the reply', () => live[n]?.got.length);
+    const next = live[n], say = (m: object) => next.socket.send(JSON.stringify(m));
+    await wait(1700); // past the blackout of the new session
+    c.send({ type: 'speech_start' });
+    say({ serverContent: { inputTranscription: { text: 'why do cells divide' } } });
+    await wait(100);
+    c.send({ type: 'speech_end' });
+    await wait(1400);
+    say({ goAway: { timeLeft: '50s' } });
+    await wait(400);
+    assert.equal(live.length, n + 1, 'swapped before the spoken question was answered');
+    await until('the swap when no reply comes', () => live[n + 1]?.got.length, 9_000);
+    // Once a reply is complete nothing is owed: the next goAway swaps at once.
+    const last = live[n + 1];
+    await wait(600);
+    c.send({ type: 'text_input', text: 'PAIDLINE' });
+    await until('the line', () => last.got.some(m => m.realtimeInput?.text === 'PAIDLINE'));
+    last.socket.send(JSON.stringify({ serverContent: { turnComplete: true } }));
+    await wait(100);
+    last.socket.send(JSON.stringify({ goAway: { timeLeft: '50s' } }));
+    await until('the swap with nothing owed', () => live[n + 2]?.got.length, 2_000);
+    c.ws.terminate();
+  }],
   ['a screenshot dropped during a Gemini swap is not announced', async () => {
     const { c, gem } = await lesson(), n = live.length;
     gem.socket.send(JSON.stringify({ goAway: { timeLeft: '10s' } }));
