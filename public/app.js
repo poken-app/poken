@@ -1022,8 +1022,8 @@ function addTranscriptEntry(speaker, type) {
 
 // A typed line is shown as soon as it leaves the box; the server says when it did not take one.
 function markNotSent(text) {
-  const line = Array.from(transcriptBody.children).reverse().find(e => e.children[0].textContent === "You (typed)" && e.children[1].textContent === text);
-  if (line) line.children[0].textContent = "You (typed, not sent)";
+  const line = Array.from(transcriptBody.children).reverse().find(e => e.typed === text);   // not by what is on screen: the browser's translator rewrites it
+  if (line) { line.children[0].textContent = "You (typed, not sent)"; line.typed = null; }
 }
 
 function rememberTranscriptContext(speaker, text) {
@@ -3513,6 +3513,7 @@ function sendChatMessage() {
   const entry = addTranscriptEntry("You (typed)", "teacher");
   entry.rawText = text;
   entry.textEl.textContent = text;
+  entry.el.typed = text;
   followTranscript = true;
   transcriptBody.scrollTop = transcriptBody.scrollHeight;
   rememberTranscriptContext(entry.speaker, text);

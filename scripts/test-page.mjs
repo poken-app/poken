@@ -1434,8 +1434,9 @@ const checks = {
     const p = await lesson(), body = p.el('transcriptBody');
     body.children.length = 0;
     for (const t of ['one', 'two', 'two']) { p.el('chatInput').value = t; p.run('sendChatMessage()'); }
+    for (const line of body.children) for (const c of line.children) c.textContent = `«${c.textContent}»`;   // the browser's translator
     p.run(`ws.onmessage({ data: ${JSON.stringify(JSON.stringify({ type: 'notice', message: 'That message was not sent.', refused: 'two' }))} })`); await wait(20);
-    assert.deepEqual(body.children.slice(0, 3).map(e => e.children[0].textContent), ['You (typed)', 'You (typed)', 'You (typed, not sent)']);
+    assert.deepEqual(body.children.slice(0, 3).map(e => e.children[0].textContent), ['«You (typed)»', '«You (typed)»', 'You (typed, not sent)']);
     p.run('disconnect(true)');
     assert.equal(fs.readFileSync(new URL('../api/server.ts', import.meta.url), 'utf8').match(/was not sent\.[^\n]*refused: clip\((parsed|msg)\.text/g).length, 2);
   },
