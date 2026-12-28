@@ -169,6 +169,27 @@ const checks = {
     assert.equal(p.run('vadInSpeech'), false);
     p.run('disconnect(true)');
   },
+  'closing the tab in mid-lesson asks first, and only then': async () => {
+    const on = {}; const b = browser({ addEventListener: (t, f) => { on[t] = f; } }); b.load('app.js');
+    const asks = () => { let asked = false; on.beforeunload({ preventDefault: () => { asked = true; } }); return asked; };
+    assert.equal(asks(), false);
+    b.run('showSession("x"); resumeToken = {}');
+    assert.equal(asks(), true);
+    b.run('sessionScreen.style.display = "none"');
+    assert.equal(asks(), false);
+  },
+  'in a narrow window the side panels give way, not the board': () => {
+    const css = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+    for (const p of ['transcript', 'coaching']) assert.doesNotMatch(css.match(new RegExp(`\\.${p}-panel \\{[^}]*\\}`))[0], /flex-shrink: 0/);
+    assert.match(css, /\.session-center-wrap \{[^}]*min-width: min\(300px, 45%\)/);
+  },
+  'sending a typed line leaves the cursor in the box': async () => {
+    const p = await lesson(); let focused = 0;
+    p.el('chatInput').focus = () => focused++;
+    p.el('chatInput').value = 'hello'; p.run('sendChatMessage()');
+    assert.equal(focused, 1);
+    p.run('disconnect(true)');
+  },
   'muting right after a sentence still finishes the turn': async () => {
     const p = await lesson();
     p.run('beginTeacherTurn(); wsSend(new Int16Array(2048).buffer)');

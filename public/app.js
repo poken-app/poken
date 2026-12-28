@@ -255,6 +255,13 @@ async function openMedia(request, generation = mediaGeneration) {
   throw new LeftScreen("left the screen");
 }
 
+// Closing the tab or the browser's Back ends the lesson and Resume with it. Only the browser's own "Leave site?" can ask.
+window.addEventListener("beforeunload", e => {
+  if (!resumeToken || (sessionScreen.style.display !== "flex" && !awaitingReflection)) return;
+  e.preventDefault();
+  e.returnValue = "";
+});
+
 function storeSessionForResume() {
   if (!resumeToken) return;
   try {
@@ -3504,6 +3511,7 @@ function sendChatMessage() {
   transcriptBody.scrollTop = transcriptBody.scrollHeight;
   rememberTranscriptContext(entry.speaker, text);
   chatInput.value = "";
+  chatInput.focus(); // after a click on Send, typing must land here, not on the M (mute) shortcut
   setOrbState("thinking");
 }
 
