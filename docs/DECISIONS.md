@@ -16,6 +16,8 @@ Append decisions here as they are made (date, decision, why).
 - 2026-12-27: **No lesson passes yet.** A guest could get one, so a bot could too. Add them with sign-in or a bot check.
 - 2026-12-28: **A Learn topic and its uploaded file never move to another account.** When someone else signs in on the
   same tab, unsaved work of the person before is dropped: losing it is better than showing it to a classmate.
+  For the same reason a sign-out clears the setup screen (topic, notes, files, "Resume last session"), so shared
+  computers are safe and someone signed out by mistake types their notes again.
 - 2026-12-28: **Back and the logo ask before leaving a lesson that was taught.** They still skip the reflection on
   purpose; the question only stops a stray tap from throwing the lesson away.
 - 2026-12-28: **A YouTube, Drive, Slides or Sheets link is reported as not opened; a Google document is read as text.**
