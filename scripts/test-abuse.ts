@@ -1150,6 +1150,40 @@ const checks: [string, () => Promise<void>][] = [
     assert.match(c.of('notice').map((m: any) => m.message).join(' '), /couldn't open.*10\.0\.0\.1.*couldn't open.*10\.0\.0\.2/);
     c.ws.close();
   }],
+  ['a line typed after a reply\'s audio began, before its words, still gets its answer', async () => {
+    const { c, gem } = await lesson(), n = live.length;
+    const fromGemini = (m: object) => gem.socket.send(JSON.stringify(m));
+    await until('the greeting', () => gem.got.some(m => m.realtimeInput?.text));
+    fromGemini({ serverContent: { turnComplete: true } });
+    fromGemini({ serverContent: { modelTurn: { parts: [{ inlineData: { data: 'AAAA' } }] } } });
+    await until('the audio', () => c.of('audio').length);
+    c.send({ type: 'text_input', text: 'MIDREPLY' });
+    await until('the line', () => gem.got.some(m => m.realtimeInput?.text === 'MIDREPLY'));
+    fromGemini({ goAway: { timeLeft: '50s' } });
+    fromGemini({ serverContent: { turnComplete: true } }); // the reply before the line
+    await wait(600);
+    assert.equal(live.length, n, 'swapped before the typed line was answered');
+    fromGemini({ serverContent: { turnComplete: true } });
+    await until('the swap', () => live.length > n);
+    c.ws.terminate();
+  }],
+  ['a reply lost with its session does not make the next swap wait', async () => {
+    const { c, gem } = await lesson(), n = live.length;
+    await until('the greeting', () => gem.got.some(m => m.realtimeInput?.text));
+    gem.socket.send(JSON.stringify({ serverContent: { outputTranscription: { text: 'half a' } } }));
+    await until('its words', () => c.of('transcript').length);
+    c.send({ type: 'text_input', text: 'MIDREPLY' });
+    await until('the line', () => gem.got.some(m => m.realtimeInput?.text === 'MIDREPLY'));
+    gem.socket.close(); // Gemini drops the session in the middle of the reply
+    await until('the next session', () => live[n]?.got.some(m => m.realtimeInput?.text), 8_000);
+    await wait(100);
+    const fromNext = (m: object) => live[n].socket.send(JSON.stringify(m));
+    fromNext({ serverContent: { turnComplete: true } });
+    await wait(100);
+    fromNext({ goAway: { timeLeft: '50s' } });
+    await until('a swap at once', () => live.length > n + 1, 3_000);
+    c.ws.terminate();
+  }],
 ];
 
 let failed = 0;

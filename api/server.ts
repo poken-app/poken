@@ -1209,6 +1209,7 @@ function buildServer(): http.Server {
     // The teacher has said something the student has not finished answering; a swap now would lose the answer.
     let replyOwed = false;
     let interrupted = false; // the next turnComplete ends the reply before, not the one owed
+    let replyOpen = false;   // Gemini has begun a reply and not ended it: its audio comes before its first words
     const midExchange = () => teacherSpeaking || speechEndSettleTimer || teacherTranscriptBuf || replyOwed || studentTranscriptBuf;
     let sent = 0, arrived = 0; // characters: each ping carries `sent`, and its pong brings it back
 
@@ -1441,6 +1442,7 @@ function buildServer(): http.Server {
       const old = session;
       session = null; // teacher audio queues in blackoutBuffer until the new session opens
       primed = false;
+      replyOpen = interrupted = false; // the reply before went with its session
       try { old?.close(); } catch (_) {}
       try {
         await startSolo(materialsContext);
@@ -1682,7 +1684,7 @@ function buildServer(): http.Server {
 
     function onTextInput(userText: string) {
       replyOwed = true;
-      if (studentTranscriptBuf) interrupted = true; // the next turnComplete is still the last reply's
+      if (replyOpen) interrupted = true; // the next turnComplete is still the last reply's
       markTeacherSpoken('text input');
       const requested = detectLanguageSwitchRequest(userText);
       if (requested) switchLanguage(requested, 'request');
@@ -1855,6 +1857,7 @@ function buildServer(): http.Server {
                 if (part.inlineData?.data) sendJson({ type: 'audio', base64: part.inlineData.data });
               }
             }
+            if (message.serverContent?.modelTurn || message.serverContent?.outputTranscription) replyOpen = true;
             if (message.serverContent?.interrupted) interrupted = true;
             if (message.serverContent?.turnComplete) {
               sendJson({ type: 'turn_complete' });
@@ -1862,7 +1865,7 @@ function buildServer(): http.Server {
               studentTranscriptBuf = '';
               if (full) onStudentSpeech('Student', full);
               if (!interrupted) replyOwed = false;
-              interrupted = false;
+              replyOpen = interrupted = false;
             }
           },
           onerror: (e: any) => {
