@@ -543,9 +543,43 @@ const checks: [string, () => Promise<void>][] = [
     assert.equal((await extractFromBuffer(doc, '', 'a.docx')).text, 'Cells & DNA\nSecond\tIt’s\n中');
     const deck = await zip({ 'ppt/slides/slide10.xml': '<a:t>ten</a:t>', 'ppt/slides/slide2.xml': '<a:tbl><a:t>two</a:t></a:tbl>', 'ppt/other.xml': '<a:t>no</a:t>' });
     assert.equal((await extractFromBuffer(deck, '', 'a.pptx')).text, 'two\nten');
-    const math = '<m:oMath><m:r><m:t>E=mc</m:t></m:r><m:sSup><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup><m:f><m:num><m:r><m:t>1</m:t></m:r></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f></m:oMath>';
-    assert.equal((await extractFromBuffer(await zip({ 'word/document.xml': `<w:p>${math}</w:p>` }), '', 'a.docx')).text, 'E=mc^21/2');
-    assert.match((await extractFromBuffer(await zip({ 'ppt/slides/slide1.xml': math }), '', 'a.pptx')).text, /E=mc\s*\^\s*2\s*1\s*\/\s*2/);
+    // Office equations: a wrong one is worse than none, so brackets must survive and unknown shapes say so.
+    const r = (t: string) => `<m:r><m:rPr><m:sty m:val="p"/></m:rPr><m:t>${t}</m:t></m:r>`;
+    const el = (name: string, ...kids: string[]) => `<m:${name}>${kids.join('')}</m:${name}>`;
+    const e = (...k: string[]) => el('e', ...k), sup = (b: string, x: string) => el('sSup', e(b), el('sup', x)), frac = (a: string, b: string) => el('f', el('num', a), el('den', b));
+    const paren = (x: string) => el('d', '<m:dPr><m:ctrlPr/></m:dPr>', e(x));
+    const cases: [string, string][] = [
+      [sup(paren(r('a+b')), r('2')), '(a+b)^2'],
+      [frac(r('a+b'), r('c+d')), '(a+b)/(c+d)'],
+      [el('rad', '<m:radPr><m:degHide m:val="1"/></m:radPr>', '<m:deg/>', e(r('x'))) + r('+1'), '√(x)+1'],
+      [el('rad', el('deg', r('3')), e(r('x'))), 'root[3](x)'],
+      [sup(r('x'), r('n+1')), 'x^(n+1)'],
+      [r('E=m') + sup(r('c'), r('2')), 'E=mc^2'],
+      [frac(r('1'), r('2')) + r('x'), '(1/2)x'],
+      [r('y=') + frac(r('1'), frac(r('a'), r('b'))), 'y=1/(a/b)'],
+      [el('sSub', e(r('x')), el('sub', r('i'))) + el('sSub', e(r('x')), el('sub', r('j'))), 'x_i x_j'],
+      [el('sSubSup', e(r('x')), el('sub', r('i')), el('sup', r('2'))), 'x_i^2'],
+      [el('nary', '<m:naryPr><m:chr m:val="∑"/></m:naryPr>', el('sub', r('i=1')), el('sup', r('n')), e(sup(r('i'), r('2')))), '∑_(i=1)^n (i^2)'],
+      [el('func', el('fName', sup(r('sin'), r('2'))), e(r('x'))), 'sin^2(x)'],
+      [el('acc', '<m:accPr><m:chr m:val="\u20d7"/></m:accPr>', e(r('v'))) + el('bar', '<m:barPr><m:pos m:val="top"/></m:barPr>', e(r('z'))), 'vec(v)bar(z)'],
+      [paren(el('m', el('mr', e(r('1')), e(r('0'))), el('mr', e(r('0')), e(r('a&lt;b'))))), '([1, 0; 0, a<b])'],
+      [el('d', '<m:dPr><m:begChr m:val="|"/><m:endChr m:val="|"/></m:dPr>', e(r('x'))), '|x|'],
+      [r('a') + el('eqArr', e(r('b'))), '[equation]'],
+      [sup(el('groupChr', e(r('x'))), r('2')), '[equation]'],
+      ['<m:d>'.repeat(5_000) + r('x') + '</m:d>'.repeat(5_000), '[equation]'],
+      ['<m:r><m:t>x</m:t>', '[equation]'],
+    ];
+    for (const [omml, want] of cases) {
+      const word = await zip({ 'word/document.xml': `<w:p><w:r><w:t xml:space="preserve">So </w:t></w:r><m:oMathPara><m:oMath>${omml}</m:oMath></m:oMathPara></w:p>` });
+      assert.equal((await extractFromBuffer(word, '', 'a.docx')).text, `So ${want}`);
+      const slide = await zip({ 'ppt/slides/slide1.xml': `<a:p><mc:AlternateContent><mc:Choice Requires="a14"><a14:m><m:oMathPara><m:oMath>${omml}</m:oMath></m:oMathPara></a14:m></mc:Choice><mc:Fallback><a:r><a:t>old copy</a:t></a:r></mc:Fallback></mc:AlternateContent></a:p>` });
+      assert.equal((await extractFromBuffer(slide, '', 'a.pptx')).text, want);
+    }
+    const long = await zip({ 'word/document.xml': `<m:oMath><m:${'a'.repeat(200_000)}</m:oMath>` }), started = Date.now();
+    await extractFromBuffer(long, '', 'a.docx');
+    assert.ok(Date.now() - started < 1_000, 'a tag that never ends took too long'); // it once took 9 s, with the server frozen
+    // Hostile sizes finish (the watchdog would end the run otherwise).
+    for (const part of ['<m:oMath>', '<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>', '<mc:Fallback>']) await extractFromBuffer(await zip({ 'word/document.xml': part.repeat(19 * MB / part.length) }), '', 'a.docx');
     const runs = '<a:p><a:r><a:t>Water is H</a:t></a:r><a:r><a:rPr baseline="-25000"/><a:t>2</a:t></a:r><a:r><a:t>O.</a:t></a:r><a:br><a:rPr/></a:br><a:r><a:t>Next</a:t></a:r></a:p><a:p><a:r><a:t>Last</a:t></a:r></a:p>';
     assert.equal((await extractFromBuffer(await zip({ 'ppt/slides/slide1.xml': runs }), '', 'a.pptx')).text, 'Water is H2O.\nNext\nLast');
     assert.equal((await extractFromBuffer(Buffer.from('d0cf11e0a1b11ae1', 'hex'), '', 'locked.docx')).error, 'Locked, damaged or old-format file.');

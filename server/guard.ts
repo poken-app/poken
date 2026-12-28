@@ -191,7 +191,7 @@ export async function fetchPublicText(raw: string, { maxBytes = 2_000_000, timeo
     }
     const body = Buffer.concat(chunks).subarray(0, maxBytes);
     const charset = /charset=["']?([\w-]+)/i.exec(String(res.headers['content-type']))?.[1]
-      || /<meta[^<>]+charset=["']?([\w-]+)/i.exec(body.subarray(0, 4096).toString('latin1'))?.[1];
+      || /<meta[^<>]+charset=["']?(?!utf-16)([\w-]+)/i.exec(body.subarray(0, 4096).toString('latin1'))?.[1]; // a tag we can read is not UTF-16
     return decodeText(body, charset);
   }
   throw new Error('too many redirects');

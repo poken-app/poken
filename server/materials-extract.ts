@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import JSZip from 'jszip';
 import { decodeText } from './guard.js';
+import { mathText } from './office-math.js';
 
 const MAX_FILE_BYTES = 12 * 1024 * 1024;
 const MAX_EXTRACT_CHARS = 120_000;
@@ -110,19 +111,32 @@ const unescapeXml = (s: string) => s.replace(/&(?:lt|gt|quot|apos|amp|#\d{1,7}|#
 
 // `[^<>]*`, not `[^>]*`: the latter is quadratic on a file that repeats an unclosed tag. Matches are
 // taken one at a time and stop at the text limit: 20 MB of "<a:t/>" is millions of them.
-// Office equations are <m:t> runs. Without the signs, E=mc² reads as "E=mc2" and a half as "12".
-const MATH_SIGN: Record<string, string> = { '</m:num>': '/', '<m:sup>': '^', '<m:sub>': '_' };
 // Slides (<a:>) and Word (<w:>) share one shape: runs of text in paragraphs. An app starts a new run at
-// each bold word or subscript, so runs are joined and only a paragraph or a break ends a line.
+// each bold word or subscript, so runs are joined and only a paragraph or a break ends a line. Equations
+// go to mathText whole, and the older copy Office keeps beside newer content is skipped. One pass, no
+// splitting: 19 MB of tags would be millions of array entries.
+const OFFICE = /<(?:a|w|m):t(?:\s[^<>]*)?>([^<]*)<\/(?:a|w|m):t>|<(?:a|w):(tab|br)(?:\s[^<>]*)?\/?>|<\/(?:a|w):p>|<(\/?)(m:oMath|mc:Choice|mc:Fallback)(?:\s[^<>]*)?>/g;
 function officeText(xml: string): string {
   let out = '', midLine = false;
-  for (const m of xml.matchAll(/<(?:a|w|m):t(?:\s[^<>]*)?>([^<]*)<\/(?:a|w|m):t>|<(?:a|w):(tab|br)(?:\s[^<>]*)?\/?>|<\/(?:a|w):p>|(<\/m:num>|<m:su[pb]>)/g)) {
-    if (m[3]) out += MATH_SIGN[m[3]];
-    else if (m[1]) { out += unescapeXml(m[1]); midLine = true; }
-    else if (m[2]) { if (midLine) out += m[2] === 'br' ? '\n' : '\t'; }
-    else if (m[1] === undefined && midLine) { out += '\n'; midLine = false; }
+  let mathFrom = -1, choiceFrom = 0, fallback = false;
+  for (const m of xml.matchAll(OFFICE)) {
+    const [whole, text, gap, close, tag] = m;
+    if (tag === 'mc:Fallback') fallback = !close && out.length > choiceFrom; // only if the newer copy gave something
+    else if (fallback) continue;
+    else if (tag === 'm:oMath') {
+      if (!close) mathFrom = m.index + whole.length;
+      else if (mathFrom >= 0) {
+        const equation = mathText(xml.slice(mathFrom, m.index), unescapeXml);
+        out += equation; midLine ||= !!equation; mathFrom = -1;
+      }
+    } else if (mathFrom >= 0) continue;
+    else if (tag) { if (!close) choiceFrom = out.length; }
+    else if (text) { out += unescapeXml(text); midLine = true; }
+    else if (gap) { if (midLine) out += gap === 'br' ? '\n' : '\t'; }
+    else if (text === undefined && midLine) { out += '\n'; midLine = false; }
     if (out.length > MAX_EXTRACT_CHARS) break;
   }
+  if (mathFrom >= 0) out += '[equation]'; // never closed
   return out.split('\n').map(p => p.trim()).filter(Boolean).join('\n');
 }
 

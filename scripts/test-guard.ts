@@ -23,6 +23,7 @@ for (const u of ['http://127.0.0.1/', 'http://localhost/', 'http://2130706433/',
     if (req.url === '/hop') return void res.writeHead(302, { location: '/page' }).end();
     if (req.url === '/gzip') return void res.writeHead(200, { 'content-type': 'text/html', 'content-encoding': 'gzip' }).end(gzipSync('<p>hi</p>'));
     if (req.url === '/image') return void res.writeHead(200, { 'content-type': 'image/png' }).end('x');
+    if (req.url === '/not16') return void res.writeHead(200, { 'content-type': 'text/html' }).end('<meta charset="utf-16">caf\u00e9');
     if (req.url === '/gbk') return void res.writeHead(200, { 'content-type': 'text/html' }).end(Buffer.concat([Buffer.from('<meta charset="gbk">'), Buffer.from('b9e2', 'hex')]));
     res.writeHead(200, { 'content-type': 'text/html' });
     if (req.url === '/slow') return void res.write('<p>first'); // never ends
@@ -48,6 +49,7 @@ for (const u of ['http://127.0.0.1/', 'http://localhost/', 'http://2130706433/',
     await assert.rejects(at('/loop'), /too many redirects/);
     await assert.rejects(at('/gzip'), /unusable/);
     await assert.rejects(at('/image'), /unusable/);
+    assert.equal(await at('/not16'), '<meta charset="utf-16">caf\u00e9'); // readable, so it cannot be UTF-16
     assert.equal(await at('/gbk'), '<meta charset="gbk">光');
     assert.equal((await at('/huge', { maxBytes: 100_000 })).length, 100_000);
     const t = Date.now();
