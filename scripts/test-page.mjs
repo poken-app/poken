@@ -833,6 +833,7 @@ const checks = {
     for (const id of ['chatInput', 'timeoutStayBtn']) p.el(id).focus = () => at.push(id);
     p.run('document.activeElement = document.getElementById("chatInput"); showTimeoutModal(); hideTimeoutModal();');
     assert.deepEqual(at, ['timeoutStayBtn', 'chatInput']);
+    p.run('disconnect(true)');
   },
   'one failed read of the open questions does not save them twice': async () => {
     const b = browser(), c = b.ctx, saved = []; let auth, reads = 0;
@@ -1040,6 +1041,24 @@ const checks = {
     const rule = sel => html.match(new RegExp('^    \\.' + sel + ' \\{[^}]*\\}', 'm'))[0];
     assert.match(rule('doc-viewer'), /height: min\(520px, calc\(100vh - 180px\)\)/);
     assert.ok(+rule('session-toast').match(/z-index: (\d+)/)[1] > +rule('doc-viewer').match(/z-index: (\d+)/)[1]);
+  },
+  'a teacher rereading the transcript is left there, and one at the end keeps following': async () => {
+    const p = page(port), body = p.el('transcriptBody'), say = () => p.run("appendToEntry(addTranscriptEntry('Student', 'student'), 'why?', {})");
+    Object.assign(body, { scrollHeight: 1000, clientHeight: 400, scrollTop: 100 }); body.fire('scroll');
+    say(); assert.equal(body.scrollTop, 100);
+    body.scrollTop = 600; body.fire('scroll');
+    body.clientHeight = 200;   // the board opens: no scroll, and the end is further away
+    say(); assert.equal(body.scrollTop, 1000);
+  },
+  'a refusal outlives a dropped connection, not its lesson, and a long name wraps': async () => {
+    const p = await lesson();
+    const shown = () => p.run('sessionToast.textContent');
+    p.run("showProblem('budget was refused.'); materialAnalysesInFlight = 1; sessionDocs.push({ name: 'pic.png', url: 'blob:x', reading: true }); resetMaterialAnalyses(true)");
+    assert.match(shown(), /budget was refused\..*pic\.png/);
+    p.run("sessionToast.classList.add('visible'); disconnect(true)");   // the stub keeps classList apart from className
+    assert.equal(p.run("sessionToast.classList.contains('visible')"), false);
+    const css = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8').match(/^    \.session-toast \{[^}]*\}/m)[0];
+    assert.match(css, /overflow-wrap: anywhere/);
   },
 };
 

@@ -958,6 +958,13 @@ function stopPlayback() {
 }
 
 // ── Transcript management ────────────────────────────────────────────────────
+// New lines are followed until the teacher scrolls back to reread. Only a scroll changes that: a panel that
+// shrinks (the board opens) moves the end away too.
+let followTranscript = true;
+transcriptBody.addEventListener("scroll", () => {
+  followTranscript = transcriptBody.scrollHeight - transcriptBody.scrollTop - transcriptBody.clientHeight < 60;
+});
+
 function addTranscriptEntry(speaker, type) {
   const id = ++transcriptEntryId;
   const div = document.createElement("div");
@@ -974,7 +981,7 @@ function addTranscriptEntry(speaker, type) {
   div.appendChild(sp);
   div.appendChild(txt);
   transcriptBody.appendChild(div);
-  transcriptBody.scrollTop = transcriptBody.scrollHeight;
+  if (followTranscript) transcriptBody.scrollTop = transcriptBody.scrollHeight;
 
   return { id, el: div, textEl: txt, rawText: "", speaker, type };
 }
@@ -1004,7 +1011,7 @@ function appendToEntry(entry, chunk, options) {
   entry.final = false;
   entry.textEl.textContent = live ? entry.rawText : "\u2026";
   if (predict && live) scheduleLiveCleanup(entry);
-  transcriptBody.scrollTop = transcriptBody.scrollHeight;
+  if (followTranscript) transcriptBody.scrollTop = transcriptBody.scrollHeight;
 }
 
 function scheduleLiveCleanup(entry) {
@@ -1794,7 +1801,7 @@ let setupFilesDone = 0;
 function resetMaterialAnalyses(lessonGoesOn = false) {
   if (materialAnalysesInFlight === 0) return;
   materialAnalysesInFlight = 0;
-  hideSessionToast();
+  if (Date.now() >= problemUntil) hideSessionToast();   // a refusal still being read stays, and joins the notice below
   if (!lessonGoesOn) return;
   // The connection that was reading these files is gone, so the student never got them.
   const lost = sessionDocs.filter(d => d.reading);
@@ -2381,7 +2388,7 @@ function showSession(topic) {
   setStatus("Connecting\u2026", "");
 
   // Clear transcript & coaching
-  transcriptBody.innerHTML = "";
+  transcriptBody.innerHTML = ""; followTranscript = true;
   coachingBody.innerHTML = COACHING_EMPTY_HTML;
   transcriptEntryId = 0;
   currentTeacherEntry = null;
@@ -2763,6 +2770,7 @@ function enableLessonControls(on) {
 
 function disconnect(keepScreen = false) {
   dropQuestion();
+  hideSessionToast();   // a problem of this lesson is not news in the next
   enableLessonControls(false);
   clearTimeout(setupTimer);
   // A session started from Open Questions carries a seed question that is settled when the
@@ -3376,6 +3384,8 @@ function sendChatMessage() {
   const entry = addTranscriptEntry("You (typed)", "teacher");
   entry.rawText = text;
   entry.textEl.textContent = text;
+  followTranscript = true;
+  transcriptBody.scrollTop = transcriptBody.scrollHeight;
   rememberTranscriptContext(entry.speaker, text);
   chatInput.value = "";
   setOrbState("thinking");
