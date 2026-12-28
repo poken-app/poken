@@ -492,6 +492,13 @@ const checks: [string, () => Promise<void>][] = [
     fileReply = 'fine';
     c.ws.close();
   }],
+  ['one dropped request while a video processes is retried', async () => {
+    const { waitForFileActive } = await import('../server/materials-vision.js');
+    let polls = 0;
+    await waitForFileActive({ files: { get: async () => { if (++polls === 1) throw new TypeError('fetch failed'); return { state: 'ACTIVE' }; } } } as any, 'files/v');
+    assert.equal(polls, 2);
+    await assert.rejects(waitForFileActive({ files: { get: async () => ({ state: 'FAILED' }) } } as any, 'files/v'), /processing failed/);
+  }],
   ['Word and slides are read; a zip bomb is refused', async () => {
     const { extractFromBuffer } = await import('../server/materials-extract.js');
     const zip = (entries: Record<string, string>) => {

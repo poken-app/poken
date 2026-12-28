@@ -181,16 +181,13 @@ export async function waitForFileActive(
   const start = Date.now();
   let lastReport = 0;
   while (Date.now() - start < FILE_TIMEOUT_MS) {
-    try {
-      const file = await ai.files.get({ name: fileName });
-      if (file.state === 'ACTIVE') return;
-      if (file.state === 'FAILED') throw new Error(`File processing failed: ${fileName}`);
-      if (onWaiting && Date.now() - lastReport > 10_000) {
-        onWaiting(Math.round((Date.now() - start) / 1000), file.state);
-        lastReport = Date.now();
-      }
-    } catch (e: any) {
-      if (e.message?.includes('failed')) throw e;
+    // Only the request is retried. Its errors can say "failed" too ("fetch failed"), so the file's own state decides.
+    const file = await ai.files.get({ name: fileName }).catch(() => null);
+    if (file?.state === 'ACTIVE') return;
+    if (file?.state === 'FAILED') throw new Error(`File processing failed: ${fileName}`);
+    if (file && onWaiting && Date.now() - lastReport > 10_000) {
+      onWaiting(Math.round((Date.now() - start) / 1000), file.state);
+      lastReport = Date.now();
     }
     await new Promise(r => setTimeout(r, FILE_POLL_INTERVAL_MS));
   }
