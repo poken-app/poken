@@ -121,6 +121,7 @@ function officeText(xml: string): string {
   let mathFrom = -1, mathEnd = -1, choiceFrom = 0, fallback = false;
   for (const m of xml.matchAll(OFFICE)) {
     const [whole, text, gap, close, tag] = m;
+    if ((tag === 'm:oMath' || tag === 'mc:Fallback') && whole.endsWith('/>')) continue; // empty: it never closes
     if (tag === 'mc:Fallback') fallback = !close && out.length > choiceFrom; // only if the newer copy gave something
     else if (fallback) continue;
     else if (tag === 'm:oMath') {

@@ -623,6 +623,11 @@ const checks: [string, () => Promise<void>][] = [
     const long = await zip({ 'word/document.xml': `<m:oMath><m:${'a'.repeat(200_000)}</m:oMath>` }), started = Date.now();
     await extractFromBuffer(long, '', 'a.docx');
     assert.ok(Date.now() - started < 1_000, 'a tag that never ends took too long'); // it once took 9 s, with the server frozen
+    // .NET tools write empty tags with a space. They hold nothing, so they must not hide what follows.
+    for (const empty of ['<m:oMath />', '<mc:Choice Requires="a14"><w:t>B</w:t></mc:Choice><mc:Fallback />']) {
+      const { text } = await extractFromBuffer(await zip({ 'word/document.xml': `<w:p><w:t>A</w:t>${empty}<w:t>C</w:t></w:p>` }), '', 'a.docx');
+      assert.ok(/^AB?C$/.test(text), `${empty} gave ${text}`);
+    }
     // Hostile sizes finish (the watchdog would end the run otherwise).
     for (const part of ['<m:oMath>', '<m:oMath><m:r><m:t>x</m:t></m:r></m:oMath>', '<mc:Fallback>']) await extractFromBuffer(await zip({ 'word/document.xml': part.repeat(19 * MB / part.length) }), '', 'a.docx');
     const runs = '<a:p><a:r><a:t>Water is H</a:t></a:r><a:r><a:rPr baseline="-25000"/><a:t>2</a:t></a:r><a:r><a:t>O.</a:t></a:r><a:br><a:rPr/></a:br><a:r><a:t>Next</a:t></a:r></a:p><a:p><a:r><a:t>Last</a:t></a:r></a:p>';
