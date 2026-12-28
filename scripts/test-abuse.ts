@@ -1139,6 +1139,8 @@ const checks: [string, () => Promise<void>][] = [
     assert.match(page.headers.get('content-security-policy-report-only')!, /object-src 'none'/);
     assert.match(page.headers.get('permissions-policy')!, /microphone=\(self\)/);
     assert.equal((await fetch(H + '/vendor/ort/ort.wasm.min.js')).status, 200);
+    // Uncompressed, the buttons showed for seconds on a slow line before anything answered them.
+    assert.equal((await fetch(H + '/app.js', { headers: { 'accept-encoding': 'gzip' } })).headers.get('content-encoding'), 'gzip');
     for (const p of ['/vendor/ort/ort.min.js', '/vendor/ort/ort%2Emin%2Ejs', '/vendor/ort/ort%252Emin.js', '/vendor/ort/a/b', '/%2e%2e/package.json', '/%252e%252e/package.json', '/..%2fpackage.json', '/..%5cpackage.json'])
       assert.equal((await fetch(H + p)).status, 404, p);
   }],

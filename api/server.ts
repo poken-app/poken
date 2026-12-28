@@ -1036,7 +1036,7 @@ function buildServer(): http.Server {
   // The voice detector is 6 MB and changes rarely. app.js and the rest stay uncached, so a deploy shows at once.
   app.use('/vendor/*', async (c, next) => { await next(); if (c.res.ok) c.header('Cache-Control', 'public, max-age=86400'); });
   app.use('/vendor/ort/*', async (c, next) => (ORT_FILES.has(c.req.path.slice('/vendor/ort/'.length)) ? next() : c.notFound()));
-  app.use('/vendor/ort/*', compress()); // the 15 MB .wasm gzips to under 4 MB
+  app.use('/*', compress()); // the page's scripts shrink to a quarter, the 15 MB .wasm to under 4 MB
   app.use('/vendor/ort/*', serveStatic({
     root: './node_modules/onnxruntime-web/dist',
     rewriteRequestPath: (p) => p.replace(/^\/vendor\/ort/, ''),

@@ -1052,6 +1052,14 @@ const checks = {
     learnAuth({ id: 'b' });
     assert.equal(l.el('learnFollowupInput').value, '');
   },
+  'a lesson begun signed out is not stored again once its owner signed in and out': async () => {
+    let auth;
+    const b = browser({ pokenAuth: { onAuthChange: cb => { auth = cb; } }, addEventListener: (t, f) => { if (t === 'DOMContentLoaded') f(); } });
+    b.load('app.js');
+    auth(null); auth({ id: 'a' }); auth(null);
+    b.run('resumeToken = { v: 1 }; storeSessionForResume()');
+    assert.equal(b.run('sessionStorage.getItem(STORED_SESSION_KEY)'), null);
+  },
   'another account stops the running explanation, and a question waits for it': async () => {
     let auth, finish, signal, loaded = 0;
     const b = browser(), c = b.ctx;

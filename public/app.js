@@ -2724,6 +2724,7 @@ window.addEventListener("DOMContentLoaded", () => {
   // Signing out, or changing accounts, leaves nothing of that person's on the setup screen for the next.
   window.pokenAuth?.onAuthChange((user) => {
     const before = accountId;
+    lessonAccount ||= user?.id; // a lesson begun signed out becomes that of whoever signs in during it
     accountId = user?.id;
     if (!before || before === accountId) return;
     customTopic.value = materialsEl.value = "";
