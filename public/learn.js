@@ -164,6 +164,7 @@
   function parseInline(raw) {
     const flat = raw
       .replace(/`([^`\n]*)`/g, (_, code) => mask(code))
+      .replace(/\\\*/g, "\uE000")   // \* is a star
       // [label](url) → label. handlers[i](event) is a call: glued to a name, and the target is no address.
       .replace(/\[([^\]\n]*)\]\(([^)\n]*)\)/g, (m, label, to, at, all) =>
         /\w$/.test(all.slice(0, at)) && !/[.\/:#]/.test(to) ? mask(m) : label)
@@ -171,16 +172,17 @@
       .replace(/((?:^|[^A-Za-z*])[A-Za-z]|[\d)\]])\*\*(?=\d+(?![\d*]))/g, (_, a) => `${a}\uE000\uE000`)
       .replace(/\d\*(?=\d)|\d \*(?= \d)/g, (m) => m.slice(0, -1) + "\uE000")
       .replace(EMOJI, "")
-      .replace(/^[\s\S]*$/, (line) => line.replace(SIGNS, "") ? line : "");
+      .replace(/^[\s\S]*$/, (line) => line.replace(SIGNS, "") && !/^\s*\*(?:\s+\*)+\s*$/.test(line) ? line : "");   // * * * too
     let text = "";
     const bold = [], italic = [];
     // Longest delimiter first: *** is both, ** bold, * italic. Underscores are deliberately not
     // emphasis — prose rarely means them that way and snake_case identifiers would be mangled.
-    const re = /\*\*\*([^*\n]+?)\*\*\*|\*\*([^*\n]+?)\*\*|\*([^*\n]+?)\*/g;
+    // A star with a space inside it, or between two letters, is multiplication or *args, not emphasis.
+    const re = /\*\*\*([^*\s](?:[^*\n]*?[^*\s])?)\*\*\*|\*\*([^*\s](?:[^*\n]*?[^*\s])?)\*\*|(^|[^A-Za-z0-9_)\]*])\*([^*\s](?:[^*\n]*?[^*\s])?)\*(?![A-Za-z0-9_])/g;
     let last = 0, m;
     while ((m = re.exec(flat))) {
-      text += flat.slice(last, m.index);
-      const body = m[1] ?? m[2] ?? m[3];
+      text += flat.slice(last, m.index) + (m[3] ?? "");
+      const body = m[1] ?? m[2] ?? m[4];
       const range = [text.length, text.length + body.length];
       if (m[1] != null) { bold.push(range); italic.push(range); }
       else if (m[2] != null) bold.push(range);
@@ -193,14 +195,13 @@
     // a position map rather than re-parsing.
     const keep = [];
     let cursor = 0;
-    const whole = text.trim();
     for (const c of text.matchAll(/\s?\[\d+(?:\s*,\s*\d+)*\](?:\s?\[\d+(?:\s*,\s*\d+)*\])*/g)) {
-      // nums[2] is an index, [1, 5] an interval and [3, 1, 2] a list, and losing one makes the sentence wrong;
-      // a citation left in is only untidy. So a marker goes when it is all there is or follows a full stop, and
-      // otherwise only a single number that is not joined to a word. A source is never numbered 0.
-      const before = text[c.index - 1] || "", afterStop = /[.!?。！？]/.test(before);
-      const joined = c[0][0] === "[" && /[\w)\]}'"]/.test(before);
-      if (c[0].trim() !== whole && (/[\[,]\s*0\s*[,\]]/.test(c[0]) || joined || (!afterStop && c[0].includes(",")))) continue;
+      // nums[2] is an index, [1, 5] an interval, [3, 1, 2] a list and [3] an answer, and losing one makes the
+      // sentence wrong; a citation left in is only untidy. So only what can hardly be anything else goes: a marker
+      // stuck to a full stop, or single numbers that end the text after one.
+      const listed = c[0].includes(","), stop = /[.!?。！？]/.test(text[c.index - 1] || "");
+      const last = c.index + c[0].length === text.trimEnd().length;
+      if (!stop || (c[0][0] !== "[" && (!last || listed))) continue;
       keep.push([cursor, c.index]); cursor = c.index + c[0].length;
     }
     keep.push([cursor, text.length]);

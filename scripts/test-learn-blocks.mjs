@@ -111,13 +111,16 @@ assert.equal(blocksOf('| a | b |\n|---|---|\n| 1 | 2 |')[0].kind, 'table');
 {
   const read = (t) => blocksOf(t).map(b => b.text ?? (b.items || []).map(i => i.text).join('|')).join('/');
   for (const t of ['3 * 4 * 5 = 60', 'x**2 + y**2', 'Call handlers[i](event) now.', 'arr[0] and x[1] = 5.', 'lies in [0, 1].',
-    'The first is arr[0], the next arr[1] in Python, and nums[2].', 'Then grid[1][2] is a cell.', 'On the interval [1, 5] it grows.', '[3, 1, 2] is not sorted.', '在区间[1, 5]上'])
+    'The first is arr[0], the next arr[1] in Python, and nums[2].', 'Then grid[1][2] is a cell.', 'On the interval [1, 5] it grows.', '[3, 1, 2] is not sorted.', '[3, 1, 2]', '[4]', '在区间[1, 5]上',
+    'The answer is [3].', 'θ[1] and θ[2]', 'Take a list. [1, 2] is sorted.', 'Calvin [1] and later.',
+    'f(x) = 2 * x * y', 'Here a*b*c = 6.', 'def f(*args, **kwargs):', 'So 2*(x+1)*3 grows.', 'SELECT * FROM t WHERE a * b > 3'])
     assert.equal(read(t), t);
   assert.equal(read('Use `*args` and `**kwargs`, then `a[1]`.'), 'Use *args and **kwargs, then a[1].');
   for (const [t, want] of [['**A**denosine **T**ri**P**hosphate', 'Adenosine TriPhosphate'], ['de**oxy**ribo**nucleic** acid', 'deoxyribonucleic acid'], ['H**2**O', 'H2O'],
-    ['Calvin [1] and later.', 'Calvin and later.'], ['It is known. [2, 3] Later', 'It is known. Later'], ['It is known.[1]', 'It is known.'], ['result holds [1][2].', 'result holds.'], ['叶绿体进行光合作用[1]。', '叶绿体进行光合作用。'],
+    ['an *important* idea', 'an important idea'], ['这是*重点*内容', '这是重点内容'], ['*one* *two* (*three*)', 'one two (three)'], ['***all*** of it', 'all of it'], ['\\*not so\\*', '*not so*'],
+    ['It is known.[2, 3] Later', 'It is known. Later'], ['It is known. [1]', 'It is known.'], ['It holds.[1][2] So', 'It holds. So'], ['叶绿体进行光合作用。[1]', '叶绿体进行光合作用。'],
     ['[the guide](www.example.com/g) [me](mailto:a@b.c) [n](notes.html)', 'the guide me n']]) assert.equal(read(t), want, t);
-  for (const t of ['* * *', '[1]', '[1, 2] [3]']) assert.equal(blocksOf(`Above.\n\n${t}\n\nBelow.`).length, 2, t);
+  for (const t of ['* * *']) assert.equal(blocksOf(`Above.\n\n${t}\n\nBelow.`).length, 2, t);
 }
 
 // Only emoji are stripped, a skin tone takes its hand with it, and a line of signs is still no block.
