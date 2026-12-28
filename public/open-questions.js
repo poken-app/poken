@@ -65,22 +65,25 @@
   let loads = 0;
   let more = false;   // the database holds older ones than the list asks for
   const dismissed = new Set();   // a list asked for before the × landed still holds them
+  let unread = false;   // the last load failed
   async function load() {
     const s = store(), run = ++loads;
-    if (!s || !user) { rows = []; render(); return; }
+    if (!s || !user) { rows = []; unread = false; render(); return; }
     const list = await s.listOpenQuestions();
     if (run !== loads) return;   // loaded again since, maybe for another account
     rows = (list || []).filter(r => !dismissed.has(r.id)).slice(0, 200);
     more = list?.length > 200;
+    unread = !list;
     render();
-    if (!list) listEl.replaceChildren(el("div", "q-empty", "Couldn't load your questions. Check your connection and try again."));
   }
 
   function render() {
     listEl.replaceChildren();
+    if (user && window.pokenQuestionsPending === user.id) listEl.append(el("div", "q-empty", "Questions from your last lesson are not saved yet. Keep this tab open and look again in a minute."));
     if (user && window.pokenQuestionsLost === user.id) listEl.append(el("div", "q-empty", "Questions from a recent lesson couldn't be saved, so they are not here."));
     if (!rows.length) {
-      listEl.append(el("div", "q-empty", "Nothing open. Teach something and see what your students ask."));
+      listEl.append(el("div", "q-empty", unread ? "Couldn't load your questions. Check your connection and try again."
+        : "Nothing open. Teach something and see what your students ask."));
       return;
     }
     for (const [topicTitle, items] of groupByTopic(rows)) {
@@ -143,7 +146,11 @@
     rows = rows.filter(r => r.id !== q.id);   // at once, before the network answers
     render();
     if (at >= 0) { const left = listEl.querySelectorAll(".q-x"); (left[at] || left[at - 1] || backBtn)?.focus(); }   // the keyboard stays put
-    if (s && !(await s.closeOpenQuestion(q.id))) { dismissed.delete(q.id); load(); }   // it is still open: show it again
+    if (s && !(await s.closeOpenQuestion(q.id))) {   // it is still open: show it again, and say why it is back
+      dismissed.delete(q.id);
+      await load();
+      listEl.prepend(el("div", "q-empty", "Couldn't close that question. Check your connection and try again."));
+    }
   }
 
   // Read about it in Learn Mode, at the paragraph most likely to answer it. The question stays open.

@@ -193,6 +193,52 @@ const checks = {
     assert.ok(z('wb-toolbar') > z('orb-pill'));
     assert.match(css, /wb-overlay-active \.coaching-panel \{[^}]*max-width: 40vw/);
   },
+  'open questions still waiting to be saved are not called nothing': async () => {
+    const b = browser(), c = b.ctx; let auth, down = true;
+    const query = { select: () => query, order: () => query, limit: () => query, is: () => query, upsert: async () => (down ? { error: new Error('network') } : {}), then: ok => ok(down ? { error: new Error('network') } : { data: [] }) };
+    c.crypto = { randomUUID: () => 'q1' };
+    c.pokenAuth = { client: async () => ({ auth: { getSession: async () => ({ data: { session: { user: { id: 'u' } } } }) }, from: () => query }), onAuthReset() {}, onAuthChange: cb => { auth = cb; } };
+    c.setTimeout = (f, ms) => setTimeout(f, ms === 5_000 ? 80 : ms);
+    b.load('learn-store.js'); b.load('open-questions.js'); auth({ id: 'u' });
+    await c.pokenSaveOpenQuestions({ title: 'Cells' }, { openQuestions: [{ question: 'Why?', reason: 'wrong' }] });
+    const said = async () => { await b.el('openQuestionsLink').fire('click'); await wait(10); return b.el('questionsList').children.map(e => e.textContent).join(' '); };
+    assert.match(await said(), /not saved yet.*Couldn't load/);
+    down = false; await wait(120);
+    assert.doesNotMatch(await said(), /not saved/);
+  },
+  'a question that could not be closed comes back with a sentence': async () => {
+    const b = browser(), c = b.ctx, made = []; let said = '';
+    const make = c.document.createElement; c.document.createElement = t => { const e = make(t); made.push(e); return e; };
+    b.el('questionsList').prepend = e => { said = e.textContent; };
+    c.pokenAuth = { onAuthChange: cb => { c.auth = cb; } };
+    c.pokenStore = { listOpenQuestions: async () => [{ id: 'q1', topicTitle: 'Cells', question: 'Why?' }], closeOpenQuestion: async () => false };
+    b.load('open-questions.js'); c.auth({ id: 'u' });
+    await b.el('openQuestionsLink').fire('click'); await wait(5);
+    await made.find(e => /q-x/.test(e.className)).fire('click'); await wait(10);
+    assert.match(said, /close that question/);
+  },
+  'Learn: a topic deleted elsewhere is not blamed on the connection': async () => {
+    const b = browser(), c = b.ctx, made = [];
+    const make = c.document.createElement; c.document.createElement = t => { const e = make(t); made.push(e); return e; };
+    c.pokenStore = { onAuthChange: cb => { c.auth = cb; }, listTopics: async () => [{ id: 't1', title: 'Old', language: 'English', updated_at: new Date().toISOString() }], loadTree: async () => null, topicGone: async () => true };
+    b.el('learn-screen').style.display = 'block'; b.load('learn.js'); c.auth({ id: 'u' }); await wait(20);
+    b.el('learnTopics').children.find(x => x.className === 'learn-topic').children[0].click(); await wait(30);
+    assert.ok(made.some(e => /deleted somewhere else/.test(e.textContent)));
+  },
+  'offline is not blamed on a busy server': async () => {
+    const p = page(port); p.ctx.navigator.onLine = false;
+    cfg.openDelay = 3000;
+    p.run('pokenConnect()'); await until('socket', () => p.sockets[0]);
+    p.run('ws.onerror()');
+    assert.match(p.run('lastError'), /offline/);
+    p.run('disconnect(true)'); cfg.openDelay = 100;
+  },
+  'Resume pressed too late says why nothing happens': async () => {
+    const b = browser(); b.load('app.js'); b.el('setupError').hidden = true;
+    await b.el('resumeSessionBtn').fire('click');
+    assert.equal(b.el('setupError').hidden, false);
+    assert.match(b.el('setupError').textContent, /resumed/);
+  },
   'M mutes, but not with Cmd or Ctrl held or in a dropdown': async () => {
     const b = browser(); b.load('app.js'); b.el('session-screen').style.display = 'flex'; b.run('_startupPlayed = true'); // the first key press plays a sound
     const press = e => b.ctx.document.fire('keydown', { key: 'm', target: { tagName: 'BODY' }, ...e });
@@ -533,7 +579,9 @@ const checks = {
     assert.equal(saved.length, 0);
     assert.ok(made.some(e => /cut off/.test(e.textContent)));
     await learn('Cells'); streams[1].send({ text: 'Cells divide.' }); streams[1].send({ done: true }); streams[1].end(); await wait(20);
-    b.run('pokenLearnReflection({ gapNodes: [] }, "Vaccines")'); await wait(10);
+    b.run('pokenLearnReflection({ gapNodes: [] }, "cells")'); await wait(10);
+    assert.equal(saved.at(-1).mastery, 'read', 'no lesson was given it');
+    b.run('pokenLearnIndex("cells"); pokenLearnReflection({ gapNodes: [] }, "Vaccines")'); await wait(10);
     assert.equal(saved.at(-1).mastery, 'read');
     b.run('pokenLearnReflection({ gapNodes: [] }, "cells")'); await wait(10);
     assert.equal(saved.at(-1).mastery, 'taught');
@@ -1208,6 +1256,24 @@ const checks = {
     b.el('learnTopics').children.find(x => x.className === 'learn-topic').children[0].click(); await wait(30);
     assert.equal(b.run('pokenLearnIndex("Old").length'), 2);
   },
+  'Learn: a topic typed before a sign-out is not written for the guest, nor for who signs in next': async () => {
+    for (const saved of [true, false]) {
+      const b = browser(), c = b.ctx, rows = []; let release, hold = false;
+      c.pokenConfirm = async () => true;
+      c.pokenStore = { onAuthChange: cb => { c.auth = cb; }, listTopics: async () => [], createTopic: async t => (rows.push(t.user_id + ': ' + t.title), t.id),
+        saveNode: () => (hold ? new Promise(r => { release = () => r(true); }) : Promise.resolve(true)) };
+      c.fetch = async () => new Response('data: {"text":"Cells are small."}\n\ndata: {"done":true}\n\n');
+      b.el('learn-screen').style.display = 'block'; b.load('learn.js'); c.auth({ id: 'A' });
+      b.el('learnTopic').value = 'First'; await b.el('learnForm').fire('submit'); await wait(30);
+      hold = true; b.el('learnFollowupInput').value = 'more'; await b.el('learnFollowup').fire('submit'); await wait(30);
+      b.el('learnTopic').value = 'PRIVATE of A'; await b.el('learnForm').fire('submit'); await wait(10);
+      hold = false;
+      if (saved) release();   // the save lands just before the sign-out: no question is asked at all
+      c.auth(null); if (!saved) release();
+      await wait(60); c.auth({ id: 'B' }); await wait(60);
+      assert.deepEqual(rows.filter(r => r.startsWith('B')), [], saved ? 'saved in time' : 'still unsaved');
+    }
+  },
   'Learn: a saved topic that loads late does not replace a new explanation': async () => {
     const b = browser(), c = b.ctx; let releaseTree, releaseStream, explains = 0;
     c.pokenStore = { onAuthChange: cb => { c.auth = cb; }, listTopics: async () => [{ id: 't1', title: 'Old', language: 'English', updated_at: new Date().toISOString() }],
@@ -1245,9 +1311,11 @@ const checks = {
     c.setTimeout = (f, ms) => setTimeout(f, ms === 5_000 ? 30 : ms);
     b.load('learn-store.js');
     await c.pokenStore.saveOpenQuestions({ title: 'Cells' }, [{ id: 'q1', question: 'Why?', reason: 'wrong' }]);
+    assert.equal(c.pokenQuestionsPending, 'u');
     down = false; await c.pokenStore.saveOpenQuestions({ title: 'Cells' }, [{ id: 'q2', question: 'Why?', reason: 'wrong' }]);
+    assert.equal(c.pokenQuestionsPending, 'u', 'the first lesson is still waiting');
     await wait(100);
-    assert.deepEqual(stored, ['Why?']);
+    assert.deepEqual([stored, c.pokenQuestionsPending], [['Why?'], null]);
   },
   'Learn: a tree left while its topic is being made leaves no empty topic behind': async () => {
     const b = browser(), c = b.ctx, topics = new Set(); let made;

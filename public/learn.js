@@ -560,7 +560,7 @@
         confirmLabel: "Leave anyway",
         focusCancel: true,   // it follows an Enter or a click by a moment
       });
-      return ok && (!user || user.id === who);
+      return ok && user?.id === who;   // signed out is somebody else too: a guest's topic goes to the next sign-in
     })().finally(() => { dropQuestion = null; }));
   }
 
@@ -594,7 +594,8 @@
         // sibling, and loadTree orders by created_at — siblings would come back swapped.
         created_at: n.createdAt,
         mastery: n.mastery,
-        body: n.text,
+        // The database takes 20,000 characters. Over that, every save was refused: keep the start, and say so.
+        body: n.text.length > 20_000 ? `${cut(n.text, 19_900)}\n\n(This explanation stopped early, so part of it is missing.)` : n.text,
         extras: extrasOf(n),
         image_path: n.imagePath || null,
       });
@@ -793,7 +794,12 @@
           node.suggestions = node.suggestions.filter(x => x !== s);
           if (!row.querySelector("button")) { row.remove(); node.suggestEl = null; }
           persist(node);   // a used suggestion stays used after reload
-          spawn({ nodeId: node.id, blockIdx: blocksOf(node.text).length - 1, text: s }, "deeper", "", node.text);
+          spawn({ nodeId: node.id, blockIdx: blocksOf(node.text).length - 1, text: s }, "deeper", "", node.text).then((child) => {
+            if (child.text) return;   // it failed, so it is still there to try
+            node.suggestEl?.remove();
+            applyExtras(node, { keyTerms: node.terms, suggestions: [...node.suggestions, s] });
+            persist(node);
+          });
         });
         row.append(b);
       }
@@ -1069,10 +1075,10 @@
     const node = createNode(nodeId, label, blockIdx, question, { kind: mode });
     node.el.scrollIntoView({ behavior: "smooth", block: "nearest" });
     if (mode === "visual") return draw(node, { topic, selection: text, parentText });
-    explain(node, {
+    return explain(node, {
       topic, language: langEl.value, chain: chainOf(node), selection: text, parentText, question,
       mode: mode === "simplify" ? "simplify" : undefined,
-    });
+    }).then(() => node);
   }
 
   function branch(mode, question = "") {
@@ -1186,10 +1192,12 @@
   // ── The loop: reflection → mastery → dig back in ──────────────────────
   // Sent when a session starts, so the reflection can tag each gap with the explanation it
   // belongs to. Only explanations with text (a diagram can't be "taught").
-  window.pokenLearnIndex = (sessionTopic) => (isThisTopic(sessionTopic)
-    ? nodes.filter(n => n.text.trim()).sort((a, b) => a.seq - b.seq)
-        .map(n => ({ id: n.id, label: n.label || topic })).slice(0, 60)
-    : []);
+  let sentIds = [];   // what the last lesson was given
+  window.pokenLearnIndex = (sessionTopic) => {
+    const sent = isThisTopic(sessionTopic) ? nodes.filter(n => n.text.trim()).sort((a, b) => a.seq - b.seq).slice(0, 60) : [];
+    sentIds = sent.map(n => n.id);
+    return sent.map(n => ({ id: n.id, label: n.label || topic }));
+  };
 
   function setMastery(node, mastery) {
     if (node.mastery === mastery) return;
@@ -1203,7 +1211,7 @@
   // Mastery only: the reflection page itself offers the way back, one button per concept.
   window.pokenLearnReflection = (data, sessionTopic) => {
     if (!isThisTopic(sessionTopic)) return;   // the lesson was about something else
-    const taught = nodes.filter(n => n.text.trim());
+    const taught = nodes.filter(n => n.text.trim() && sentIds.includes(n.id));
     if (!taught.length) return;
     const shaky = new Set((data?.gapNodes || []).map(g => g?.nodeId).filter(Boolean));
     for (const node of taught) {
@@ -1483,7 +1491,9 @@
       meta.textContent = notDeleted.includes(t.id) ? NOT_DELETED : `${t.language} · ${ago(t.updated_at)}`;
       open.append(title, meta);
       open.addEventListener("click", async () => {
-        if ((await openTopic(t.id)) === false) meta.textContent = "Couldn't open this. Check your connection and try again.";
+        if ((await openTopic(t.id)) === false) meta.textContent = await store().topicGone?.(t.id, user?.id)
+          ? "This topic was deleted somewhere else."
+          : "Couldn't open this. Check your connection and try again.";
       });
       const del = document.createElement("button");
       del.type = "button";
@@ -1572,7 +1582,7 @@
   function stashTree() {
     // Only the tree's contents; app.js decides which screen the return from Google opens.
     // Not one still being written: it would come back looking finished, and be saved that way.
-    const rows = nodes.filter(n => !n.streaming).sort((a, b) => a.seq - b.seq).map(n => ({
+    const rows = nodes.filter(n => !n.streaming && worthSaving(n)).sort((a, b) => a.seq - b.seq).map(n => ({
       id: n.id, parent_id: n.parentId, kind: n.kind, label: n.label, question: n.question,
       after_block: n.afterBlock, body: n.text, created_at: n.createdAt,
       extras: extrasOf(n), mastery: n.mastery,
@@ -1655,6 +1665,7 @@
       // Back from Google: rebuild the tree that was on screen. Which screen to open is the
       // return intent's job (app.js), so a sign-in started elsewhere doesn't land in Learn Mode.
       if (stash?.rows?.length) { rebuild(stash.topic, stash.language, stash.rows); owner = stash.owner ?? null; }
+      else if (stash?.topic) { topicEl.value = stash.topic; langEl.value = stash.language; owner = stash.owner ?? null; }   // its first explanation failed or was still being written
       if (stash?.upload) {   // no preview: the file itself did not survive the trip, only its text
         materialText = stash.upload.text;
         setUpload("ready", stash.upload.label);

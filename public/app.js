@@ -2522,7 +2522,11 @@ function updateResumeButton() {
 if (resumeSessionBtn) {
   resumeSessionBtn.addEventListener("click", async () => {
     const stored = loadStoredSession();
-    if (!stored) { updateResumeButton(); return; }
+    if (!stored) {   // the screen was left open past the fifteen minutes
+      updateResumeButton();
+      setupError.textContent = "That lesson can no longer be resumed."; setupError.hidden = false;
+      return;
+    }
     playButtonSound("confirm");
     resumeSessionBtn.disabled = true;
     const s = stored.settings || {};
@@ -3131,7 +3135,8 @@ async function connect(opts = {}) {
     debugLog('error', 'WebSocket connection error'); // onclose always follows
     if (!handoverInProgress && !(sessionReady && resumeToken)) {
       // The browser hides why a connection was refused; the usual reason is the server's limits.
-      lastError = "Could not start. Poken may be busy, so try again in a minute.";
+      lastError = navigator.onLine === false ? "Could not start. You're offline; check your connection and try again."
+        : "Could not start. Poken may be busy, so try again in a minute.";
       setStatus(lastError, "error");
     }
   };

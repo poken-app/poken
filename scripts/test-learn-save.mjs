@@ -509,6 +509,13 @@ const checks = {
     const all = e => [e, ...(e.children || []).flatMap(all)];
     assert.match(all(p.el('questionsList')).map(e => e.textContent).join(' '), /couldn't be saved/);
   },
+  'an explanation longer than the database takes is still saved': async () => {
+    const d = db(), p = page(d, { explain: 'manual' }); d.auth('A'); await wait();
+    await p.learn('Everything'); p.gates[0]('word '.repeat(4400)); await wait();
+    assert.equal(d.t.learn_nodes.length, 1);
+    assert.match(d.t.learn_nodes[0].body, /part of it is missing\.\)$/);
+    assert.equal(p.leaveWarns(), false);
+  },
   'fifty topics are all of them, and only a fifty-first says the list stops': async () => {
     for (const [n, stops] of [[50, false], [51, true]]) {
       const { d, p } = await signedIn();
@@ -517,6 +524,37 @@ const checks = {
       const all = e => [e, ...(e.children || []).flatMap(all)];
       assert.equal(/50 newest/.test(all(p.el('learnTopics')).map(e => e.textContent).join(' ')), stops, `${n} topics`);
     }
+  },
+  'a suggestion whose explanation fails is still there to try': async () => {
+    const { d, p } = await signedIn(), real = p.ctx.fetch;
+    let down = false;
+    p.ctx.fetch = async (url, o) => (url === '/api/learn/extras' ? { ok: true, json: async () => ({ suggestions: ['Mitosis'] }) }
+      : down ? { ok: false, status: 429, json: async () => ({ error: 'Too many requests.' }) } : real(url, o));
+    await p.learn('Cells');
+    const all = e => [e, ...(e.children || []).flatMap(all)];
+    const rows = () => all(p.el('learnTree')).filter(e => e.className === 'learn-suggest');
+    const first = rows().at(-1);
+    down = true;
+    first.children.find(e => e.textContent === 'Mitosis').fire('click'); await wait();
+    assert.notEqual(rows().at(-1), first, 'the suggestion is offered again');
+    assert.equal(rows().at(-1).children.filter(e => e.textContent === 'Mitosis').length, 1);
+    assert.deepEqual([...d.t.learn_nodes.find(n => !n.parent_id).extras.suggestions], ['Mitosis'], 'and saved as unused');
+  },
+  'a topic whose first explanation failed is still typed in after sign-in': async () => {
+    const d = db(), p = page(d); d.auth(null); await wait();
+    p.ctx.fetch = async () => ({ ok: false, status: 429, json: async () => ({ error: 'Too many requests.' }) });
+    await p.learn('Cells'); p.ctx.pokenStashForSignIn();
+    const kept = p.ctx.sessionStorage.getItem('poken_learn_stash'), back = page(d, { stash: kept });
+    d.auth('A'); await wait();
+    assert.equal(back.el('learnTopic').value, 'Cells');
+  },
+  'a branch that failed is not carried through sign-in as an empty box': async () => {
+    const d = db(), p = page(d); d.auth(null); await wait();
+    await p.learn('Cells');
+    p.ctx.fetch = async () => ({ ok: false, status: 429, json: async () => ({ error: 'Too many requests.' }) });
+    await p.followup('why?');
+    p.ctx.pokenStashForSignIn();
+    assert.equal(JSON.parse(p.ctx.sessionStorage.getItem('poken_learn_stash')).rows.length, 1);
   },
   'the question about unsaved work does not put the focus on leaving': async () => {
     const { d, p } = await signedIn(); d.net.fail = (t, o) => o === 'insert';
