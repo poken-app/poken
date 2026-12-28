@@ -31,6 +31,7 @@ for (const text of [
   'Teach me to use English units', 'Explain the reasons that led to the French invasion', 'Explain what happened to the Chinese immigrants',
   'Let me explain what happened to the Spanish soldiers', 'Explain why people in English-speaking countries drive differently',
   'Let me explain again the French forces', 'Explain how trade in Chinese porcelain worked.', 'the Chinese remainder theorem', "Let's continue in French history",
+  "Don't switch to Spanish.", 'Please do not speak French.', 'You should never answer in German.', 'How do you explain that in English?', '不要说英语', '别用中文',
   "OK, let's switch to Chinese dynasties.", 'Now let\'s switch to French cinema.', "Let's go on to Arabic poetry.", 'Immigrants need to speak English to get the job.',
   'Most Swiss children start to speak French at school.', 'Some of us speak Spanish at home.', 'In Morocco, they can speak French and Arabic.',
   '苹果用英语怎么说', '科学家经常用英语发表论文', '我们来说英语和法语的区别', '下面讲英语中的过去时', '我们讲汉语拼音的声调', '这首歌用西班牙语唱的',

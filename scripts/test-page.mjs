@@ -422,6 +422,30 @@ const checks = {
     await b.el('learnForm').fire('submit'); await wait(20);
     assert.equal(explains, 2, 'Learn still works afterwards');
   },
+  'repeated network drops never end a lesson': async () => {
+    const p = await lesson();
+    p.type('flaky wifi'); await until('token', () => p.run('!!resumeToken'));
+    for (let i = 1; i <= 4; i++) {
+      p.sockets.at(-1).terminate();
+      await until(`reconnect ${i}`, () => p.sockets.length === i + 1 && p.sockets[i].got.some(m => m.type === 'session_ready'));
+      await wait(50);
+    }
+    p.run('disconnect(true)');
+  },
+  'a Gemini that accepts and then closes every session is given up on': async () => {
+    const p = await lesson();
+    p.type('quota lesson'); await until('token', () => p.run('!!resumeToken'));
+    const from = live.length;
+    let done = false;
+    // Close each session as soon as it has been set up.
+    const killer = setInterval(() => { for (const e of live.slice(from - 1)) if (e.got.length && e.socket.readyState === 1) e.socket.close(1011, 'quota'); }, 30);
+    try {
+      await until('the page to stop', () => p.run('ws') === null, 20_000);
+      done = true;
+    } finally { clearInterval(killer); if (!done) p.run('disconnect(true)'); }
+    assert.ok(live.length - from < 20, `${live.length - from} Gemini sessions`);
+    p.run('clearTimeout(setupTimer)');
+  },
 };
 
 let failed = 0;

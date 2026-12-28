@@ -251,6 +251,18 @@ const checks: [string, () => Promise<void>][] = [
     await until('the lesson to end', () => closed > was);
     c.ws.terminate();
   }],
+  ['what is typed while Gemini reconnects arrives after the resume note', async () => {
+    const { c, gem } = await lesson(), n = live.length;
+    await until('the greeting', () => gem.got.some(m => m.realtimeInput?.text));
+    gem.socket.send(JSON.stringify({ goAway: { timeLeft: '10s' } }));
+    await until('the swap', () => c.of('debug').some(d => /Reopening/.test(d.message)));
+    c.send({ type: 'text_input', text: 'TYPEDMIDSWAP' });
+    const texts = () => (live[n]?.got ?? []).map(m => m.realtimeInput?.text).filter(Boolean) as string[];
+    await until('both', () => texts().length >= 2);
+    assert.match(texts()[0], /^\[RESUME\]/);
+    assert.equal(texts()[1], 'TYPEDMIDSWAP');
+    c.ws.terminate();
+  }],
   ['the last sentence before End is in the reflection', async () => {
     const { c, gem } = await lesson();
     c.send({ type: 'speech_start' });
@@ -273,6 +285,16 @@ const checks: [string, () => Promise<void>][] = [
     assert.equal(other.ws.readyState, WebSocket.OPEN);
     other.ws.close();
   }],
+  ['a screenshot dropped during a Gemini swap is not announced', async () => {
+    const { c, gem } = await lesson(), n = live.length;
+    gem.socket.send(JSON.stringify({ goAway: { timeLeft: '10s' } }));
+    await until('the swap', () => c.of('debug').some(d => /Reopening/.test(d.message)));
+    c.send({ type: 'vision_screenshot', base64: 'AAAA' });
+    await until('the resume note', () => live[n]?.got.some(m => m.realtimeInput?.text?.startsWith('[RESUME]')));
+    await wait(100);
+    assert.ok(!live[n].got.some(m => m.realtimeInput?.text?.includes('screenshot')));
+    c.ws.terminate();
+  }],
   ['oversized audio is ignored; normal messages pass', async () => {
     const { c, gem } = await lesson();
     c.ws.send(Buffer.alloc(0.9 * MB));
@@ -284,6 +306,21 @@ const checks: [string, () => Promise<void>][] = [
     assert.equal(gem.got.find(m => m.realtimeInput?.text?.startsWith('yyy')).realtimeInput.text.length, 8_000);
     c.ws.close();
   }],
+  ['a reply cut off by a Gemini close is its own finished turn', async () => {
+    const { c, gem } = await lesson(), n = live.length;
+    gem.socket.send(JSON.stringify({ serverContent: { outputTranscription: { text: 'cut off mid' } } }));
+    await until('the words', () => c.of('transcript').length);
+    gem.socket.close(1007, 'x');
+    await until('the new session', () => live[n]?.got.length);
+    await until('turn_complete', () => c.of('turn_complete').length);
+    live[n].socket.send(JSON.stringify({ serverContent: { outputTranscription: { text: 'next reply' } } }));
+    live[n].socket.send(JSON.stringify({ serverContent: { turnComplete: true } }));
+    await until('the second', () => c.of('turn_complete').length === 2);
+    c.send({ type: 'text_input', text: 'ok' });
+    await until('the log', () => c.of('session_state').at(-1)?.resumeToken.logTail.some((e: any) => e.text === 'ok'));
+    assert.deepEqual(c.of('session_state').at(-1).resumeToken.logTail.map((e: any) => e.text), ['cut off mid', 'next reply', 'ok']);
+    c.ws.terminate();
+  }],
   ['malformed messages never end a lesson', async () => {
     const { c, gem } = await lesson({ query: 'topic=x&persona=constructor' });
     assert.match(JSON.stringify(gem.got[0]), /enthusiastic and eager/);
@@ -292,6 +329,27 @@ const checks: [string, () => Promise<void>][] = [
     await until('lesson to go on', () => JSON.stringify(gem.got).includes('alive'));
     assert.equal(c.of('persona_changed').length, 0);
     c.ws.close();
+  }],
+  ['a reconnect keeps the start of the lesson for the reflection', async () => {
+    const { c, gem } = await lesson();
+    c.send({ type: 'text_input', text: 'FIRSTFACT about cells' });
+    for (let i = 1; i <= 35; i++) {
+      c.send({ type: 'text_input', text: `point ${i}` });
+      gem.socket.send(JSON.stringify({ serverContent: { outputTranscription: { text: `reply ${i}` } } }));
+      gem.socket.send(JSON.stringify({ serverContent: { turnComplete: true } }));
+    }
+    // Typing pushes a token, so type until one holds every reply.
+    await until('the replies', () => c.of('transcript').length === 35);
+    c.send({ type: 'text_input', text: 'last point' });
+    await until('the log', () => JSON.stringify(c.of('session_state').at(-1))?.includes('last point'));
+    const token = c.of('session_state').at(-1).resumeToken;
+    c.ws.terminate();
+    const d = (await lesson({}, d => d.send({ type: 'resume', token }))).c;
+    d.send({ type: 'request_reflection' });
+    d.send({ type: 'text_input', text: 'and one more' });
+    await until('the reflection', () => d.of('reflection').length);
+    assert.ok(prompts.some(p => p.includes('topicsCovered') && p.includes('FIRSTFACT')));
+    d.ws.terminate();
   }],
   ['resume data is trimmed and accepted once', async () => {
     const token = (word: string, handle: unknown) => ({ type: 'resume', token: { v: 1, handles: { solo: handle, evil: 'h' }, digest: '', logTail: [{ role: 'teacher', name: 'n'.repeat(500), text: word + 'z'.repeat(9_000) }] } });

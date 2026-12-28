@@ -97,6 +97,8 @@ const MAX_TEXT_INPUT_CHARS = 8_000;    // chatInput has the same maxlength
 const MAX_CLEANUP_CHARS    = 8_000;
 const MAX_REFLECTION_CHARS = 200_000;  // about two hours of talk; also how much of a lesson is kept
 const MAX_HANDLE_CHARS     = 4_096;
+// The lesson a resume token carries: what the reflection still knows after a reconnect. Must fit MAX_FRAME_BYTES.
+const RESUME_TAIL_CHARS    = 60_000, RESUME_TAIL_ENTRIES = 600;
 // Per connection and minute. The page sends 8 mic chunks a second and a picture every 2 s, and can
 // add 50 s of queued speech after a reconnect.
 const AUDIO_BYTES_PER_MIN = 4.5 * MB, PICTURES_PER_MIN = 45, TYPED_PER_MIN = 40, MESSAGES_PER_MIN = 300;
@@ -262,14 +264,14 @@ const LANGUAGE_ALIASES: [string, string][] = [
 // tells the student to switch when asked, so a missed request costs little and a false one breaks the lesson.
 const FILLER = '(?:it|that|this|again|everything|something|me|us|to|back|over|now|please|language|the|just|only|all|slowly|with|you|our|your|lesson|conversation|speaking|talking|teaching|explaining|going|instead|from|'
   + LANGUAGE_ALIASES.map(([alias]) => alias.replace(/\s/g, '')).filter(a => /^[a-z]+$/.test(a)).join('|') + ')';
-const VERB = "(?:switch|change|speak|talk|SAY|continue|go ?on|go ?back|carry ?on|respond|reply|repeat|(?<!the ?|an ?)answer|explain|teach|do (?:this|it)|let['’]?s ?(?:try|do|go|continue))";
+const VERB = "(?<!n['’]t ?|dont ?|do ?not ?|never ?|not ?to ?|stop ?)(?:switch|change|speak|talk|SAY|continue|go ?on|go ?back|carry ?on|respond|reply|repeat|(?<!the ?|an ?)answer|teach|do (?:this|it)|let['’]?s ?(?:try|do|go|continue))";
 const IN = '(?:in|to|into|using)';
 // These two read the text without spaces, because Gemini's speech recognition splits words ("swi tch to chi nese").
-const REQUEST = new RegExp(`${VERB.replace('SAY', '(?<!es|how(?:do|does|would|can|could|to)?(?:you|we|i|they)?(?:all)?)say').replace(/ \??/g, '')}${FILLER}{0,6}${IN}(?:simple|plain|easy|basic|only|just)?$`);
+const REQUEST = new RegExp(`${VERB.replace('SAY', '(?<!es|how(?:do|does|would|can|could|to)?(?:you|we|i|they)?(?:all)?)(?:say|explain)').replace(/ \??/g, '')}${FILLER}{0,6}${IN}(?:simple|plain|easy|basic|only|just)?$`);
 const SPEAK = /(?:(?:^|[^\p{L}\p{N}])(?:ok|okay|alright|now|please|so|just|then|everyone|everybody|class|guys|let['’]?s)*|(?:can|could|will|would)(?:you|we)(?:guys|all|both|please|just)*|(?:want|need|like)(?:you|us)(?:all)?to|i(?:want|need|['’]?dlike|wouldlike)to)(?:speak|talk|try|use|backto)$/u;
-const REQUEST_IN_CLAUSE = new RegExp(`\\b${VERB.replace('SAY', '(?<!\\bhow (?:\\w+ ){0,3})say')}\\b[^.,?!;:]{0,60}\\s${IN}\\s+$`);
+const REQUEST_IN_CLAUSE = new RegExp(`\\b${VERB.replace('SAY', '(?<!\\bhow (?:\\w+ ){0,3})(?:say|explain)')}\\b[^.,?!;:]{0,60}\\s${IN}\\s+$`);
 const CLAUSE_ENDS = /^\s*(?:$|[^\p{L}\p{N}\s-]|(?:please|now|instead|again|today|then|too|only|mode|slowly|ok|okay|if|when|until|but|so|because|since|thanks?|from (?:now|here)|right now|one more time|(?:to|with) (?:me|us)|for (?:me|us|now|this|a (?:bit|while|moment|minute)|the rest)|and (?:speak|talk|say|then|keep|continue|explain)|i|i['’]m|we|you|can|could|let['’]?s)(?![\p{L}\p{N}]))/u;
-const REQUEST_CJK = /(?<!(?:(?:[他她它人民国]|(?<!大)家|学生)们?)(?:都|会|也|只|能|可以|经常|通常|常|大多|多|一般|主要)*)(?:用|说|讲|说回|换回|切回|换成|改用|切换到|切换成|改成|换到)$/;
+const REQUEST_CJK = /(?<!(?:(?:[他她它人民国]|(?<!大)家|学生)们?)(?:都|会|也|只|能|可以|经常|通常|常|大多|多|一般|主要)*)(?<!不要|别|不用|不想|不再)(?:用|说|讲|说回|换回|切回|换成|改用|切换到|切换成|改成|换到)$/;
 const CLAUSE_ENDS_CJK = /^(?:$|[^\p{L}\p{N}]|[吗吧呢啊呀哦啦嘛了]|好[吗吧不]|讲|说(?!的|明)|回答|继续|解释|聊|教我|来(?!自)|可以|行|就|[跟和给](?:我|大家)|对话|交流|告诉|提问|问我|再|谢|试)/u;
 
 /** The language the teacher asked to switch to, or null. */
@@ -1155,9 +1157,12 @@ function buildServer(): http.Server {
       try { session?.sendRealtimeInput(input); } catch (_) {}
     }
     const heldTexts: string[] = [];
+    // False until the greeting or resume note has gone out: anything sent before it would be read
+    // first, and the note's "stay silent and wait" would then cut off the answer.
+    let primed = false;
     function sendText(text: string) {
-      if (!session && rejoining) { // the Gemini session is being swapped
-        if (heldTexts.length < 20) heldTexts.push(text);
+      if (!session || !primed) { // the Gemini session is opening or being swapped
+        if (heldTexts.length < 50) heldTexts.push(text); // more than a minute of typing
         return;
       }
       tokenEstimate.textChars += text.length;
@@ -1196,6 +1201,12 @@ function buildServer(): http.Server {
       const handles: Record<string, string> = {};
       if (!opts.dropHandles) resumeHandles.forEach((h, id) => { handles[id] = h; });
       const elapsedMs = elapsedBaseMs + (Date.now() - connectedAt);
+      const logTail: SessionEntry[] = [];
+      for (let i = sessionLog.length - 1, chars = 0; i >= 0 && logTail.length < RESUME_TAIL_ENTRIES && chars < RESUME_TAIL_CHARS; i--) {
+        const text = sessionLog[i].text.slice(0, 2000);
+        chars += text.length;
+        logTail.unshift({ ...sessionLog[i], text });
+      }
       return {
         v: 1,
         topic, persona, language, video,
@@ -1203,7 +1214,7 @@ function buildServer(): http.Server {
         handleAt: handleIssuedAt,
         lastExchangeAt,
         digest: buildDigest(),
-        logTail: sessionLog.slice(-60).map(e => ({ ...e, text: e.text.slice(0, 2000) })),
+        logTail,
         elapsedMs,
         issuedAt: Date.now(),
       };
@@ -1321,8 +1332,15 @@ function buildServer(): http.Server {
       rejoining = true;
       console.log(`[Poken] Reopening Gemini session in place (${reason}) | handle=${resumeHandles.has('solo')} | est tokens=${estimatedTokens()}`);
       sendDebug('warn', `Reopening Gemini session: ${reason}`);
+      const cut = studentTranscriptBuf.trim(); // a reply cut off here will never get its turn_complete
+      if (cut) {
+        studentTranscriptBuf = '';
+        logTurn('student', 'Student', cut);
+        sendJson({ type: 'turn_complete' });
+      }
       const old = session;
       session = null; // teacher audio queues in blackoutBuffer until the new session opens
+      primed = false;
       try { old?.close(); } catch (_) {}
       try {
         await startSolo(materialsContext);
@@ -1611,7 +1629,13 @@ function buildServer(): http.Server {
       // model that is missing that exchange (seen: the student forgot a word taught 4s earlier).
       // A redundant reminder to a model that does remember is harmless; a lost turn is not.
       const text = (resumed || rejoining) ? resumeBlock() : greeting;
-      setTimeout(() => { try { getSess()?.sendRealtimeInput({ text }); } catch (_) {} }, GREETING_KICK_DELAY_MS);
+      setTimeout(() => {
+        const sess = getSess();
+        if (!sess || sess !== session) return; // replaced meanwhile; the next one gets the held texts
+        try { sess.sendRealtimeInput({ text }); } catch (_) {}
+        primed = true;
+        for (const held of heldTexts.splice(0)) sendText(held);
+      }, GREETING_KICK_DELAY_MS);
     }
 
     async function startSolo(fullMaterials: string) {
@@ -1672,7 +1696,6 @@ function buildServer(): http.Server {
         if (tearingDown) { try { sess.close(); } catch (_) {} return; } // the teacher left while it was opening
         session = sess;
         sessionReady = true;
-        for (const text of heldTexts.splice(0)) sendText(text);
         // Audio held during a swap goes out once the new session's blackout window lifts.
         if (blackoutBuffer.length && !blackoutFlushTimer) blackoutFlushTimer = setTimeout(flushBlackout, AUDIO_BLACKOUT_MS);
       } catch (e: any) {
@@ -1729,7 +1752,7 @@ function buildServer(): http.Server {
           const handle = t.handles?.solo;
           if (typeof handle === 'string' && handle && handle.length <= MAX_HANDLE_CHARS) resumeHandles.set('solo', handle);
           digestSummary = clip(t.digest, 4000);
-          for (const e of (Array.isArray(t.logTail) ? t.logTail : []).slice(-60)) {
+          for (const e of (Array.isArray(t.logTail) ? t.logTail : []).slice(-RESUME_TAIL_ENTRIES)) {
             if (e && typeof e.text === 'string') logTurn(e.role === 'teacher' ? 'teacher' : 'student', clip(e.name, 100), clip(e.text, 2000), Number(e.time) || Date.now());
           }
           teacherHasSpoken = true; // mid-lesson: never gate transcription on resume
@@ -1816,7 +1839,8 @@ function buildServer(): http.Server {
           if (typeof msg.base64 === 'string' && allow(`picture:${id}`, PICTURES_PER_MIN)) sendImage(msg.base64);
           return;
         case 'vision_screenshot':
-          if (typeof msg.base64 === 'string' && allow(`picture:${id}`, PICTURES_PER_MIN)) {
+          // During a Gemini swap the picture cannot go, so neither may the note that says it is attached.
+          if (session && typeof msg.base64 === 'string' && allow(`picture:${id}`, PICTURES_PER_MIN)) {
             sendImage(msg.base64);
             sendText(VISION_SCREENSHOT_NOTE);
           }

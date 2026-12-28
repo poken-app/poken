@@ -192,10 +192,12 @@ let materialsContext   = "";   // server-analyzed materials, handed back on resu
 let handoverInProgress = false;
 let handoverQueue      = [];
 let resumeFailures     = 0;
+let stableTimer        = null; // running while a new connection is too young to count as recovered
 let resumeRetryTimer   = null;
 let oldWs              = null; // socket being replaced; kept open until the new one is ready
 const HANDOVER_AUDIO_BYTES = 1_600_000; // 50 s of 16 kHz speech
 const RESUME_MAX_FAILURES = 3;
+const STABLE_SESSION_MS   = 60_000; // Gemini can accept a session and then close it, so session_ready alone proves nothing
 const STORED_SESSION_KEY  = "poken_session";
 const STORED_SESSION_TTL_MS = 15 * 60 * 1000;
 
@@ -2648,6 +2650,8 @@ function disconnect(keepScreen = false) {
   clearSessionDocs();
   handoverInProgress = false;
   handoverQueue = [];
+  clearTimeout(stableTimer);
+  stableTimer = null;
   resumeFailures = 0;
   resumeToken = null;
   materialsContext = "";
@@ -2833,7 +2837,11 @@ async function connect(opts = {}) {
       disconnect();
       return;
     }
-    if (handoverInProgress || awaitingReflection) resumeFailures++;
+    // The server gave up on a session soon after it was ready. A bare network drop does not count.
+    const brief = !!stableTimer && sock.refused;
+    clearTimeout(stableTimer);
+    stableTimer = null;
+    if (handoverInProgress || awaitingReflection || brief) resumeFailures++;
     if (resumeFailures >= RESUME_MAX_FAILURES) {
       lastError = lastError || (awaitingReflection ? "The connection was lost before your reflection was written." : "Could not reconnect to the session.");
       const held = [resumeToken, materialsContext];
@@ -2878,7 +2886,8 @@ async function connect(opts = {}) {
         sessionReady = true;
         updateActivity();
         startIdleCheck();
-        if (!awaitingReflection) resumeFailures = 0;
+        clearTimeout(stableTimer);
+        if (!awaitingReflection) stableTimer = setTimeout(() => { stableTimer = null; resumeFailures = 0; }, STABLE_SESSION_MS);
         if (!resuming && sessionLearnNotes) {
           showSessionToast("Your student has read your Learn notes on this topic", "success");
           setTimeout(() => hideSessionToast(), 4000);
@@ -2961,7 +2970,7 @@ async function connect(opts = {}) {
 
       // Status
       if (msg.type === "info") { debugLog('info', msg.message || ''); setStatus(msg.message || "", "connected"); }
-      if (msg.type === "error") { debugLog('error', msg.message || 'Unknown error'); lastError = msg.message; setStatus(msg.message, "error"); }
+      if (msg.type === "error") { sock.refused = true; debugLog('error', msg.message || 'Unknown error'); lastError = msg.message; setStatus(msg.message, "error"); }
       // Server-pushed debug events
       if (msg.type === "debug") { debugLog(msg.level || 'info', msg.message || ''); }
 
