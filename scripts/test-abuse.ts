@@ -282,6 +282,7 @@ const checks: [string, () => Promise<void>][] = [
     assert.equal(texts()[1], 'TYPEDMIDSWAP');
     c.ws.terminate();
   }],
+<<<<<<< HEAD
   ['the token the page holds includes the last reply', async () => {
     const { c, gem } = await lesson();
     gem.socket.send(JSON.stringify({ serverContent: { outputTranscription: { text: 'LASTREPLY' } } }));
@@ -289,6 +290,8 @@ const checks: [string, () => Promise<void>][] = [
     await until('a token with it', () => JSON.stringify(c.of('session_state').at(-1) ?? '').includes('LASTREPLY'));
     c.ws.terminate();
   }],
+=======
+>>>>>>> hunt/fix-20
   ['the last sentence before End is in the reflection', async () => {
     const { c, gem } = await lesson();
     c.send({ type: 'speech_start' });
