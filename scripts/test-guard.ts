@@ -362,6 +362,8 @@ for (const u of ['https://www.youtube.com/watch?v=x', 'https://youtube.com/short
   assert.throws(() => readableAddress(new URL(u)), u);
 assert.equal(readableAddress(new URL('https://docs.google.com/document/d/A-b_1/edit?usp=sharing')).href, 'https://docs.google.com/document/d/A-b_1/export?format=txt');
 assert.equal(readableAddress(new URL('https://docs.google.com/a/school.edu/document/u/1/d/AB/edit')).href, 'https://docs.google.com/document/d/AB/export?format=txt');
-for (const u of ['https://docs.google.com/document/d/e/2PACX-1/pub', 'https://notyoutube.com/watch', 'https://docs.google.com.example.com/document/d/AB/edit', 'https://example.com/watch'])
+for (const u of ['https://docs.google.com/document/d/e/2PACX-1/pub', 'https://docs.google.com/presentation/d/e/2PACX-1/pub', 'https://notyoutube.com/watch', 'https://docs.google.com.example.com/document/d/AB/edit', 'https://example.com/watch'])
   assert.equal(readableAddress(new URL(u)).href, u);
+// fetching goes through it (refused before anything is sent)
+await assert.rejects(fetchPublicText('https://youtube.com/watch?v=x'), /not a text page/);
 console.log('guard: ok');

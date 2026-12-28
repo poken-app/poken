@@ -585,6 +585,12 @@ const checks: [string, () => Promise<void>][] = [
     await until('both', () => e.of('teacher_transcript').length >= 2);
     assert.equal(e.of('language_changed').length, 0);
     e.ws.close();
+    const { c: z, gem: h } = await lesson({ query: 'topic=x&language=Simplified%20Chinese' });
+    z.send({ type: 'speech_start' });
+    say(h, '这叫'); say(h, ' photosynthesis'); say(h, '。好的');
+    await until('the term', () => z.of('teacher_transcript').some(m => m.text.includes('好的')));
+    assert.equal(z.of('language_changed').length, 0); // a term is not a switch to English
+    z.ws.close();
   }],
   ['oversized audio is ignored; normal messages pass', async () => {
     const { c, gem } = await lesson();

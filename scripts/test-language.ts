@@ -52,7 +52,7 @@ const ENGLISH = 'So plants use the light to make their food, and that is why the
 for (const [said, script] of [['植物需要阳光才能生长。', 'Han'], ['好的。我们继续。植物需要光。', 'Han'], ['تحدث بالعربية من فضلك', 'Arabic'], ['पौधों को प्रकाश चाहिए।', 'Devanagari'],
   ['光合作用', 'Latin'], ['中华人民共和国', 'Latin'], ['The word 光合作用 means that', 'Latin']] as const) assert.equal(spokenScript(ENGLISH + said), script, said); // a term is not a switch
 // one English term, however long, is not a switch; a sentence is
-for (const text of ['我们今天讲 photosynthesis', '这个叫做 mitochondria', 'نشرح photosynthesis', 'DNA replication 是', '我们今天讲 the law of supply and demand', 'the law of supply and demand 是什么？', 'نشرح the law of supply and demand']) assert.equal(speaksLatin(text), false, text);
+for (const text of ['我们今天讲 photosynthesis', '这个叫做 mitochondria', 'نشرح photosynthesis', 'DNA replication 是', '我们今天讲 the law of supply and demand', 'the law of supply and demand 是什么？', 'نشرح the law of supply and demand', 'deoxyribonucleic acid', 'I am a cat']) assert.equal(speaksLatin(text), false, text);
 for (const text of ['OK. That is right. Plants need light. ', '我们开始。 That is right. Plants need light.', 'So the light reaction happens', "Newton's second law says force", 'ok, now we switch over', '好的。Now we do this in English', 'So the light reaction happens. ']) assert.equal(speaksLatin(text), true, text);
 // cleanup guard
 const prompt = 'Raw speech-to-text (may have missing spaces). Task: produce a transcript … Transcription: Change language.';
