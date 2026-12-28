@@ -108,6 +108,19 @@ await new Promise(r => setTimeout(r, 60));
 assert.equal(allow('k', 2, 50), true);
 assert.deepEqual([60, 30, 20].map(n => allow('chars', 100, 1_000, n)), [true, true, false]);
 
+// Powers, empty cells and rows survive a web page.
+{
+  const h = htmlToReadableText;
+  assert.equal(h('10<sup>-7</sup> M, 1<sup>st</sup>, Acme<sup>TM</sup>, e<sup>n+1</sup>, said<sup class="r"><a href="#1">[1]</a></sup>.'), '10^-7 M, 1st, Acme' + 'TM, e^(n+1), said[1].');
+  assert.equal(h('x<sup>2</sup > and y<sup><i>&minus;1</i></sup> <sup>open'), 'x^2 and y^\u22121 open');
+  assert.equal(h('<table><tr><th>Week</th><th>Lab</th><th>Quiz</th></tr>\n<tr><td>2</td> <td></td> <td>yes</td></tr></table>'), 'Week | Lab | Quiz\n2 | | yes');
+  for (const c of [...'</>suptdr \n&;#[]|\x00', '<sup>', '</sup', '</sup ', '<sup ', '</td>', '</td ', '</tr ', '&minus;']) {
+    const t = Date.now();
+    h(c.repeat(400_000));
+    assert.ok(Date.now() - t < 2_000, JSON.stringify(c));
+  }
+}
+
 // Files and pages that are not UTF-8.
 assert.equal(decodeText(Buffer.from('\ufeffKrebs cycle', 'utf16le')), 'Krebs cycle');
 assert.equal(decodeText(Buffer.from('b9e2bacfd7f7d3c32c41', 'hex')), '光合作用,A');

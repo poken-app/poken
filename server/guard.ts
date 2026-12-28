@@ -214,14 +214,36 @@ export function linkNotice(unread: string[], long: string[]): string {
   ].filter(Boolean).join(' ');
 }
 
+// The Office reader's rule for a raised run: "10^-7", "e^(n+1)", but "1st", "x™" and "[1]" stay as written.
+// Split rather than match, so a page of unclosed tags costs no more than any other.
+function markPowers(html: string): string {
+  const parts = html.split(/<\/sup(?=[\s>])/i);
+  return parts.map((part, i) => {
+    const rest = (s: string) => i ? s.slice(s.indexOf('>') + 1) : s; // drop what the split left of "</sup >"
+    if (i === parts.length - 1) return rest(part);
+    let open = -1;
+    for (const m of part.matchAll(/<sup(?=[\s>])/gi)) open = m.index;
+    const inner = open < 0 ? -1 : part.indexOf('>', open) + 1;
+    if (inner <= 0) return rest(part);
+    const s = part.slice(inner).replace(/<[^<>]*>/g, '').replace(/&minus;|&#8722;|&#x2212;/gi, '\u2212').trim();
+    const before = rest(part.slice(0, open));
+    const plain = !before || /\s$/.test(before) || /^(|st|nd|rd|th|er|re|TM|SM|[®©™]|\[.*\]|&.*;)$/i.test(s);
+    return before + (plain ? s : /^([-\u2212+]?\w+[+\-\u2212]?|[+\-\u2212])$/.test(s) ? `^${s}` : `^(${s})`);
+  }).join('');
+}
+
 export function htmlToReadableText(html: string): string {
-  return html
+  return markPowers(html)
     .replace(/<(script|style)\b[\s\S]*?(?:<\/\1\s*>|$)/gi, ' ')
     // A long menu used to be all that fit. Only a closed <nav> goes: from its last opening tag to its end.
     .split(/<\/nav\s*>/i).map((part, i, parts) => {
       const open = i < parts.length - 1 ? Math.max(part.lastIndexOf('<nav'), part.lastIndexOf('<NAV')) : -1;
       return open >= 0 && /[\s>]/.test(part[open + 4] ?? '') ? part.slice(0, open) : part;
     }).join(' ')
+    // Cells and rows as the Office reader writes them: an empty cell must not move the next into its column.
+    .replace(/\x00/g, ' ')
+    .replace(/<\/t[dh]\s*>\s*(?=<t[dh][\s>\/])/gi, ' | ')
+    .replace(/<\/tr\s*>/gi, '\x00')
     .replace(/<[^<>]+>/g, ' ')
     .replace(/&nbsp;/gi, ' ')
     .replace(/&lt;/gi, '<')
@@ -230,5 +252,6 @@ export function htmlToReadableText(html: string): string {
     .replace(/&quot;/gi, '"')
     .replace(/&amp;/gi, '&') // last, so "&amp;lt;" stays the text "&lt;"
     .replace(/\s+/g, ' ')
+    .replace(/ ?\x00 ?/g, '\n')
     .trim();
 }
