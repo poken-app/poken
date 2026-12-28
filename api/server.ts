@@ -803,7 +803,7 @@ function buildServer(): http.Server {
   }
 
   /** Vision analysis for PDFs, images and videos; plain text extraction (plus OCR for images) otherwise or on failure. */
-  async function extractMaterialTextWithFallback(name: string, buf: Buffer, mimeType: string, maxChars: number, alive: () => boolean): Promise<{ content: string; error?: string }> {
+  async function extractMaterialTextWithFallback(name: string, buf: Buffer, mimeType: string, alive: () => boolean): Promise<{ content: string; error?: string }> {
     const isPdf = mimeType === 'application/pdf' || name.toLowerCase().endsWith('.pdf');
     const isImage = isImageLikeFile(mimeType, name);
     const isVideo = isVideoMime(mimeType);
@@ -813,7 +813,7 @@ function buildServer(): http.Server {
         const formatted = isVideo
           ? formatVideoForContext(await processVideoMaterial(ai, buf, name, mimeType))
           : formatForContext(isPdf ? await readPdf(ai, buf, name, alive) : await analyzeImageWithVision(ai, buf, mimeType, name));
-        return { content: formatted.slice(0, maxChars) };
+        return { content: formatted };
       } catch (e: any) {
         if (!alive()) throw e;
         console.error('[Poken] Vision analysis failed, falling back to text:', e.message);
@@ -830,9 +830,10 @@ function buildServer(): http.Server {
     }
     const trimmed = text.trim();
     if (!trimmed) return { content: '', error: isImage || isVideo ? 'Could not analyze it. Try again.' : error };
-    const content = trimmed.slice(0, maxChars) + (trimmed.length > maxChars ? '\n\n[… truncated …]' : '');
-    return { content };
+    return { content: trimmed };
   }
+
+  const shorten = (text: string, max: number) => text.length > max ? text.slice(0, max) + '\n\n[… truncated …]' : text;
 
   async function fetchUrlContextNote(url: string): Promise<string | null> {
     try {
@@ -1458,14 +1459,18 @@ function buildServer(): http.Server {
     async function processMaterialFile({ name, buf, mimeType }: SharedFile): Promise<string> {
       sendJson({ type: 'material_processing', filename: name });
       try {
-        const { content, error } = await takeTurn(buf.length, alive, () => extractMaterialTextWithFallback(name, buf, mimeType, 20_000, alive));
+        let { content, error } = await takeTurn(buf.length, alive, () => extractMaterialTextWithFallback(name, buf, mimeType, alive));
+        const cut = content.length > 20_000;
+        content = shorten(content, 20_000);
         if (content) {
           // A later Gemini session without a resumption handle learns of the file only from here.
           // When it is full the oldest text goes: the files just shared are the ones being talked about.
           materialsContext = (materialsContext + '\n\n---\n[From file: ' + name + ']\n' + content).slice(-MAX_MATERIALS_CHARS * 2);
           sendJson({ type: 'session_context', materialsContext });
         }
-        sendJson({ type: 'material_processed', filename: name, ...(content ? {} : { failed: true, reason: `Couldn't read "${name}". Your student hasn't seen it.` }) });
+        sendJson({ type: 'material_processed', filename: name, ...(content
+          ? cut && { reason: `"${name}" is long. Your student only has the first part of it.` }
+          : { failed: true, reason: `Couldn't read "${name}". Your student hasn't seen it.` }) });
         if (content) return `[The teacher has shared a study material: "${name}".]\n\nContent:\n${content}`;
         return `[The teacher has shared a file: "${name}".]${error ? ` (${error})` : ''}`;
       } catch (e: any) {
@@ -1559,6 +1564,7 @@ function buildServer(): http.Server {
     async function startSessionWithMaterials() {
       let fullMaterials = resumed ? resumeMaterialsContext : materials;
       const total = pendingMaterialFiles.length;
+      const cut: string[] = !resumed && materials.length > MAX_MATERIALS_CHARS * 2 ? ['your notes'] : [];
 
       if (total > 0) {
         sendJson({ type: 'info', message: `Analyzing ${total} file${total > 1 ? 's' : ''} with AI vision...` });
@@ -1567,7 +1573,7 @@ function buildServer(): http.Server {
           pendingMaterialFiles.splice(0).map(async (f, idx) => {
             sendJson({ type: 'material_progress', filename: f.name, status: 'processing', current: idx + 1, total });
             try {
-              const { content } = await takeTurn(f.buf.length, alive, () => extractMaterialTextWithFallback(f.name, f.buf, f.mimeType, MAX_MATERIALS_CHARS, alive));
+              const { content } = await takeTurn(f.buf.length, alive, () => extractMaterialTextWithFallback(f.name, f.buf, f.mimeType, alive));
               return { name: f.name, content };
             } finally {
               f.release();
@@ -1577,15 +1583,16 @@ function buildServer(): http.Server {
         );
         for (const r of results) {
           if (r.status === 'fulfilled' && r.value.content) {
-            fullMaterials += '\n\n---\n[From file: ' + r.value.name + ']\n' + r.value.content.slice(0, MAX_MATERIALS_CHARS);
+            const { name, content } = r.value;
+            fullMaterials += '\n\n---\n[From file: ' + name + ']\n' + shorten(content, MAX_MATERIALS_CHARS);
+            if (content.length > MAX_MATERIALS_CHARS || fullMaterials.length > MAX_MATERIALS_CHARS * 2) cut.push(`"${name}"`);
           } else if (r.status === 'fulfilled') {
             notices.push(`Couldn't read "${r.value.name}". Your student hasn't seen it.`);
           }
         }
       }
-      if (fullMaterials.length > MAX_MATERIALS_CHARS * 2) {
-        fullMaterials = fullMaterials.slice(0, MAX_MATERIALS_CHARS * 2) + '\n\n[… truncated …]';
-      }
+      fullMaterials = shorten(fullMaterials, MAX_MATERIALS_CHARS * 2);
+      if (cut.length) notices.push(`Too long to read in full: ${cut.join(', ')}. Your student has only the first part, or none of it.`);
       materialsContext = fullMaterials;
       // The client holds this so a handover never re-runs vision analysis.
       sendJson({ type: 'session_context', materialsContext });
@@ -1751,7 +1758,7 @@ function buildServer(): http.Server {
       // Pre-session: only the messages below; everything else is dropped.
       if (!sessionReady) {
         if (parsed.type === 'materials_text' && typeof parsed.text === 'string') {
-          materials = clip(parsed.text, MAX_MATERIALS_CHARS * 2);
+          materials = clip(parsed.text, MAX_MATERIALS_CHARS * 2 + 1); // one over shows it was cut
           return;
         }
         if (parsed.type === 'learn_index') {

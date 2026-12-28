@@ -390,6 +390,11 @@ const checks = {
     p.sockets[0].terminate();
     await until('the message', () => /slides\.txt/.test(p.el('sessionToast').textContent));
     assert.equal(p.run('sessionDocs.map(d => d.name).join()'), 'read.txt');
+    // The timer of an older message must not hide the newer one.
+    p.run('var hid = 0; hideSessionToast = () => { hid++; }; showSessionToast("a"); hideSessionToastIn(5); showSessionToast("b")'); await wait(30);
+    assert.equal(p.run('hid'), 0);
+    p.run('hideSessionToastIn(5)'); await wait(30);
+    assert.equal(p.run('hid'), 1);
     p.run('disconnect(true)');
   },
   'camera switched off while it starts stays off, and a reconnect opens one mic': async () => {

@@ -329,6 +329,14 @@ const checks: [string, () => Promise<void>][] = [
     await until('a token with them', () => JSON.stringify(c.of('session_state').at(-1) ?? '').includes('LATEWORDS'));
     c.ws.terminate();
   }],
+  ['the teacher is told when notes or a file are too long to read in full', async () => {
+    const piece = (name: string) => ({ type: 'material_file', name, mimeType: 'text/plain', base64: Buffer.from('x'.repeat(40_000)).toString('base64') });
+    const { c } = await lesson({}, c => { c.send({ type: 'materials_text', text: 'n'.repeat(60_001) }); c.send(piece('A.txt')); });
+    await until('the notice', () => c.of('notice').some(n => /your notes, "A.txt"/.test(n.message)));
+    c.send(piece('B.txt'));
+    await until('the answer', () => c.of('material_processed').some(m => m.filename === 'B.txt' && /first part/.test(m.reason)));
+    c.ws.terminate();
+  }],
   ['7. a message over 1 MB closes that connection only', async () => {
     const { c } = await lesson();
     const other = await connect();

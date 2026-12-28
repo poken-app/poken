@@ -1712,8 +1712,10 @@ if (toggleCoachingBtn) {
 }
 
 // ── In-session file drop and upload ─────────────────────────────────────────
+let toastShown = 0;
 function showSessionToast(message, style, withProgress = false) {
   if (!sessionToast) return;
+  toastShown++;
   sessionToast.textContent = message;
   if (withProgress) {
     const bar = document.createElement("span");
@@ -1725,6 +1727,11 @@ function showSessionToast(message, style, withProgress = false) {
 }
 function hideSessionToast() {
   sessionToast?.classList.remove("visible");
+}
+/** Hides the toast on screen now, and never a newer one that took its place. */
+function hideSessionToastIn(ms) {
+  const mine = toastShown;
+  setTimeout(() => { if (mine === toastShown) hideSessionToast(); }, ms);
 }
 
 // In-session material analyses still awaiting the server's material_processed ack.
@@ -1741,7 +1748,7 @@ function resetMaterialAnalyses(lessonGoesOn = false) {
   for (const d of lost) { URL.revokeObjectURL(d.url); sessionDocs.splice(sessionDocs.indexOf(d), 1); }
   if (viewMaterialBtn) viewMaterialBtn.hidden = !sessionDocs.length;
   showSessionToast(`The connection dropped before your student read ${lost.map(d => `"${d.name}"`).join(", ")}. Share it again.`, "error");
-  setTimeout(() => { if (!materialAnalysesInFlight) hideSessionToast(); }, 8000);
+  hideSessionToastIn(8000);
 }
 
 // In-session uploads only infer document types from the extension; other untyped files are refused.
@@ -1755,14 +1762,14 @@ async function sendSessionMaterialFile(file) {
   const base64 = problem ? "" : await readFileBase64(file);
   if (!base64) {
     showSessionToast(problem || `Couldn't read "${file.name}".`, "error");
-    setTimeout(() => { if (!materialAnalysesInFlight) hideSessionToast(); }, 5000);
+    hideSessionToastIn(5000);
     return;
   }
 
   // Not queued: the queue is for speech, and the server is not ready for a file until the lesson is back.
   if (handoverInProgress || !wsOpen()) {
     showSessionToast(`"${file.name}" was not shared. Try again once you're reconnected.`, "error");
-    setTimeout(() => { if (!materialAnalysesInFlight) hideSessionToast(); }, 5000);
+    hideSessionToastIn(5000);
   } else {
     try {
       sendFile(ws, { name: file.name, mimeType, base64 });
@@ -2856,8 +2863,8 @@ async function connect(opts = {}) {
         sock.send(JSON.stringify({ type: "resume", token: resumeToken, materialsContext }));
       } else if (sessionMaterials) {
         // Pasted notes go over the socket, not the URL (URLs are logged and length-capped).
-        // The server reads the first 60,000 characters.
-        sock.send(JSON.stringify({ type: "materials_text", text: sessionMaterials.slice(0, 60_000) }));
+        // The server reads the first 60,000 characters, and says so when it gets one more.
+        sock.send(JSON.stringify({ type: "materials_text", text: sessionMaterials.slice(0, 60_001) }));
       }
       // The explanations behind those notes, so the reflection can point its gaps back at them.
       // Sent again after a reconnect, like the question below: the server keeps neither.
@@ -2948,7 +2955,7 @@ async function connect(opts = {}) {
         }
         if (!resuming && sessionLearnNotes) {
           showSessionToast("Your student has read your Learn notes on this topic", "success");
-          setTimeout(() => hideSessionToast(), 4000);
+          hideSessionToastIn(4000);
         }
         if (resuming) {
           if (oldWs) { oldWs.onclose = null; try { oldWs.close(); } catch (_) {} oldWs = null; }
@@ -2996,7 +3003,7 @@ async function connect(opts = {}) {
         selectedPersona = msg.persona;   // the resume URL is built from this, so a handover keeps it
         if (sessionPersonaEl) sessionPersonaEl.value = msg.persona;
         showSessionToast(`Your student is now ${msg.persona}`, "success");
-        setTimeout(() => hideSessionToast(), 3000);
+        hideSessionToastIn(3000);
         storeSessionForResume();
       }
 
@@ -3004,7 +3011,7 @@ async function connect(opts = {}) {
         sessionLanguage = msg.language;
         if (sessionLanguageEl) sessionLanguageEl.value = msg.language;
         showSessionToast(msg.source === "request" ? `Switched to ${msg.language}` : `Detected ${msg.language} — switched`, "success");
-        setTimeout(() => hideSessionToast(), 3000);
+        hideSessionToastIn(3000);
         storeSessionForResume();
       }
 
@@ -3012,15 +3019,15 @@ async function connect(opts = {}) {
       if (msg.type === "session_context") { materialsContext = msg.materialsContext || ""; }
       if (msg.type === "notice" && msg.message) {
         showSessionToast(msg.message, "error");
-        setTimeout(() => { if (!materialAnalysesInFlight) hideSessionToast(); }, 8000);
+        hideSessionToastIn(8000);
       }
       if (msg.type === "material_processed" && materialAnalysesInFlight > 0) {
         materialAnalysesInFlight--;
         const read = sessionDocs.find(d => d.reading && d.name.slice(0, 200) === msg.filename);
         if (read) read.reading = false;
         if (materialAnalysesInFlight === 0 || msg.reason) {
-          showSessionToast(msg.failed ? (msg.reason || `Couldn't read "${msg.filename}"`) : `Shared "${msg.filename}" with class`, msg.failed ? "error" : "success");
-          setTimeout(() => hideSessionToast(), msg.reason ? 5000 : 2800);
+          showSessionToast(msg.reason || (msg.failed ? `Couldn't read "${msg.filename}"` : `Shared "${msg.filename}" with class`), msg.failed || msg.reason ? "error" : "success");
+          hideSessionToastIn(msg.reason ? 5000 : 2800);
         }
         if (!msg.failed) {
           const doc = sessionDocs.find((d) => d.name === msg.filename) || sessionDocs[sessionDocs.length - 1];
