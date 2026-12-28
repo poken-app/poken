@@ -163,7 +163,8 @@ let selectedPersona  = "eager";
 const sessionPersonaEl = document.getElementById("sessionPersona");
 if (sessionPersonaEl) {
   sessionPersonaEl.addEventListener("change", () => {
-    if (wsOpen() || handoverInProgress) wsSend(JSON.stringify({ type: "set_persona", persona: sessionPersonaEl.value }));
+    // Before the lesson is ready the server drops it; Tab reaches this picker behind the loading screen.
+    if ((wsOpen() && sessionReady) || handoverInProgress) wsSend(JSON.stringify({ type: "set_persona", persona: sessionPersonaEl.value }));
     else sessionPersonaEl.value = selectedPersona;
   });
 }

@@ -352,6 +352,13 @@ const checks = {
     b.run('updateResumeButton()');
     assert.equal(b.el('resumeSessionBtn').disabled, false);
   },
+  'the persona picker does not take a change the lesson would drop': async () => {
+    const p = page(port); cfg.openDelay = 100;
+    await p.run('connect()'); await until('open', () => p.run('wsOpen() && !sessionReady'));
+    p.el('sessionPersona').value = 'skeptic'; p.el('sessionPersona').fire('change');
+    assert.equal(p.el('sessionPersona').value, p.run('selectedPersona'));
+    p.run('disconnect(true)');
+  },
   'M mutes, but not with Cmd or Ctrl held or in a dropdown': async () => {
     const b = browser(); b.load('app.js'); b.el('session-screen').style.display = 'flex'; b.run('_startupPlayed = true'); // the first key press plays a sound
     const press = e => b.ctx.document.fire('keydown', { key: 'm', target: { tagName: 'BODY' }, ...e });
