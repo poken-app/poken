@@ -2064,8 +2064,9 @@ function endTeacherTurn() {
   suppressAudio = false; // teacher stopped — allow next student response
   wsSend(JSON.stringify({ type: "speech_end", media: { camera: cameraEnabled, whiteboard: whiteboardEnabled, screen: screenEnabled } }));
 
-  lastTeacherFinalizedAt = Date.now();
   const entryToClean = currentTeacherEntry;
+  // With no line yet, the words still to come are not the end of an earlier one, maybe an earlier lesson's.
+  if (entryToClean) lastTeacherFinalizedAt = Date.now();
   currentTeacherEntry = null;
   if (entryToClean && entryToClean.rawText.trim()) {
     cleanupEntry(entryToClean, false).catch(() => {});

@@ -1819,6 +1819,10 @@ const checks = {
     await feed({ type: 'teacher_transcript', text: 'And also ' }); p.el('chatInput').value = '6 CO2'; p.run('sendChatMessage()');
     await feed({ type: 'transcript', text: 'Oh!' }); await feed({ type: 'teacher_transcript', text: 'air.' });
     assert.deepEqual(lines().slice(2), ['And also air.', '6 CO2', 'Oh!']);
+    // The next lesson: the pause is noticed before any of the first words have come back.
+    body.children.length = 0; p.run('lastTeacherFinalizedAt = 0; currentTeacherEntry = null; endTeacherTurn()');
+    await feed({ type: 'teacher_transcript', text: 'Hello.' });
+    assert.deepEqual(lines(), ['Hello.']);
     p.run('disconnect(true)');
   },
   'late words of a reply reopen its line only while nothing has come after it': async () => {

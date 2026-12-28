@@ -122,6 +122,15 @@ const signedIn = async (opts) => { const d = db(), p = page(d, opts); d.auth('A'
 const once = (d, table, op, times = 1) => { let k = 0; d.net.fail = (t, o) => t === table && o === op && k++ < times; };
 
 const checks = {
+  'a mastery mark does not store an explanation still being written': async () => {
+    const { d, p } = await signedIn(); await p.learn('Vaccines');
+    let n = 0, end; p.ctx.fetch = async () => ({ ok: true, body: { getReader: () => ({ read: () => (n++ ? new Promise(r => end = r) : Promise.resolve({ done: false, value: new TextEncoder().encode('data: {"text":"Half an"}\n\n') })) }) } });
+    await p.followup('Why?');
+    p.el('learnTree').querySelectorAll = () => p.ctx.pokenLearnIndex('Vaccines').map(n => ({ dataset: { nodeId: n.id } }));
+    assert.match(p.ctx.pokenLearnNotes('Vaccines', 9999), /Half an/); p.ctx.pokenLearnReflection({}, 'Vaccines'); await wait();
+    end({ done: true }); await wait();
+    assert.deepEqual(d.t.learn_nodes.map(r => r.body), ['About Vaccines.']);
+  },
   'a topic that could not be created is created by the next save': async () => {
     const { d, p } = await signedIn(); once(d, 'learn_topics', 'insert');
     await p.learn('Vaccines');

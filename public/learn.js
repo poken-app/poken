@@ -579,7 +579,8 @@
     // Left before any of it was saved: the topic just made would be listed and open as a blank page.
     if (fresh && tid && tid !== topicId) return s.deleteTopic?.(tid);
     // Earlier failures go first: a branch is refused until its parent is in.
-    for (const n of nodes.filter(n => n === node || (owed(n) && !n.streaming && worthSaving(n)))) {
+    // Never one still being written, a mastery mark included: the save that ends it carries the mark.
+    for (const n of nodes.filter(n => !n.streaming && (n === node || (owed(n) && worthSaving(n))))) {
       if (!tid || tid !== topicId) return;               // not saved, or the tree was switched
       if (n.imageData && !n.imagePath) {
         const path = await s.uploadDiagram(n.id, n.imageData.base64, n.imageData.mimeType);
