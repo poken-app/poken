@@ -371,8 +371,14 @@ future model swap goes quiet:
   100 to 146 MB; it stops at 250 MB and the file goes to Gemini vision instead.
 - `server/office-math.ts` writes Word and PowerPoint equations as text and answers `[equation]` for anything it is not
   sure of, because a wrong formula gets taught. Test changes with a file saved by real Word, not only made-up XML.
+- Files fail quietly: the student gets most of the text, and nobody hears about the rest. So a cut file, a PDF page
+  without text and a link that can't be opened are each named on screen or in the text the student gets.
+- `officeText` checks its text limit first in the loop. At the bottom, a `continue` for table cells skipped it, and a
+  40 KB file took 589 MB. Speaker notes come after all the slides, or long ones push the last slides past the limit.
+- The Learn page deletes a half-written explanation when it gets an `error`. One that Gemini stopped early is sent as
+  text with a note at the end, never as an error.
 - Uploaded files are hostile input. A regex that can match the same text in two ways let a file under 1 KB freeze the
-  server for 9 seconds. Time new patterns on 200,000 repeated characters.
+  server for 9 seconds, and later an 18 KB one for 31. Time new patterns on 400,000 repeats of each character they use.
 - Production runs Node 20, whose `TextDecoder` leaves the curly quotes of Windows text as control characters. Run
   `npm run verify` on Node 20 too; CI does, and it also starts the container with 512 MB.
 - An empty `gaps` list means a perfect lesson. A reflection that could not be written carries `failed: true`, or
@@ -391,8 +397,8 @@ future model swap goes quiet:
 - **ESM needs explicit `.js` extensions on relative imports** (`'../server/x.js'`). `tsx`
   tolerates the bare form; plain Node does not (`ERR_MODULE_NOT_FOUND`).
 - **`pdf-parse` is imported lazily.** Its `pdfjs-dist` can throw `DOMMatrix is not defined` at
-  import time when the optional native `@napi-rs/canvas` is absent; it is only the PDF *text
-  fallback* (Gemini vision is the primary PDF path), so it must never take the process down.
+  import time when the optional native `@napi-rs/canvas` is absent; it runs only in
+  the PDF helper process (vision takes over when that fails), so it must never take the process down.
 - **Deleting a CSS/markup range by start/end anchors once took ~100 unrelated lines with it**
   (the toolbar, coaching panel, mic row and timeout-modal styles — shipped unstyled). When
   cutting between anchors, list the selectors in the removed range first and eyeball them;
