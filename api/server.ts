@@ -219,7 +219,8 @@ export function transcriptChunk(raw: string, language: string): string {
   const body = enforceTranscriptLanguage(raw, language)
     .replace(CJK_GAP, '');
   if (!body) return '';
-  return /^\s/.test(raw) && !NO_SPACE_BEFORE.test(body) ? ' ' + body : body;
+  // French puts a space before ? ! ; : %
+  return /^\s/.test(raw) && (!NO_SPACE_BEFORE.test(body) || (language === 'French' && /^[?!;:%]/.test(body))) ? ' ' + body : body;
 }
 
 // A guess by shape. It loses lower-case units and names of three letters or more (mol is listed)
@@ -644,14 +645,14 @@ const reflectionFailed = (topic: string) =>
 /** Strips transcript artefacts from a question: emphasis asterisks ("actually*cells*") and doubled
  *  spaces. A missing space before a quote ("the whole'getting sick' part") is deliberately left:
  *  telling it from a contraction needs a word list, and guessing wrong turns "don't" into "don t". */
-function cleanQuestionText(raw: string): string {
+function cleanQuestionText(raw: string, language: string): string {
   return raw
     // A space, not nothing: the asterisks are often the only word boundary ("actually*cells*").
     .replace(/(?<!(?<!\p{L})[A-Za-z])\*{1,3}(?=\p{L})([^*]*(?!\*)[\p{L}\p{P}])\*{1,3}(?![A-Za-z0-9*])/gu, ' $1 ') // only around words: 3*4, f*g and x**2 stay
     .replace(/(?<![\p{L}\p{N}*])\*\*(?=[^\s*])([^*]*[^\s*])\*\*(?![\p{L}\p{N}*])/gu, '$1') // **pH 7**
     .replace(/(?<=\p{L}{2})\*+(?=[?.!,;:]|$)|^\s*\*+(?:\s+|$)/gu, '') // a stray one, or nothing but asterisks
     .replace(/\s+/g, ' ')
-    .replace(/\s+([,.;:!?])/g, '$1')
+    .replace(language === 'French' ? /\s+([,.])(?![\p{L}\p{N}])/gu : /\s+([,.;:!?])(?![\p{L}\p{N}])/gu, '$1') // ".NET" keeps its space
     .trim()
     .slice(0, 1000)
     .trim();
@@ -661,14 +662,14 @@ const OPEN_QUESTION_REASON_SET = new Set<string>(OPEN_QUESTION_REASONS);
 
 /** Keeps well-formed, de-duplicated open questions. A model-invented reason drops the entry
  *  rather than being coerced, so the database check constraint never rejects one. */
-function openQuestionList(v: unknown): OpenQuestion[] {
+function openQuestionList(v: unknown, language: string): OpenQuestion[] {
   if (!Array.isArray(v)) return [];
   const out: OpenQuestion[] = [];
   const seen = new Set<string>();
   for (const item of v) {
     if (!item || typeof item !== 'object') continue;
     const o = item as Record<string, unknown>;
-    const question = typeof o.question === 'string' ? cleanQuestionText(o.question) : '';
+    const question = typeof o.question === 'string' ? cleanQuestionText(o.question, language) : '';
     const reason = typeof o.reason === 'string' ? o.reason.trim().toLowerCase() : '';
     if (!question || !OPEN_QUESTION_REASON_SET.has(reason)) continue;
     const key = question.toLowerCase();
@@ -692,7 +693,7 @@ function gapLabelFrom(text: string): string {
 
 // Fills defaults, keeps `gaps` a string[] for the UI, and aligns `gapNodes` with it:
 // gapNodes[i].text === gaps[i]; nodeId is one of validIds or null (never a model-invented id).
-export function coerceReflection(parsed: unknown, validIds: string[], topic: string): Reflection {
+export function coerceReflection(parsed: unknown, validIds: string[], topic: string, language = 'English'): Reflection {
   const fb = reflectionFailed(topic);
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return fb;
   const p = parsed as Record<string, unknown>;
@@ -721,7 +722,7 @@ export function coerceReflection(parsed: unknown, validIds: string[], topic: str
     gaps,
     gapNodes,
     keyVocabulary: stringList(p.keyVocabulary),
-    openQuestions: openQuestionList(p.openQuestions),
+    openQuestions: openQuestionList(p.openQuestions, language),
   };
   if (typeof p.seededAnswered === 'boolean') out.seededAnswered = p.seededAnswered;
   const ul = p.uiLabels;
@@ -802,7 +803,7 @@ export async function generateReflection(
     });
     // A blocked or empty reply must count as failed: without that flag it reads as a perfect lesson.
     const parsed = JSON.parse(result.text?.trim() || 'null');
-    return parsed?.summary ? coerceReflection(parsed, learnIndex.map(n => n.id), topic) : reflectionFailed(topic);
+    return parsed?.summary ? coerceReflection(parsed, learnIndex.map(n => n.id), topic, language) : reflectionFailed(topic);
   } catch {
     return reflectionFailed(topic);
   }

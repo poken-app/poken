@@ -97,6 +97,7 @@ for (const o of [undefined, 'null', 'https://evil.example', 'https://poken.live.
 
 assert.deepEqual(sharedUrls('Read https://en.wikipedia.org/wiki/Osmosis. Or (https://example.com/a),'), ['https://en.wikipedia.org/wiki/Osmosis', 'https://example.com/a']);
 assert.deepEqual(sharedUrls('看看https://example.com/a。你觉得呢'), ['https://example.com/a']);
+assert.deepEqual(sharedUrls('«https://example.com/été» y ‘https://example.com/b’ https://fr.wikipedia.org/wiki/L’Étranger', 9), ['https://example.com/été', 'https://example.com/b', 'https://fr.wikipedia.org/wiki/L’Étranger']);
 assert.deepEqual(sharedUrls('https://en.wikipedia.org/wiki/Mercury_(planet)!'), ['https://en.wikipedia.org/wiki/Mercury_(planet)']);
 assert.deepEqual(sharedUrls('https://zh.wikipedia.org/wiki/光合作用?x=1.2'), ['https://zh.wikipedia.org/wiki/光合作用?x=1.2']);
 

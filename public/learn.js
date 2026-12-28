@@ -1211,6 +1211,8 @@
     "der das und ist sind nicht warum wie wer wann wenn ein eine einen einem einer den dem des sich auch oder aber mit von für auf " +
     "les des une est sont pas pourquoi comment quand qui quoi dans avec pour sur que mais ou ces cette elle ils " +
     "uma umas dos das não são como porquê quando onde com mas mais isso isto essa esse " +
+    "werden wird wurde worden kann können könnte muss müssen haben hat diese dieser " +
+    "peut peuvent être fait font elles leur leurs puede pueden ser tiene tienen hay pode podem tem têm " +
     "क्या क्यों कैसे कहाँ कौन होता होती होते हैं और नहीं लिए यह वह इस उस करता करती करते " +
     "لماذا كيف ماذا متى أين هذا هذه ذلك التي الذي على إلى عند تكون يكون ليس " +
     "为什么 什么 如何 怎么 怎样 我们 你们 他们 它们 这个 那个 这些 那些 一个 可以 需要 因为 所以 但是 不是 就是").split(" "));

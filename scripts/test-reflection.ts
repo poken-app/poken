@@ -194,6 +194,8 @@ const topic = 'Photosynthesis';
   assert.equal(r.openQuestions[0].question, 'I thought memory cells were actually cells that make antibodies?', 'emphasis asterisks stripped');
   assert.equal(r.openQuestions[1].question, 'Spaced out question?', 'runs of whitespace collapsed');
   assert.equal(r.openQuestions[2].question, 'Does the stress land right at the end?', 'no space left stranded before punctuation');
+  const fr = coerceReflection({ openQuestions: [{ question: 'Pourquoi .NET et « bout-il » ?', reason: 'wrong' }] }, [], 'x', 'French');
+  assert.equal(fr.openQuestions[0].question, 'Pourquoi .NET et « bout-il » ?');
   assert.equal(r.openQuestions.length, 3, 'a question that was only asterisks is dropped, not kept as empty');
 }
 {

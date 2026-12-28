@@ -90,6 +90,8 @@ assert.equal(transcriptChunk('对吗？', 'English'), '');
 assert.equal(enforceTranscriptLanguage('123。', 'English'), '123.');
 assert.equal(enforceTranscriptLanguage('光合作用，对吗？', 'Simplified Chinese'), '光合作用，对吗？');
 assert.equal(transcriptChunk(' water', 'English'), ' water');
+assert.equal(transcriptChunk(' ?', 'French'), ' ?');
+assert.equal(transcriptChunk(' ?', 'German'), '?');
 assert.equal(transcriptChunk(' 光', 'Simplified Chinese'), '光');
 assert.equal(transcriptChunk(',', 'English'), ',');
 assert.equal(transcriptChunk(' 陽光', 'English'), '');

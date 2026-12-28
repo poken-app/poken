@@ -118,8 +118,8 @@ export function decodeText(buf: Buffer, charset = ''): string {
 }
 
 // ── Fetching a link a user typed ─────────────────────────────────────────────
-// A link ends at a space, or at Chinese, Arabic (، ؛ ؟ ۔) or Hindi (। ॥) punctuation.
-const URL_IN_TEXT = /https?:\/\/[^\s<>"\]\u2018-\u201f\u2026\u3000-\u303f\uff00-\uff65\u060c\u061b\u061f\u06d4\u0964\u0965]+/gi;
+// A link ends at a space, a « » quote mark, or Chinese, Arabic (، ؛ ؟ ۔) or Hindi (। ॥) punctuation.
+const URL_IN_TEXT = /https?:\/\/[^\s<>"\]\u2018\u201a-\u201f\u00ab\u00bb\u2039\u203a\u2026\u3000-\u303f\uff00-\uff65\u060c\u061b\u061f\u06d4\u0964\u0965]+/gi;
 
 /** The first two links in a typed message, without the punctuation of the sentence around them. */
 export function sharedUrls(text: string, max = 2): string[] {
@@ -127,7 +127,7 @@ export function sharedUrls(text: string, max = 2): string[] {
   return [...new Set((text.match(URL_IN_TEXT) || []).map(url => {
     // A ")" stays when the link opened it, as in /wiki/Mercury_(planet).
     let extra = count(url, ')') - count(url, '('), end = url.length;
-    while ('.,;:!?}*\''.includes(url[end - 1]) || (url[end - 1] === ')' && extra-- > 0)) end--;
+    while ('.,;:!?}*\'’'.includes(url[end - 1]) || (url[end - 1] === ')' && extra-- > 0)) end--;
     return url.slice(0, end);
   }))].slice(0, max);
 }

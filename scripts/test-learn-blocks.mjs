@@ -100,6 +100,11 @@ assert.equal(blocksOf('| a | b |\n|---|---|\n| 1 | 2 |')[0].kind, 'table');
   const a = src.indexOf('  const STOPWORDS'), b = src.indexOf('  // Which paragraph is the gap about?');
   const { wordsOf, matchScore } = new Function(`${src.slice(a, b)}; return { wordsOf, matchScore };`)();
   const score = (q, text) => matchScore(new Set(wordsOf(q)), text);
+  // "can be" in another language is no match either
+  assert.ok(score('Pourquoi les feuilles peuvent-elles être jaunes ?', 'Les factures peuvent être envoyées.') < 10);
+  assert.ok(score('¿Por qué las hojas pueden tener color?', 'Los billetes pueden tener varios tamaños.') < 10);
+  assert.ok(score('Por que as folhas podem ficar amarelas?', 'Os bilhetes podem chegar tarde.') < 10);
+  assert.ok(score('Warum werden die Blätter gelb?', 'Die Münzen werden geliefert.') < 6);
   assert.ok(score('Warum ist der Himmel blau und nicht rot?', 'Das Herz und die Lunge sind nicht klein, und der Magen ist groß.') < 6);
   assert.ok(score('¿Por qué las plantas son verdes?', 'Las ventas son muy altas, por eso las empresas crecen.') < 6);
   assert.ok(score('पौधे हरे क्यों होते हैं?', 'बादल क्यों होते हैं और बारिश कैसे होती है।') < 6);
