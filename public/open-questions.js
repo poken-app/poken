@@ -215,12 +215,10 @@
   // undo a restore that just re-opened it after the Google redirect.
   window.pokenAuth?.onAuthChange((u) => {
     const wasSignedIn = !!user;
-    if (user?.id !== u?.id) { rows = []; listEl.replaceChildren(); }   // they were the last person's
+    if (user?.id !== u?.id) { loads++; rows = []; listEl.replaceChildren(); }   // they were the last person's
     user = u;
     linkEl.hidden = !u;
     if (!u) {
-      loads++;
-      rows = [];
       if (wasSignedIn && screenEl.style.display === "block") toLanding();
     } else if (screenEl.style.display === "block") {
       load();

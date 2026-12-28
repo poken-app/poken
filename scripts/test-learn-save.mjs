@@ -322,6 +322,9 @@ const checks = {
       p.el('learn-screen').style.display = 'none'; d.auth(next); await wait(200);
       assert.doesNotMatch(text(p.el('learnTopics')), /Diary/);
       p.el('learn-screen').style.display = 'block';
+      d.auth('A'); await wait(200); p.el('openQuestionsLink').fire('click'); await wait(20);
+      p.el('questions-screen').style.display = 'none'; d.auth(next); await wait(200);
+      assert.doesNotMatch(text(p.el('questionsList')), /PRIVATE/);
       // "Learn about it"
       d.auth('A'); await wait(200);
       const learning = p.ctx.pokenLearnFromQuestion({ topicTitle: 'As question', question: 'What did they write there?', language: 'English' });
