@@ -54,6 +54,7 @@
   let seq = 0;             // creation order ("oldest first" when trimming teaching notes)
   let topicId = null;      // this tree's learn_topics row, once saved
   let topicReady = null;   // Promise<topicId|null>; node saves wait on it
+  let draftId;             // this tree's topic id, so a create whose answer was lost does not make a second one
   let owner = null;        // id of the person whose tree this is; it never goes into another account
   let pending = null;      // current selection: { nodeId, blockIdx, text, context }
   let askMode = false;     // toolbar shows the question input; ignore selection changes meanwhile
@@ -358,7 +359,7 @@
 
   function reset() {
     nodes = []; seq = 0; pending = null;   // not streamingCount: a request still running takes itself off
-    topicId = null; topicReady = null; owner = user?.id ?? null;
+    topicId = null; topicReady = null; draftId = crypto.randomUUID(); owner = user?.id ?? null;
     treeEl.innerHTML = "";
     hideToolbar();
     teachBtn.disabled = true;
@@ -522,7 +523,7 @@
   const extrasOf = (n) => (n.terms || n.suggestions ? { keyTerms: n.terms || [], suggestions: n.suggestions || [] } : null);
 
   function startSavedTopic() {
-    const p = store().createTopic({ title: topic, language: topicLang || langEl.value }).then(id => {
+    const p = store().createTopic({ id: draftId, title: topic, language: topicLang || langEl.value }).then(id => {
       // Answering after the learner moved on, it must not take over the tree now open.
       if (topicReady === p) { topicId = id; if (!id) topicReady = null; }   // failed: the next save tries again
       return id;
@@ -1616,7 +1617,7 @@
     }
     if (user && !wasSignedIn) saveAll();
     if (!user && wasSignedIn) {
-      topicReady = null; topicId = null;   // stop saving
+      topicReady = null; topicId = null; draftId = crypto.randomUUID();   // stop saving; the old id is the last account's
       clearUpload();   // their file must not go along with the next person's topic
       // A saved tree leaves the screen. One with unsaved work stays, under new ids: the next sign-in
       // saves it as a new topic, and the old ids would move the rows out of the first one.

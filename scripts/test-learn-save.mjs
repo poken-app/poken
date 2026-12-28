@@ -49,7 +49,7 @@ function db() {
       net.log.push(`${op} ${table}`);
       if (net.fail(table, op)) return { data: null, error: { message: 'network' } };
       const mine = t[table].filter(r => r.user_id === asker && filters.every(f => f(r)));
-      if (op === 'insert') { const r = { id: crypto.randomUUID(), user_id: uid, ...payload }; const e = check(table, r); if (e) return { data: null, error: { message: e, code: e === 'fk topic' ? '23503' : '42501' } }; t[table].push(r); return { data: r, error: null }; }
+      if (op === 'insert') { const r = { id: crypto.randomUUID(), user_id: uid, ...payload }; const e = check(table, r); if (e) return { data: null, error: { message: e, code: e === 'fk topic' ? '23503' : '42501' } }; if (t[table].some(x => x.id === r.id)) return { data: null, error: { message: 'duplicate key', code: '23505' } }; t[table].push(r); if (net.lost?.(table)) return { data: null, error: { message: 'network' } }; return { data: r, error: null }; }
       if (op === 'upsert') { for (const p of [payload].flat()) { const old = t[table].find(x => x.id === p.id); const r = { user_id: uid, ...old, ...p }; const e = check(table, r); if (e) return { data: null, error: { message: e, code: e === 'fk topic' ? '23503' : '42501' } }; old ? Object.assign(old, r) : t[table].push(r); } return { error: null }; }
       if (op === 'delete') { for (const r of mine) { t[table].splice(t[table].indexOf(r), 1); if (table === 'learn_topics') t.learn_nodes = t.learn_nodes.filter(n => n.topic_id !== r.id); } return { error: null }; }
       if (op === 'update') { mine.forEach(r => Object.assign(r, payload)); return { error: null }; }
@@ -128,6 +128,11 @@ const checks = {
     await p.followup('Why?');
     assert.deepEqual([d.t.learn_topics.length, labels(d)], [1, ['', 'Why?']]);
     assert.equal(p.leaveWarns(), false);
+  },
+  'a topic whose create answer was lost is not created twice': async () => {
+    const { d, p } = await signedIn(); let k = 0; d.net.lost = t => t === 'learn_topics' && !k++;
+    await p.learn('Vaccines'); await p.followup('Why?');
+    assert.deepEqual([d.t.learn_topics.length, labels(d)], [1, ['', 'Why?']]);
   },
   'leaving warns while an explanation failed to save': async () => {
     const { d, p } = await signedIn(); d.net.fail = (t, o) => t === 'learn_nodes' && o === 'upsert';

@@ -71,15 +71,16 @@
     }
   }
 
-  async function createTopic({ title, language } = {}) {
+  async function createTopic({ id, title, language } = {}) {
     try {
       const ctx = await authed();
       if (!ctx) return null;
       const { data, error } = await ctx.sb
         .from("learn_topics")
-        .insert(compact({ title, language }))
+        .insert(compact({ id, title, language }))
         .select("id")
         .single();
+      if (error?.code === "23505" && id) return id;   // already in: an earlier answer was lost
       if (error) throw error;
       return data?.id ?? null;
     } catch (err) {
