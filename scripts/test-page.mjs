@@ -1727,6 +1727,25 @@ const checks = {
     assert.match(lines('Student')[0], /chlorophyll/);
     p.run('disconnect()');
   },
+  'a lesson stored for Resume is offered to its owner, not to another account that arrived with the page': async () => {
+   for (const [who, shown] of [['A', 'block'], ['B', 'none']]) {
+    const on = []; const b = browser({ addEventListener: (t, f) => { if (t === 'DOMContentLoaded') on.push(f); } }); const c = b.ctx;
+    c.pokenAuth = { onAuthChange: cb => { c.auth = cb; } };
+    c.sessionStorage.setItem('poken_session', JSON.stringify({ token: { v: 1 }, owner: 'A', settings: { topic: 'Cells' }, savedAt: Date.now() }));
+    b.load('app.js'); on.forEach(f => f());
+    c.auth({ id: who }); assert.equal(b.el('resumeSessionBtn').style.display, shown);
+    assert.equal(!!b.run('loadStoredSession()'), who === 'A');
+   }
+  },
+  'a lesson begun signed out is not saved for the second account to sign in during it': async () => {
+    const b = browser(); const c = b.ctx; let saved = 0;
+    c.pokenStore = { listOpenQuestions: async () => [], saveOpenQuestions: async () => ++saved };
+    c.pokenAuth = { onAuthChange: cb => { c.auth = cb; } };
+    b.load('open-questions.js');
+    c.auth(null); c.pokenLessonStarts(); c.auth({ id: 'A' }); c.auth({ id: 'B' });
+    await c.pokenSaveOpenQuestions({ title: 'Cells' }, { openQuestions: [{ question: 'Why?' }] });
+    assert.equal(saved, 0);
+  },
 };
 
 let failed = 0;

@@ -270,6 +270,7 @@ function storeSessionForResume() {
   try {
     sessionStorage.setItem(STORED_SESSION_KEY, JSON.stringify({
       token: resumeToken,
+      owner: lessonAccount,
       materialsContext,
       // materials is the box only: Learn notes are not the teacher's typing, and materialsContext already has them.
       settings: { topic: sessionTopic, language: sessionLanguage, persona: selectedPersona, materials: materialsEl.value, seed: window.pokenSeedQuestion, learnTopic: window.pokenLearnTopicId?.(sessionTopic) || resumedLearnTopic },
@@ -284,6 +285,8 @@ function loadStoredSession() {
     if (!raw) return null;
     const data = JSON.parse(raw);
     if (!data || !data.token || Date.now() - (data.savedAt || 0) > STORED_SESSION_TTL_MS) return null;
+    // An account that changed while the page was away is never announced as a change.
+    if (data.owner && data.owner !== accountId) return null;
     return data;
   } catch (_) { return null; }
 }
@@ -2729,6 +2732,8 @@ window.addEventListener("DOMContentLoaded", () => {
     const before = accountId;
     lessonAccount ||= user?.id; // a lesson begun signed out becomes that of whoever signs in during it
     accountId = user?.id;
+    storeSessionForResume();   // a guest's lesson has an owner from here on
+    updateResumeButton();
     if (!before || before === accountId) return;
     customTopic.value = materialsEl.value = "";
     window.pokenSeedQuestion = null;
@@ -3013,7 +3018,8 @@ async function connect(opts = {}) {
   if (freshScreen) {
     lessonAccount = accountId;
     lastError = null;
-    if (!resuming) { resumedLearnTopic = null; debugEvents.length = 0; chatInput.value = ""; window.pokenLessonStarts?.(); }   // a draft belongs to the lesson it was typed in
+    if (!resuming) { resumedLearnTopic = null; debugEvents.length = 0; chatInput.value = ""; }   // a draft belongs to the lesson it was typed in
+    window.pokenLessonStarts?.();   // after a reload too: its questions are still one person's
     awaitingReflection = false;
     // Learn Mode and Open Questions call connect() directly, skipping showSetup(), so re-enable End here.
     stopBtn.disabled = false;

@@ -234,6 +234,7 @@
     const wasSignedIn = !!user;
     if (user?.id !== u?.id) { loads++; rows = []; listEl.replaceChildren(); }   // they were the last person's
     user = u;
+    teacher ||= u?.id;   // a lesson begun signed out is of whoever signs in during it
     linkEl.hidden = !u;
     if (!u) {
       if (wasSignedIn && screenEl.style.display === "block") toLanding();
