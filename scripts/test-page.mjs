@@ -786,6 +786,18 @@ const checks = {
     c.document.activeElement = x; b.el('questionsBackBtn').focus = () => { focused = 'back'; };
     await x.click(); assert.equal(focused, 'back');
   },
+  'Learn: a topic is saved in the language it was written in, whatever the list says by then': async () => {
+    const b = browser(), c = b.ctx, made = [];
+    c.pokenStore = { onAuthChange: cb => { c.auth = cb; }, listTopics: async () => [], createTopic: async t => (made.push(t.language), 't1'), saveNode: async () => true };
+    let finish;
+    c.fetch = async url => url.includes('explain')
+      ? new Response(new ReadableStream({ start(s) { finish = () => { s.enqueue(new TextEncoder().encode('data: {"text":"Cells divide."}\n\ndata: {"done":true}\n\n')); s.close(); }; } }))
+      : { ok: false, json: async () => ({}) };
+    b.el('learn-screen').style.display = 'block'; b.load('learn.js'); c.auth({ id: 'u' });
+    b.el('learnLanguage').value = 'English'; b.el('learnTopic').value = 'Cells'; b.el('learnForm').fire('submit'); await wait(20);
+    b.el('learnLanguage').value = 'Spanish'; finish(); await wait(40);
+    assert.deepEqual(made, ['English']);
+  },
   'setup tips keep rotating after a lesson': async () => {
     const b = browser(); b.load('app.js'); b.el('ambientCanvas').parentElement = b.el('p');
     b.run('showSetup()');

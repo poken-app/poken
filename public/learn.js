@@ -45,6 +45,7 @@
   let leavingForSignIn = false;  // suppress the leave warning during the Google redirect
 
   // ── Tree ────────────────────────────────────────────────────────────────
+  let topicLang = "";          // what it was written in; the list can be changed meanwhile
   let topic = "";
   // node: { id (uuid), seq, createdAt, parentId, kind, label, question, afterBlock, text, el, streaming,
   //         terms?, suggestions?, suggestEl?, imagePath?, imageData? }   label = selection or question
@@ -521,7 +522,7 @@
   const extrasOf = (n) => (n.terms || n.suggestions ? { keyTerms: n.terms || [], suggestions: n.suggestions || [] } : null);
 
   function startSavedTopic() {
-    const p = store().createTopic({ title: topic, language: langEl.value }).then(id => {
+    const p = store().createTopic({ title: topic, language: topicLang || langEl.value }).then(id => {
       // Answering after the learner moved on, it must not take over the tree now open.
       if (topicReady === p) { topicId = id; if (!id) topicReady = null; }   // failed: the next save tries again
       return id;
@@ -1475,7 +1476,7 @@
   function rebuild(title, language, rows, { saved = false } = {}) {
     reset();
     topicsEl.replaceChildren();
-    topic = title;
+    topic = title; topicLang = language;
     topicEl.value = title;
     langEl.value = language;
     for (const row of rows) {
@@ -1647,7 +1648,7 @@
     else startTopic(t);
   });
   function startTopic(t) {
-    topic = t;
+    topic = t; topicLang = langEl.value;
     reset();
     topicsEl.replaceChildren();
     hintEl.style.display = "";
