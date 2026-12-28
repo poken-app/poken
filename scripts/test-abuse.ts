@@ -28,7 +28,12 @@ const gemini = http.createServer((req, res) => {
       res.setHeader('content-type', 'text/event-stream');
       let n = 0;
       const cut = body.includes('CUTME') ? ',"finishReason":"RECITATION"' : '';
-      const t = setInterval(() => { streamed++; res.write(`data: {"candidates":[{"content":{"parts":[{"text":"word "}]}${cut}}]}\n\n`); if (cut || ++n === 40) res.end(); }, 25);
+      const t = setInterval(() => {
+        streamed++;
+        const end = cut || (n === 39 && !body.includes('DROPME') ? ',"finishReason":"STOP"' : '');
+        res.write(`data: {"candidates":[{"content":{"parts":[{"text":"word "}]}${end}}]}\n\n`);
+        if (cut || body.includes('DROPME') || ++n === 40) res.end();
+      }, 25);
       return void res.on('close', () => clearInterval(t));
     }
     res.setHeader('content-type', 'application/json');
@@ -255,6 +260,10 @@ const checks: [string, () => Promise<void>][] = [
     const res = await fetch(H + '/api/learn/explain', { method: 'POST', headers: { origin: OK, 'x-forwarded-for': freshIp() }, body: JSON.stringify({ topic: 'CUTME' }) });
     const body = await res.text();
     assert.match(body, /word[\s\S]*stopped early[\s\S]*"done":true/);
+  }],
+  ['an explanation that ends without saying it finished is marked too', async () => {
+    const res = await fetch(H + '/api/learn/explain', { method: 'POST', headers: { origin: OK, 'x-forwarded-for': freshIp() }, body: JSON.stringify({ topic: 'DROPME' }) });
+    assert.match(await res.text(), /word[\s\S]*stopped early[\s\S]*"done":true/);
   }],
   ['an explanation nobody is reading stops being generated', async () => {
     const leave = new AbortController(), was = streamed;

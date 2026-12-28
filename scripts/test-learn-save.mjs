@@ -98,7 +98,7 @@ function page(d, { explain } = {}) {
   const ctx = {
     document: doc, console: { log() {}, info() {}, warn() {}, error: console.error }, fetch, pokenAuth: d.pokenAuth, pokenConfirm: async () => true, alert() {},
     sessionStorage: { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: k => store.delete(k) },
-    setTimeout, clearTimeout, setInterval, clearInterval, TextDecoder, TextEncoder, URL, URLSearchParams, crypto, atob, btoa,
+    setTimeout, clearTimeout, setInterval, clearInterval, TextDecoder, TextEncoder, AbortSignal, AbortController, DOMException, URL, URLSearchParams, crypto, atob, btoa,
     requestAnimationFrame: () => 1, scrollTo() {}, scrollY: 0,
     addEventListener: (t, f) => (listeners[t] ||= []).push(f),
   };

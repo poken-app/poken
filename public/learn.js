@@ -468,7 +468,9 @@
   // Signed in with work that isn't saved (made while signed out, carried across the Google
   // redirect, or finished before sign-in was known): write it all, parents first.
   async function saveAll() {
-    for (const node of [...nodes]) if (!node.saved && !node.streaming) await persist(node);
+    // Once: persist() writes every other unsaved node too, so one call each would try each of them N times.
+    const first = nodes.find(n => !n.saved && !n.streaming && worthSaving(n));
+    if (first) await persist(first);
   }
 
   // Signed in, leaving a tree loses whatever never saved: try once more, then ask.
@@ -815,7 +817,8 @@
   function showError(node, e, fallback) {
     const err = document.createElement("p");
     err.className = "learn-error";
-    err.textContent = (e instanceof TypeError ? "Couldn't reach the server — check your connection and try again." : e.message) || fallback;
+    err.textContent = (e.name === "TimeoutError" ? "This is taking too long. Try again."
+      : e instanceof TypeError ? "Couldn't reach the server — check your connection and try again." : e.message) || fallback;
     node.el.appendChild(err);
   }
 
@@ -828,8 +831,14 @@
       if (thinking?.isConnected) thinking.lastElementChild.textContent = "Still thinking… this can take a moment on a slow connection.";
     }, 8000);
     const stopThinking = () => { clearTimeout(slowTimer); thinking?.remove(); };
+    // A reply that goes quiet is given up on: nothing else on the page can start until it ends.
+    const quiet = new AbortController();
+    let quietTimer;
+    const heard = () => { clearTimeout(quietTimer); quietTimer = setTimeout(() => quiet.abort(new DOMException("", "TimeoutError")), 90_000); };
     try {
+      heard();
       const res = await fetch("/api/learn/explain", {
+        signal: quiet.signal,
         method: "POST",
         headers: { "Content-Type": "application/json" },
         // The upload rides along on every explanation, root and rabbit hole alike, so going
@@ -843,6 +852,7 @@
       for (;;) {
         const { value, done } = await reader.read();
         if (done) break;
+        heard();
         buf += dec.decode(value, { stream: true });
         const events = buf.split("\n\n");
         buf = events.pop();
@@ -865,6 +875,7 @@
       renderBlocks(node);
       showError(node, e, "Explanation failed.");
     } finally {
+      clearTimeout(quietTimer);
       stopThinking();
       endStreaming(node);
       teachBtn.disabled = nodes.length === 0;
@@ -982,6 +993,7 @@
     if (thinking) thinking.lastElementChild.textContent = "Drawing… images take 10–20 seconds.";
     try {
       const res = await fetch("/api/learn/visual", {
+        signal: AbortSignal.timeout?.(120_000),
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
@@ -1362,7 +1374,11 @@
         showFigure(node, `data:${row.image_data.mimeType};base64,${row.image_data.base64}`, `Diagram: ${node.label}`);
       } else if (row.image_path) {
         node.imagePath = row.image_path;
-        store()?.diagramUrl(row.image_path).then(url => { if (url && byId(node.id)) showFigure(node, url, `Diagram: ${node.label}`); });
+        store()?.diagramUrl(row.image_path).then(url => {
+          if (!byId(node.id)) return;
+          if (url) showFigure(node, url, `Diagram: ${node.label}`);
+          else showError(node, new Error("This picture couldn't be loaded. Reopen the topic to try again."));
+        });
       }
     }
     teachBtn.disabled = nodes.length === 0;

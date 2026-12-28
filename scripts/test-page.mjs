@@ -73,7 +73,7 @@ function browser(extra = {}) {
     document: doc, els, console: { log() {}, info() {}, warn() {}, error: (...a) => say('  [page error]', ...a) },
     location: { protocol: 'http:', host: 'x', search: '', href: 'http://localhost/', pathname: '/', hash: '' },
     sessionStorage: store(), localStorage: store(), navigator: { mediaDevices: {} },
-    setTimeout, clearTimeout, setInterval, clearInterval, URL, URLSearchParams, TextDecoder, TextEncoder, crypto, AbortSignal, atob, btoa, Blob,
+    setTimeout, clearTimeout, setInterval, clearInterval, URL, URLSearchParams, TextDecoder, TextEncoder, crypto, AbortSignal, AbortController, DOMException, atob, btoa, Blob,
     requestAnimationFrame: () => 1, cancelAnimationFrame() {}, fetch: async () => ({ ok: true, json: async () => ({}) }),
     addEventListener() {}, removeEventListener() {}, scrollTo() {}, scrollY: 0, innerWidth: 1200, innerHeight: 800,
     MediaStream: class { constructor() {} }, AudioContext: class { addEventListener() {} state = 'running'; currentTime = 0; destination = {}; resume = async () => {}; suspend = async () => {}; close = async () => {}; createGain = () => ({ gain: { value: 0, setTargetAtTime() {} }, connect() {} }); createScriptProcessor = () => ({ connect() {}, disconnect() {} }); createMediaStreamSource = () => ({ connect() {} }); createAnalyser = () => ({ connect() {}, getByteFrequencyData() {}, frequencyBinCount: 8 }); },
@@ -599,6 +599,30 @@ const checks = {
     b.el('learnFile').files = [{ name: 'chapter.pdf', type: 'application/pdf', size: 1000 }];
     await b.el('learnFile').fire('change'); await wait(30);
     assert.match(b.el('learnUploadText').textContent, /start only/);
+  },
+  'Learn: an explanation that never arrives is given up on, and the next topic starts': async () => {
+    const b = browser(), c = b.ctx;
+    let asked = 0;
+    c.pokenStore = { onAuthChange: cb => { c.auth = cb; }, listTopics: async () => [] };
+    c.fetch = (url, init) => (asked++, new Promise((_, no) => init?.signal?.addEventListener('abort', () => no(init.signal.reason))));
+    c.setTimeout = (f, ms) => setTimeout(f, ms === 90_000 ? 40 : ms);
+    b.load('learn.js'); c.auth(null);
+    const go = t => { b.el('learnTopic').value = t; b.el('learnForm').fire('submit'); };
+    go('Cells'); await wait(120);
+    go('Volcanoes'); await wait(10);
+    assert.equal(asked, 2);
+  },
+  'Learn: a failing save tries each explanation once after sign-in': async () => {
+    const b = browser(), c = b.ctx;
+    let tries = 0;
+    c.pokenStore = { onAuthChange: cb => { c.auth = cb; }, listTopics: async () => [], createTopic: async () => 't1', saveNode: async () => (tries++, false) };
+    c.fetch = async url => url.includes('explain')
+      ? new Response('data: {"text":"Cells divide."}\n\ndata: {"done":true}\n\n') : { ok: false, json: async () => ({}) };
+    
+    b.el('learn-screen').style.display = 'block'; b.load('learn.js'); c.auth(null);
+    for (const t of ['A', 'B', 'C']) { b.el('learnFollowupInput').value = t; if (t === 'A') { b.el('learnTopic').value = t; b.el('learnForm').fire('submit'); } else b.el('learnFollowup').fire('submit'); await wait(40); }
+    c.auth({ id: 'u' }); await wait(60);
+    assert.equal(tries, 3);
   },
   'Learn: a saved topic that loads late does not replace a new explanation': async () => {
     const b = browser(), c = b.ctx; let releaseTree, releaseStream, explains = 0;
