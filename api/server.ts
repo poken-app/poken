@@ -256,21 +256,21 @@ const LANGUAGE_ALIASES: [string, string][] = [
   ['hindi', 'Hindi'], ['हिंदी', 'Hindi'], ['हिन्दी', 'Hindi'], ['印地语', 'Hindi'],
   ['arabic', 'Arabic'], ['العربية', 'Arabic'], ['عربي', 'Arabic'], ['阿拉伯语', 'Arabic'],
 ];
-// Two shapes count as a request. "switch to French", "can you guys speak French", "explain it in simple French": only
-// filler words sit between the verb and the language. Read without spaces, because Gemini's speech recognition splits
-// words ("swi tch to chi nese"). "Explain photosynthesis in French, please": anything may sit between, but the language
-// must end the clause. "Explain how the French Revolution started" is neither.
-const FILLER = '(?:it|that|this|again|everything|something|me|us|to|back|over|now|please|language|the|just|only|all|slowly|with|you|our|your|lesson|conversation|answers?|questions?|speaking|talking|teaching|explaining|going|instead|from|'
+// A request is a cue ("switch to", "can you speak", "explain that in", 用, 说) followed by a language that ends its
+// clause. Without that last part, "explain how the French Revolution started" and "let's switch to Chinese dynasties"
+// change the student's language in the middle of a lesson. When in doubt this says no: LANGUAGE_SWITCH_RULE already
+// tells the student to switch when asked, so a missed request costs little and a false one breaks the lesson.
+const FILLER = '(?:it|that|this|again|everything|something|me|us|to|back|over|now|please|language|the|just|only|all|slowly|with|you|our|your|lesson|conversation|speaking|talking|teaching|explaining|going|instead|from|'
   + LANGUAGE_ALIASES.map(([alias]) => alias.replace(/\s/g, '')).filter(a => /^[a-z]+$/.test(a)).join('|') + ')';
-const VERB = "(?:switch|change|speak|talk|(?<!how(?:do|does|would|can|could|to)?(?:you|we|i|they)?(?:all)?)say|continue|go ?on|carry ?on|respond|reply|answer|explain|teach|do (?:this|it)|let['’]?s ?(?:try|do|go|continue))";
-const REQUEST = new RegExp(`${VERB.replace(/ \??/g, '')}${FILLER}{0,6}(?:in|to|into|using)(?:simple|plain|easy|basic|only|just)?$`);
-const SPEAK = /(?:^|[^\p{L}\p{N}]|you(?:guys|all|both|please|to)?|we|us|let['’]?s|please|ok|okay|now|just|everyone|everybody|class|and|then|can|(?:want|like|try|have|need|start)to)(?:speak|talk|try)$/u;
-const REQUEST_IN_CLAUSE = new RegExp(`\\b${VERB.replace('(?<!how(?:do|does|would|can|could|to)?(?:you|we|i|they)?(?:all)?)', '(?<!\\bhow (?:\\w+ ){0,3})')}\\b[^.,?!;:]{0,60}\\s(?:in|to|into|using)\\s+$`);
-const CLAUSE_ENDS = /^\s*(?:$|[^\p{L}\p{N}\s-]|(?:please|now|instead|again|today|then|too|ok|okay|if|from now|for (?:me|us|a)|so|because|since|right now|one more time|thanks?|to (?:me|us))(?![\p{L}\p{N}]))/u;
-// What makes a language name an adjective: "talk in Spanish literature class", "switch to French history".
-const ABOUT_A_PEOPLE = /^(?:-|language(?:s|family)|revolution|war|empire|histor|cultur|people|numeral|invasion|immigra|soldier|forces|colon|king|queen|emperor|government|econom|art|food|cuisine|porcelain|literature|student|settler|troop|army|navy|territor|border|alphabet|grammar|word|version|unification|painter|composer|philosoph|scientist|mathemat|remainder|newyear|class|speaking|side|market|trade)/;
-const REQUEST_CJK = /(?<!(?:[他她它人民国家]们?|学生们?)(?:都|会|也|只|能|可以|常)*)(?:用|说|讲|换成|改用|切换到|切换成|改成|换到)$/;
-const ABOUT_A_PEOPLE_CJK = /^(?:的|人|字|历史|书|写|单词|语法)/;
+const VERB = "(?:switch|change|speak|talk|SAY|continue|go ?on|go ?back|carry ?on|respond|reply|repeat|(?<!the ?|an ?)answer|explain|teach|do (?:this|it)|let['’]?s ?(?:try|do|go|continue))";
+const IN = '(?:in|to|into|using)';
+// These two read the text without spaces, because Gemini's speech recognition splits words ("swi tch to chi nese").
+const REQUEST = new RegExp(`${VERB.replace('SAY', '(?<!es|how(?:do|does|would|can|could|to)?(?:you|we|i|they)?(?:all)?)say').replace(/ \??/g, '')}${FILLER}{0,6}${IN}(?:simple|plain|easy|basic|only|just)?$`);
+const SPEAK = /(?:(?:^|[^\p{L}\p{N}])(?:ok|okay|alright|now|please|so|just|then|everyone|everybody|class|guys|let['’]?s)*|(?:can|could|will|would)(?:you|we)(?:guys|all|both|please|just)*|(?:want|need|like)(?:you|us)(?:all)?to|i(?:want|need|['’]?dlike|wouldlike)to)(?:speak|talk|try|use|backto)$/u;
+const REQUEST_IN_CLAUSE = new RegExp(`\\b${VERB.replace('SAY', '(?<!\\bhow (?:\\w+ ){0,3})say')}\\b[^.,?!;:]{0,60}\\s${IN}\\s+$`);
+const CLAUSE_ENDS = /^\s*(?:$|[^\p{L}\p{N}\s-]|(?:please|now|instead|again|today|then|too|only|mode|slowly|ok|okay|if|when|until|but|so|because|since|thanks?|from (?:now|here)|right now|one more time|(?:to|with) (?:me|us)|for (?:me|us|now|this|a (?:bit|while|moment|minute)|the rest)|and (?:speak|talk|say|then|keep|continue|explain)|i|i['’]m|we|you|can|could|let['’]?s)(?![\p{L}\p{N}]))/u;
+const REQUEST_CJK = /(?<!(?:(?:[他她它人民国]|(?<!大)家|学生)们?)(?:都|会|也|只|能|可以|经常|通常|常|大多|多|一般|主要)*)(?:用|说|讲|说回|换回|切回|换成|改用|切换到|切换成|改成|换到)$/;
+const CLAUSE_ENDS_CJK = /^(?:$|[^\p{L}\p{N}]|[吗吧呢啊呀哦啦嘛了]|好[吗吧不]|讲|说(?!的|明)|回答|继续|解释|聊|教我|来(?!自)|可以|行|就|[跟和给](?:我|大家)|对话|交流|告诉|提问|问我|再|谢|试)/u;
 
 /** The language the teacher asked to switch to, or null. */
 export function detectLanguageSwitchRequest(text: string): string | null {
@@ -282,12 +282,10 @@ export function detectLanguageSwitchRequest(text: string): string | null {
   for (const [alias, lang] of LANGUAGE_ALIASES) {
     const name = alias.replace(/\s+/g, '');
     for (let i = stripped.indexOf(name); i >= 0; i = stripped.indexOf(name, i + 1)) {
-      const before = stripped.slice(Math.max(0, i - 70), i), after = stripped.slice(i + name.length, i + name.length + 20);
-      if (REQUEST_CJK.test(before) && !ABOUT_A_PEOPLE_CJK.test(after)) return lang;
-      if (ABOUT_A_PEOPLE.test(after)) continue;
-      if (REQUEST.test(before) || SPEAK.test(before)) return lang;
-      const end = at[i + name.length - 1] + 1;
-      if (REQUEST_IN_CLAUSE.test(lower.slice(Math.max(0, at[i] - 90), at[i])) && CLAUSE_ENDS.test(lower.slice(end, end + 30))) return lang;
+      const before = stripped.slice(Math.max(0, i - 70), i), end = at[i + name.length - 1] + 1;
+      if (REQUEST_CJK.test(before) && CLAUSE_ENDS_CJK.test(stripped.slice(i + name.length, i + name.length + 4))) return lang;
+      if (!CLAUSE_ENDS.test(lower.slice(end, end + 30))) continue;
+      if (REQUEST.test(before) || SPEAK.test(before) || REQUEST_IN_CLAUSE.test(lower.slice(Math.max(0, at[i] - 90), at[i]))) return lang;
     }
   }
   return null;
@@ -1158,7 +1156,10 @@ function buildServer(): http.Server {
     }
     const heldTexts: string[] = [];
     function sendText(text: string) {
-      if (!session && rejoining) return void heldTexts.push(text); // the Gemini session is being swapped
+      if (!session && rejoining) { // the Gemini session is being swapped
+        if (heldTexts.length < 20) heldTexts.push(text);
+        return;
+      }
       tokenEstimate.textChars += text.length;
       sendToSession({ text });
     }
