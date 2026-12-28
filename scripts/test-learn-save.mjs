@@ -312,6 +312,12 @@ const checks = {
       assert.ok(!p.el('learnTopic').value, 'not offered to ' + next);
     }
   },
+  'the open questions say there are none only once that is known': async () => {
+    const { d, p } = await signedIn(); p.load('open-questions.js'); d.auth('A'); await wait();
+    d.net.delay = () => 60; p.el('openQuestionsLink').fire('click'); await wait(20);
+    assert.equal(p.el('questionsList').children.length, 0);
+    await wait(100); assert.match(p.el('questionsList').children[0].textContent, /Nothing open/);
+  },
   'a list that fails to load says so, and what could not be deleted or closed stays': async () => {
     const all = e => [e, ...(e.children || []).flatMap(all)], text = e => all(e).map(c => c.textContent).join(' ');
     const { d, p } = await signedIn(); p.load('open-questions.js'); d.auth('A'); await wait(); p.ctx.pokenConfirm = async () => true;

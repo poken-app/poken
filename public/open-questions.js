@@ -48,7 +48,7 @@
     screenEl.style.display = "block";
     screenEl.classList.add("fade-in");
     setTimeout(() => screenEl.classList.remove("fade-in"), 300);
-    render();
+    if (rows.length) render(); else listEl.replaceChildren();   // not "Nothing open" before the answer is here
     load();
   }
 
