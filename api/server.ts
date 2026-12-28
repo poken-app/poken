@@ -1598,8 +1598,15 @@ function buildServer(): http.Server {
           const unread: string[] = [];
           for (const u of urls) {
             const note = allow(`link:${ip}`, 30) ? await fetchUrlContextNote(u) : null;
-            if (note) sendText(note);
-            else unread.push(clip(u, 60));
+            if (!note) { unread.push(clip(u, 60)); continue; }
+            sendText(note);
+            // A later Gemini session without a resumption handle learns of the page only from here.
+            // Only while it fits: a link must not push the teacher's own notes out.
+            const more = materialsContext + '\n\n---\n' + note;
+            if (!materialsContext.includes(note) && more.length <= MAX_MATERIALS_CHARS * 2) {
+              materialsContext = more;
+              sendJson({ type: 'session_context', materialsContext });
+            }
           }
           if (unread.length) sendJson({ type: 'notice', message: `Your student couldn't open ${unread.join(' or ')}. Paste the text or upload the file.` });
         })();

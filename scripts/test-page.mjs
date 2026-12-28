@@ -733,6 +733,19 @@ const checks = {
     assert.ok(live.length - from < 5, `${live.length - from} more Gemini sessions`);
     p.run('clearTimeout(setupTimer)');
   },
+  'a linked page is still with the student in the next Gemini session, once': async () => {
+    const get = http.get;
+    const site = http.createServer((_q, r) => { r.setHeader('content-type', 'text/plain'); r.end('the page says 5-10 mg/L'); });
+    await new Promise(r => site.listen(0, '127.0.0.1', r));
+    http.get = (u, o, cb) => (u.hostname === 'page.test' ? get.call(http, `http://127.0.0.1:${site.address().port}/`, cb) : get.call(http, u, o, cb));
+    try {
+      const p = await lesson();
+      p.type('read http://page.test/a'); await until('the page', () => p.run('materialsContext').includes('the page says'));
+      p.type('again http://page.test/a'); await wait(200);
+      assert.equal(p.run('materialsContext').split('the page says').length, 2);
+      p.run('disconnect(true)'); p.run('clearTimeout(setupTimer)');
+    } finally { http.get = get; site.close(); }
+  },
   'a Gemini that accepts and then closes every session is given up on': async () => {
     const p = await lesson();
     p.type('quota lesson'); await until('token', () => p.run('!!resumeToken'));
