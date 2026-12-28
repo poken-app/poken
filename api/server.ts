@@ -1781,7 +1781,8 @@ function buildServer(): http.Server {
       // its own state by a few seconds, so a handle issued right after an exchange can resume a
       // model that is missing that exchange (seen: the student forgot a word taught 4s earlier).
       // A redundant reminder to a model that does remember is harmless; a lost turn is not.
-      const text = (resumed || rejoining) ? resumeBlock() : greeting;
+      // A swap before anyone has said anything still owes the question the teacher came back to answer.
+      const text = (resumed || (rejoining && (!seedQuestion || sessionLog.length))) ? resumeBlock() : greeting;
       setTimeout(() => {
         const sess = getSess();
         if (!sess || sess !== session) return; // replaced meanwhile; the next one gets the held texts

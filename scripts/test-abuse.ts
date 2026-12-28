@@ -746,6 +746,12 @@ const checks: [string, () => Promise<void>][] = [
     d.ws.terminate();
     assert.equal(live.length, n + 1);
   }],
+  ['a Gemini swap before anyone has spoken still asks the open question', async () => {
+    const { c, gem } = await lesson({}, c => c.send({ type: 'seed_question', question: 'WHYWALLS?' })), n = live.length;
+    gem.socket.send(JSON.stringify({ goAway: { timeLeft: '10s' } }));
+    await until('the question', () => live[n]?.got.some(m => m.realtimeInput?.text?.includes('WHYWALLS?')));
+    c.ws.terminate();
+  }],
   ['a forged resume token cannot send Gemini more held text than a real one', async () => {
     const token = { v: 1, held: Array.from({ length: 33 }, (_, i) => `FORGED${i} ` + 'a'.repeat(30_000)) };
     const { c, gem } = await lesson({}, c => c.send({ type: 'resume', token }));
