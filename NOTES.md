@@ -119,6 +119,12 @@ The `[RESUME]` digest block is sent on **every** resume/reopen, handle or not �
 and elapsed time; `session_state` (a fresh token) is pushed after every teacher turn and whenever
 Gemini issues a new handle, and mirrored to `sessionStorage` — so unexpected socket closes
 reconnect with backoff (1s→30s, 3 attempts) and a reloaded tab gets **Resume last session**.
+Two counters in `public/app.js` decide when to give up: `resumeFailures` (attempts in one outage, back to 0 once a
+session is ready) and `shortSessions` (sessions the server gave up on within a minute). With one shared counter, either
+Gemini closing every session reconnected forever, or two short Wi-Fi drops ended a lesson.
+A replaced Gemini session can still deliver messages: only the teacher's words are used from it.
+Words typed while no Gemini session could take them (`heldTexts`) travel in the token too, limited again on the way in
+because the token is whatever the page sends.
 Every Live session also sets `contextWindowCompression: { slidingWindow: {} }` — Gemini's own
 fix for the `code 1007` overflow that used to kill sessions around the 10-minute mark. Token
 estimates are logged per teacher turn (`[Poken][Tokens]`).
@@ -363,6 +369,12 @@ future model swap goes quiet:
   token is all the next connection knows.
 - `--max-old-space-size` does not count buffers, so the PDF helper watches its own memory. Real PDFs peaked at
   100 to 146 MB; it stops at 250 MB and the file goes to Gemini vision instead.
+- `server/office-math.ts` writes Word and PowerPoint equations as text and answers `[equation]` for anything it is not
+  sure of, because a wrong formula gets taught. Test changes with a file saved by real Word, not only made-up XML.
+- Uploaded files are hostile input. A regex that can match the same text in two ways let a file under 1 KB freeze the
+  server for 9 seconds. Time new patterns on 200,000 repeated characters.
+- Production runs Node 20, whose `TextDecoder` leaves the curly quotes of Windows text as control characters. Run
+  `npm run verify` on Node 20 too; CI does, and it also starts the container with 512 MB.
 - An empty `gaps` list means a perfect lesson. A reflection that could not be written carries `failed: true`, or
   Learn Mode marks the topic as mastered.
 - Signing out clears a saved Learn topic from the page. Saving it again on the next sign-in reused the same row ids
