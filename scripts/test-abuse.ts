@@ -568,6 +568,7 @@ const checks: [string, () => Promise<void>][] = [
       [sup(el('groupChr', e(r('x'))), r('2')), '[equation]'],
       ['<m:d>'.repeat(5_000) + r('x') + '</m:d>'.repeat(5_000), '[equation]'],
       ['<m:r><m:t>x</m:t>', '[equation]'],
+      [r('x=1') + '<m:r><w:br/></m:r>' + r('y=2'), 'x=1\ny=2'],
     ];
     for (const [omml, want] of cases) {
       const word = await zip({ 'word/document.xml': `<w:p><w:r><w:t xml:space="preserve">So </w:t></w:r><m:oMathPara><m:oMath>${omml}</m:oMath></m:oMathPara></w:p>` });
@@ -575,6 +576,8 @@ const checks: [string, () => Promise<void>][] = [
       const slide = await zip({ 'ppt/slides/slide1.xml': `<a:p><mc:AlternateContent><mc:Choice Requires="a14"><a14:m><m:oMathPara><m:oMath>${omml}</m:oMath></m:oMathPara></a14:m></mc:Choice><mc:Fallback><a:r><a:t>old copy</a:t></a:r></mc:Fallback></mc:AlternateContent></a:p>` });
       assert.equal((await extractFromBuffer(slide, '', 'a.pptx')).text, want);
     }
+    const two = await zip({ 'word/document.xml': `<w:p><m:oMathPara><m:oMath><m:r><m:t>a=1</m:t></m:r></m:oMath><m:oMath><m:r><m:t>2b=3</m:t></m:r></m:oMath></m:oMathPara></w:p>` });
+    assert.equal((await extractFromBuffer(two, '', 'a.docx')).text, 'a=1\n2b=3');
     const long = await zip({ 'word/document.xml': `<m:oMath><m:${'a'.repeat(200_000)}</m:oMath>` }), started = Date.now();
     await extractFromBuffer(long, '', 'a.docx');
     assert.ok(Date.now() - started < 1_000, 'a tag that never ends took too long'); // it once took 9 s, with the server frozen

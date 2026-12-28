@@ -87,6 +87,7 @@ export function mathText(xml: string, unescape: (s: string) => string): string {
     if (tag === 'w:del') { if (!empty) skip += close ? -1 : 1; continue; } // tracked deletions
     if (/^[mwa]:t$/.test(tag)) { inText = !close && !empty; continue; }
     if (tag === 'w:sym') return fail;
+    if (/^[wa]:br$/.test(tag) && !close) { if (!add('\n')) return fail; continue; } // a line break typed inside the equation
     if (!tag.startsWith('m:')) continue; // run formatting and the like
     const value = /m:val="([^"]*)"/.exec(rest)?.[1];
     if (/^m:(chr|begChr|endChr|sepChr|type|pos|degHide)$/.test(tag)) {

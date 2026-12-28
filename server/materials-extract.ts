@@ -118,16 +118,19 @@ const unescapeXml = (s: string) => s.replace(/&(?:lt|gt|quot|apos|amp|#\d{1,7}|#
 const OFFICE = /<(?:a|w|m):t(?:\s[^<>]*)?>([^<]*)<\/(?:a|w|m):t>|<(?:a|w):(tab|br)(?:\s[^<>]*)?\/?>|<\/(?:a|w):p>|<(\/?)(m:oMath|mc:Choice|mc:Fallback)(?:\s[^<>]*)?>/g;
 function officeText(xml: string): string {
   let out = '', midLine = false;
-  let mathFrom = -1, choiceFrom = 0, fallback = false;
+  let mathFrom = -1, mathEnd = -1, choiceFrom = 0, fallback = false;
   for (const m of xml.matchAll(OFFICE)) {
     const [whole, text, gap, close, tag] = m;
     if (tag === 'mc:Fallback') fallback = !close && out.length > choiceFrom; // only if the newer copy gave something
     else if (fallback) continue;
     else if (tag === 'm:oMath') {
-      if (!close) mathFrom = m.index + whole.length;
+      if (!close) {
+        if (out.length === mathEnd) out += '\n'; // equations in one display block are on separate lines
+        mathFrom = m.index + whole.length;
+      }
       else if (mathFrom >= 0) {
         const equation = mathText(xml.slice(mathFrom, m.index), unescapeXml);
-        out += equation; midLine ||= !!equation; mathFrom = -1;
+        out += equation; midLine ||= !!equation; mathFrom = -1; mathEnd = out.length;
       }
     } else if (mathFrom >= 0) continue;
     else if (tag) { if (!close) choiceFrom = out.length; }
