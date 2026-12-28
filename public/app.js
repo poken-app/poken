@@ -2332,6 +2332,7 @@ function endLesson() {
 
 /** Ask the server for the reflection and show the loading screen while it is written. */
 function endSessionForReflection() {
+  dropLeaveQuestion();
   if (screenEnabled) turnOffScreenShare();
   awaitingReflection = true;
   stopTimer(); // the lesson is over; writing the reflection is not part of it
@@ -2745,6 +2746,7 @@ function enableLessonControls(on) {
 }
 
 function disconnect(keepScreen = false) {
+  dropLeaveQuestion();
   enableLessonControls(false);
   clearTimeout(setupTimer);
   // A session started from Open Questions carries a seed question that is settled when the
@@ -2817,7 +2819,7 @@ function disconnect(keepScreen = false) {
     setupTimer = setTimeout(() => {
       showSetup();
       // Setup does not say why otherwise; the toast is inside the hidden lesson screen.
-      if (lastError) { setupError.textContent = lastError; setupError.hidden = false; }
+      if (lastError) { setupError.textContent = lastError; setupError.hidden = false; setupError.scrollIntoView?.({ block: "nearest" }); }
     }, lastError ? 4000 : 800);
   }
 }
@@ -3396,14 +3398,26 @@ changeTopicBtn.addEventListener("click", () => {
 // ── Leaving a session ────────────────────────────────────────────────────────
 // The logo and the labelled Back button both leave without a reflection, so nothing will
 // settle the seed question; clear it here.
+// The lesson can end while the question is up (idle countdown, lost connection): then it asks about nothing,
+// and would sit on the reflection.
+let askingToLeave = false;
+function dropLeaveQuestion() {
+  if (askingToLeave) document.getElementById("pokenConfirmCancel").click();
+}
+
 async function leaveSession() {
   // One tap on the logo would otherwise throw away a lesson: no reflection, and nothing to resume.
   const taught = Array.from(transcriptBody.children).some(e => e.children[0]?.className.includes("teacher"));
-  if (taught && !(await window.pokenConfirm({
-    title: "Leave this lesson?",
-    body: "You won't get a reflection, and you can't resume it. To keep it, stay and press End session.",
-    confirmLabel: "Leave", danger: true, focusCancel: true,
-  }))) return;
+  if (taught) {
+    askingToLeave = true;
+    const leave = await window.pokenConfirm({
+      title: "Leave this lesson?",
+      body: "You won't get a reflection, and you can't resume it. To keep it, stay and press End session.",
+      confirmLabel: "Leave", danger: true, focusCancel: true,
+    });
+    askingToLeave = false;
+    if (!leave) return;
+  }
   if (sessionScreen.style.display === "none") return; // it ended meanwhile, and its reflection is on screen
   window.pokenSeedQuestion = null;
   disconnect(true);

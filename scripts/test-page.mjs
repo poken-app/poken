@@ -10,7 +10,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 const say = console.log.bind(console);
 const wait = (ms) => new Promise(r => setTimeout(r, ms));
 async function until(what, ok, ms = 8000) { for (const end = Date.now() + ms; !ok(); await wait(10)) if (Date.now() > end) throw new Error('timeout: ' + what); }
-setTimeout(() => { say('TIMEOUT'); process.exit(2); }, 60000).unref();
+setTimeout(() => { say('TIMEOUT'); process.exit(2); }, 120000).unref();   // the whole file takes about a minute on Node 20
 
 const live = [], prompts = [];
 const cfg = { openDelay: 150 };
@@ -977,6 +977,19 @@ const checks = {
     p.ctx.innerWidth = 820; p.ctx.innerHeight = 1180;
     p.run('keepDocViewerOnScreen()');
     assert.equal(v.style.left + ' ' + v.style.top, '384px 72px');
+  },
+  'a lesson that ends under "Leave this lesson?" takes the question with it': async () => {
+    const p = await lesson();
+    p.el('chatInput').value = 'cells are small'; p.run('sendChatMessage()'); await wait(50);
+    const open = () => p.run("document.getElementById('pokenConfirm').classList.contains('visible')");
+    p.el('sessionBackBtn').click(); await wait(20);
+    assert.equal(open(), true);
+    p.run('disconnect(true)'); await wait(20);
+    assert.equal(open(), false);
+  },
+  'the debug log is laid out after the setup screen, not over it': async () => {
+    const css = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8').match(/^    #debugPanel \{[^}]*\}/m)[0];
+    assert.doesNotMatch(css, /position: (fixed|absolute)/);
   },
 };
 

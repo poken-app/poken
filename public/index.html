@@ -750,7 +750,7 @@
 
     /* ── Debug panel (setup page, after crash) ───────────────────────── */
     #debugPanel {
-      position: fixed; z-index: 700; bottom: 20px; left: 50%; transform: translateX(-50%);
+      margin: 1rem auto 20px; /* after the page, never over it: it sat on the reason a lesson did not start */
       width: 600px; max-width: calc(100vw - 40px); max-height: 220px;
       background: #1E1E2E; color: #CDD6F4; border-radius: 10px;
       border: 1.5px solid #F38BA8; box-shadow: 0 8px 32px rgba(243,139,168,0.25);
