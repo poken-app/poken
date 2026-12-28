@@ -262,8 +262,10 @@ window.addEventListener("beforeunload", e => {
   e.returnValue = "";
 });
 
+let accountId, lessonAccount; // who is signed in, and who started the lesson
 function storeSessionForResume() {
-  if (!resumeToken) return;
+  // A lesson still running after its owner left must not come back as the next person's "Resume last session".
+  if (!resumeToken || (lessonAccount && lessonAccount !== accountId)) return;
   try {
     sessionStorage.setItem(STORED_SESSION_KEY, JSON.stringify({
       token: resumeToken,
@@ -1482,9 +1484,11 @@ function stopCamera() {
 
 // ── Screen share management ─────────────────────────────────────────────────
 async function startScreenShare() {
-  screenStream = await openMedia(navigator.mediaDevices.getDisplayMedia({
+  const stream = await openMedia(navigator.mediaDevices.getDisplayMedia({
     video: { cursor: "always" },
   }));
+  stopScreenShare(); // switched off and on while the browser was asking: keep one, as the camera does
+  screenStream = stream;
   screenFeed.srcObject = screenStream;
   await screenFeed.play().catch(() => {});
 
@@ -2706,7 +2710,6 @@ window.addEventListener("DOMContentLoaded", () => {
   renderAccountControls(null);
   window.pokenAuth?.onAuthChange(renderAccountControls);
   // Signing out, or changing accounts, leaves nothing of that person's on the setup screen for the next.
-  let accountId;
   window.pokenAuth?.onAuthChange((user) => {
     const before = accountId;
     accountId = user?.id;
@@ -2991,6 +2994,7 @@ async function connect(opts = {}) {
   const freshScreen = !resuming || (sessionScreen.style.display !== "flex" && !awaitingReflection);
 
   if (freshScreen) {
+    lessonAccount = accountId;
     lastError = null;
     if (!resuming) { debugEvents.length = 0; chatInput.value = ""; window.pokenLessonStarts?.(); }   // a draft belongs to the lesson it was typed in
     awaitingReflection = false;

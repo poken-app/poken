@@ -920,6 +920,8 @@ const checks = {
     auth(null);
     assert.equal(b.run('customTopic.value + materialsEl.value + uploadedFiles.length + sessionStorage.getItem(STORED_SESSION_KEY) + window.pokenSeedQuestion'), '0nullnull');
     assert.equal(b.run('startBtn.textContent'), 'Enter a topic'); // not an offer that does nothing
+    b.run('lessonAccount = "a"; resumeToken = { v: 1 }; storeSessionForResume()'); // their lesson is still running
+    assert.equal(b.run('sessionStorage.getItem(STORED_SESSION_KEY)'), null);
     const l = browser();
     let learnAuth;
     l.ctx.pokenStore = { onAuthChange: cb => { learnAuth = cb; }, listTopics: async () => [] };
@@ -927,6 +929,33 @@ const checks = {
     learnAuth({ id: 'a' }); l.el('learnFollowupInput').value = 'mine';
     learnAuth({ id: 'b' });
     assert.equal(l.el('learnFollowupInput').value, '');
+  },
+  'another account stops the running explanation, and a question waits for it': async () => {
+    let auth, finish, signal, loaded = 0;
+    const b = browser(), c = b.ctx;
+    c.pokenStore = { onAuthChange: cb => { auth = cb; }, listTopics: async () => [], loadTree: async () => { loaded++; return null; }, searchNodes: async () => [] };
+    c.fetch = (url, o) => (signal = o.signal, new Promise((done, fail) => { finish = () => done({ ok: false, status: 500, json: async () => ({}) }); o.signal.addEventListener('abort', () => fail(new Error('stopped'))); }));
+    b.load('learn.js');
+    auth({ id: 'a' });
+    b.el('learnTopic').value = 'Cells'; b.el('learnForm').fire('submit'); await wait(20);
+    b.el('learnForm').requestSubmit = () => {};
+    const asked = b.run('pokenLearnFromQuestion({ topicId: "t", topicTitle: "Atoms", question: "why?" })'); await wait(250);
+    assert.equal(loaded, 0);
+    assert.equal(b.el('learnTopicsBtn').disabled, true);
+    finish(); await asked; assert.ok(loaded);
+    b.el('learnTopic').value = 'Cells'; b.el('learnForm').fire('submit'); await wait(20);
+    auth({ id: 'b' });
+    assert.ok(signal.aborted);
+  },
+  'screen share pressed again while the browser asks leaves nothing shared behind': async () => {
+    const p = await lesson(), asked = [], stream = () => { const t = track(); return { t, s: streamOf([t], []) }; };
+    p.ctx.navigator.mediaDevices.getDisplayMedia = () => new Promise(done => asked.push(done));
+    for (let i = 0; i < 3; i++) p.el('screenToggleBtn').click(); // on, off, on
+    const made = asked.map(done => { const x = stream(); done(x.s); return x; });
+    await wait(50);
+    p.run('disconnect(true)');
+    assert.equal(made.length, 2);
+    assert.ok(made.every(x => x.t.stopped));
   },
   'a question closed with the × stays closed when an older list arrives': async () => {
     const b = browser(), c = b.ctx, held = [];

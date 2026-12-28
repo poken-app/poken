@@ -359,8 +359,10 @@
   }
   const plainBlocksOf = (text) => blocksOf(text).map(b => b.text);
 
+  const explaining = new Set();   // the explanations still coming in
   function reset() {
     nodes = []; seq = 0; pending = null;   // not streamingCount: a request still running takes itself off
+    for (const c of explaining) c.abort();   // their tree is gone, and each word of the rest is paid for
     topicId = null; topicReady = null; draftId = crypto.randomUUID(); owner = user?.id ?? null;
     treeEl.innerHTML = "";
     hideToolbar();
@@ -915,6 +917,7 @@
     const stopThinking = () => { clearTimeout(slowTimer); thinking?.remove(); };
     // A reply that goes quiet is given up on: nothing else on the page can start until it ends.
     const quiet = new AbortController();
+    explaining.add(quiet);
     let quietTimer;
     const heard = () => { clearTimeout(quietTimer); quietTimer = setTimeout(() => quiet.abort(new DOMException("", "TimeoutError")), 90_000); };
     try {
@@ -957,6 +960,7 @@
       renderBlocks(node);
       showError(node, e, "Explanation failed.");
     } finally {
+      explaining.delete(quiet);
       clearTimeout(quietTimer);
       stopThinking();
       endStreaming(node);
@@ -967,6 +971,7 @@
   function setGoBusy(busy) {
     goBtn.disabled = busy || fileInput.disabled;
     followBtn.disabled = busy;
+    topicsBtn.disabled = busy;   // the list can't be opened until the writing ends
     goBtn.innerHTML = busy ? '<span class="learn-spinner"></span>Learning…' : "Learn";
   }
 
@@ -1281,6 +1286,8 @@
     show();
     clearHighlight();
     const q = String(question || "").trim(), who = user?.id, at = moves;
+    // Nothing can be opened while an explanation is being written: wait for it, or the question's topic is skipped.
+    while (streamingCount && moves === at && user?.id === who) await new Promise(r => setTimeout(r, 200));
     let ownTopicOpen = false;
     if (tid) {
       // Already open? Don't reload and lose scroll position or unsaved branches.
