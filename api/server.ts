@@ -988,7 +988,7 @@ function buildServer(): http.Server {
     if (pathname !== '/ws/live') return refuse('404 Not Found');
     if (!originAllowed(request.headers.origin)) return refuse('403 Forbidden');
     const ip = clientIp(request);
-    if (openSockets >= MAX_SOCKETS || (socketsByIp.get(ip) || 0) >= MAX_SOCKETS_PER_IP || !allow(`ws:${ip}`, 60)) {
+    if (openSockets >= MAX_SOCKETS || (socketsByIp.get(ip) || 0) >= MAX_SOCKETS_PER_IP || !allow(`ws:${ip}`, 3 * MAX_SOCKETS_PER_IP)) {
       return refuse('429 Too Many Requests');
     }
     wss.handleUpgrade(request, socket, head, (ws) => {

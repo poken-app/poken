@@ -8,6 +8,7 @@ Append decisions here as they are made (date, decision, why).
   videos over 12 MB. Bigger ones need direct-to-storage uploads.
 - 2026-12-27: **40 connections per address, 60 per instance**, and the per-minute rates in `api/server.ts`. They
   are sized so a class of 30 behind one school address can talk and upload at once. Adjust after watching real use.
+  New connections are 120 per address per minute, so a class can lose its network twice and still get back in.
 - 2026-12-27: **No WebSocket message over 1 MB.** Files are sent in pieces, and Learn uploads are the file's own
   bytes. One 17 MB message could use up the server's memory before any other check ran.
 - 2026-12-27: **No lesson passes yet.** A guest could get one, so a bot could too. Add them with sign-in or a bot check.

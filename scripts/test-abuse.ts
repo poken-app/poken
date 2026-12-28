@@ -126,6 +126,16 @@ const checks: [string, () => Promise<void>][] = [
     for (const origin of ['https://poken.live', 'https://www.poken.live']) (await connect({ origin })).ws.close();
     assert.equal(opened, 0);
   }],
+  ['a full class can lose its network twice in a minute and still come back', async () => {
+    const ip = freshIp();
+    for (let round = 0; round < 3; round++) {
+      const all = await Promise.all(Array.from({ length: 40 }, () => open({ ip })));
+      assert.equal(all.filter(c => typeof c === 'string').length, 0, `round ${round}`);
+      for (const c of all as Client[]) c.ws.close();
+      await until('slots to close', () => (all as Client[]).every(c => c.code));
+      await wait(100);
+    }
+  }],
   ['2-3. 40 connections per address, and a closed one frees its place', async () => {
     const ip = freshIp();
     const all = await Promise.all(Array.from({ length: 41 }, () => open({ ip })));
