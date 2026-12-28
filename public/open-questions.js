@@ -65,8 +65,10 @@
   async function load() {
     const s = store();
     if (!s || !user) { rows = []; render(); return; }
-    rows = await s.listOpenQuestions();
+    const list = await s.listOpenQuestions();
+    rows = list || [];
     render();
+    if (!list) listEl.replaceChildren(el("div", "q-empty", "Couldn't load your questions. Check your connection and try again."));
   }
 
   function render() {
@@ -191,7 +193,7 @@
     if (!s || !user || !list.length || !topic?.title) return 0;
     // A question still open is not saved twice: a seeded one that went unanswered comes back here.
     const key = (t) => String(t).toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
-    const open = await s.listOpenQuestions();
+    const open = await s.listOpenQuestions() || [];
     const have = new Set(open.filter(q => q.topicTitle === topic.title.trim()).map(q => key(q.question)));
     const withIds = list.filter(q => !have.has(key(q.question)) && have.add(key(q.question)))
       .map(q => ({ id: crypto.randomUUID(), question: q.question, reason: q.reason }));

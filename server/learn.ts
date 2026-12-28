@@ -262,10 +262,15 @@ export function registerLearnRoutes(app: Hono, ai: GoogleGenAI, normalizeLanguag
           contents: [{ role: 'user', parts: [{ text: userPrompt(topic, chain, selection, parentText, question, simplify) + materialBlock(material) + sourcesBlock(sources) }] }],
           config: { systemInstruction: systemInstruction(language), abortSignal: left.signal },
         });
+        let finish: string | undefined, sent = false;
         for await (const chunk of result) {
           const text = chunk.text;
-          if (text) await stream.writeSSE({ data: JSON.stringify({ text }) });
+          if (text) { sent = true; await stream.writeSSE({ data: JSON.stringify({ text }) }); }
+          finish = chunk.candidates?.[0]?.finishReason ?? finish;
         }
+        // Gemini can end a reply part-way (length, safety, recitation) without an error. What came is kept:
+        // the page drops the text on an error, and the same topic may stop at the same place every time.
+        if (sent && finish && finish !== 'STOP') await stream.writeSSE({ data: JSON.stringify({ text: '\n\n(This explanation stopped early, so part of it is missing.)' }) });
         await stream.writeSSE({ data: JSON.stringify({ done: true }) });
       } catch (err: any) {
         if (left.signal.aborted) return;

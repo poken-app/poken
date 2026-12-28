@@ -417,8 +417,9 @@
       mediaMeta = { name: file.name, mimeType: file.type || "" };
       showMedia(mediaMeta.name, mediaMeta.mimeType);
       const short = file.name.length > 22 ? file.name.slice(0, 20) + "…" : file.name;
-      setUpload("ready", `${short} ✕`);
-      uploadEl.title = `Using ${file.name}${data.truncated ? " (truncated)" : ""} — click to remove`;
+      // A long file is cut on the server. Said on the control itself: a tooltip is not seen on a touch screen.
+      setUpload("ready", `${short}${data.truncated ? " (start only)" : ""} ✕`);
+      uploadEl.title = `Using ${data.truncated ? "only the start of " : ""}${file.name} — click to remove`;
       // Nothing to learn about yet: offer the filename as the topic so Learn is one click away.
       if (!topicEl.value.trim()) topicEl.value = file.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim();
     } catch (err) {

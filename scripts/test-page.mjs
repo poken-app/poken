@@ -558,6 +558,16 @@ const checks = {
     assert.notEqual(saved[1].id, saved[0].id);
     held.splice(0).forEach(done => done(true));
   },
+  'Learn: a file that was cut short says so on the page': async () => {
+    const b = browser(), c = b.ctx;
+    c.pokenStore = { onAuthChange: cb => { c.auth = cb; }, listTopics: async () => [] };
+    c.fetch = async () => ({ ok: true, json: async () => ({ text: 'start of the file', truncated: true }) });
+    c.URL = { createObjectURL: () => 'blob:x', revokeObjectURL() {} };
+    b.load('learn.js'); c.auth(null);
+    b.el('learnFile').files = [{ name: 'chapter.pdf', type: 'application/pdf', size: 1000 }];
+    await b.el('learnFile').fire('change'); await wait(30);
+    assert.match(b.el('learnUploadText').textContent, /start only/);
+  },
   'Learn: a saved topic that loads late does not replace a new explanation': async () => {
     const b = browser(), c = b.ctx; let releaseTree, releaseStream, explains = 0;
     c.pokenStore = { onAuthChange: cb => { c.auth = cb; }, listTopics: async () => [{ id: 't1', title: 'Old', language: 'English', updated_at: new Date().toISOString() }],
@@ -572,6 +582,15 @@ const checks = {
     releaseStream(); await wait(20);
     await b.el('learnForm').fire('submit'); await wait(20);
     assert.equal(explains, 2, 'Learn still works afterwards');
+  },
+  'open questions that failed to load are not reported as none': async () => {
+    const b = browser(), c = b.ctx; let auth;
+    const query = { select: () => query, order: () => query, limit: () => query, is: () => query, then: (ok, no) => Promise.resolve({ error: new Error('offline') }).then(ok, no) };
+    c.pokenAuth = { client: async () => ({ auth: { getSession: async () => ({ data: { session: { user: { id: 'u' } } } }) }, from: () => query }), onAuthReset() {}, onAuthChange: cb => { auth = cb; } };
+    b.load('learn-store.js'); b.load('open-questions.js');
+    auth({ id: 'u' }); await b.el('openQuestionsLink').fire('click'); await wait(30);
+    const shown = b.el('questionsList').children.map(e => e.textContent).join(' ');
+    assert.match(shown, /Couldn't load/);
   },
   'repeated network drops never end a lesson': async () => {
     const p = await lesson();

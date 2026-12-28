@@ -27,7 +27,8 @@ const gemini = http.createServer((req, res) => {
     if (req.url!.includes('alt=sse')) {
       res.setHeader('content-type', 'text/event-stream');
       let n = 0;
-      const t = setInterval(() => { streamed++; res.write('data: {"candidates":[{"content":{"parts":[{"text":"word "}]}}]}\n\n'); if (++n === 40) res.end(); }, 25);
+      const cut = body.includes('CUTME') ? ',"finishReason":"RECITATION"' : '';
+      const t = setInterval(() => { streamed++; res.write(`data: {"candidates":[{"content":{"parts":[{"text":"word "}]}${cut}}]}\n\n`); if (cut || ++n === 40) res.end(); }, 25);
       return void res.on('close', () => clearInterval(t));
     }
     res.setHeader('content-type', 'application/json');
@@ -249,6 +250,11 @@ const checks: [string, () => Promise<void>][] = [
     assert.equal(await post('/api/learn/material', 'hello', { headers: { 'content-type': 'application/pdf' } }), 200); // the next PDF
     assert.ok(Date.now() - t < 5_000, `waited ${Date.now() - t} ms`);
     assert.ok(prompts.length - before <= 4, `${prompts.length - before} Gemini calls`);
+  }],
+  ['an explanation Gemini cut short is kept and says so', async () => {
+    const res = await fetch(H + '/api/learn/explain', { method: 'POST', headers: { origin: OK, 'x-forwarded-for': freshIp() }, body: JSON.stringify({ topic: 'CUTME' }) });
+    const body = await res.text();
+    assert.match(body, /word[\s\S]*stopped early[\s\S]*"done":true/);
   }],
   ['an explanation nobody is reading stops being generated', async () => {
     const leave = new AbortController(), was = streamed;

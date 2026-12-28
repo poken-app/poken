@@ -303,7 +303,7 @@
       return (data || []).map(toOpenQuestion).filter(Boolean);
     } catch (err) {
       warn("listOpenQuestions failed", err);
-      return [];
+      return null;   // not the same as having none
     }
   }
 
