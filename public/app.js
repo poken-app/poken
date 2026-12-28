@@ -295,6 +295,9 @@ function clearDebugPanel() {
   if (panel) panel.style.display = "none";
 }
 document.getElementById("debugDismissBtn")?.addEventListener("click", clearDebugPanel);
+// **bold** that hugs words. Python's x**2 and 2**x are not bold.
+const BOLD = /(?<![A-Za-z0-9_*])\*\*(?=[^\s*])(.+?)(?<=[^\s*])\*\*/g;
+
 function escapeHtml(s) {
   const d = document.createElement("div");
   d.textContent = s;
@@ -1092,7 +1095,7 @@ function addCoachingTip(tipText) {
   const div = document.createElement("div");
   div.className = "coaching-tip active";
   div.dir = "auto";
-  div.innerHTML = escapeHtml(tipText).replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>");
+  div.innerHTML = escapeHtml(tipText).replace(BOLD, "<strong>$1</strong>");
   coachingBody.appendChild(div);
   coachingBody.scrollTop = coachingBody.scrollHeight;
 
@@ -2588,7 +2591,7 @@ function showReflection(data) {
   setText("reflectionRecapDuration", formatTime(sessionDuration) || "0:00");
 
   function wrapBold(s) {
-    return escapeHtml(s).replace(/\*\*(.*?)\*\*/g, (_, t) => `<span class="reflection-highlight">${t}</span>`);
+    return escapeHtml(s).replace(BOLD, (_, t) => `<span class="reflection-highlight">${t}</span>`);
   }
 
   // Key vocabulary — pills

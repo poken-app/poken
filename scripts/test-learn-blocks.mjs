@@ -67,3 +67,9 @@ assert.deepEqual(tm[0].rows.map(r => r.map(c => c.text)), [['Shape', 'Area'], ['
 assert.deepEqual(kinds('|v| = $$\\sqrt{x^2+y^2}$$'), ['paragraph', 'math']);
 
 assert.deepEqual(blocksOf('1. First\n   - sub\n2. Second').map(b => b.start), [undefined, undefined, 2]);
+
+// Exponents are not bold in coaching tips and reflection gaps.
+const app = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+const BOLD = new Function('return ' + app.match(/const BOLD = (.*);/)[1])();
+assert.equal('why x**2 differs from 2**x'.replace(BOLD, '<$1>'), 'why x**2 differs from 2**x');
+assert.equal('**The second step** was unclear, 这是**重点**。'.replace(BOLD, '<$1>'), '<The second step> was unclear, 这是<重点>。');
