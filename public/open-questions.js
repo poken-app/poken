@@ -116,6 +116,7 @@
     const e = document.createElement(tag);
     if (className) e.className = className;
     if (text != null) e.textContent = text;
+    if (className === "q-text" || className === "q-topic-name") e.dir = "auto";
     return e;
   }
 
@@ -188,7 +189,12 @@
     const s = store();
     const list = Array.isArray(data?.openQuestions) ? data.openQuestions : [];
     if (!s || !user || !list.length || !topic?.title) return 0;
-    const withIds = list.map(q => ({ id: crypto.randomUUID(), question: q.question, reason: q.reason }));
+    // A question still open is not saved twice: a seeded one that went unanswered comes back here.
+    const key = (t) => String(t).toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
+    const open = await s.listOpenQuestions();
+    const have = new Set(open.filter(q => q.topicTitle === topic.title.trim()).map(q => key(q.question)));
+    const withIds = list.filter(q => !have.has(key(q.question)) && have.add(key(q.question)))
+      .map(q => ({ id: crypto.randomUUID(), question: q.question, reason: q.reason }));
     return s.saveOpenQuestions(topic, withIds);
   };
 

@@ -96,6 +96,7 @@
       b.type = "button";
       b.textContent = text;
       b.title = text;
+      b.dir = "auto";
       if (isNode) b.className = "toc-node";
       b.style.setProperty("--depth", Math.min(depth, 4));
       b.addEventListener("click", () => {
@@ -435,60 +436,62 @@
   });
 
   // ── Saving ──────────────────────────────────────────────────────────────
-  // Fire-and-forget: a failed save never interrupts learning (the store logs it).
-  // Only for a signed-in user; otherwise topicReady stays null and nothing is written.
-  function startSavedTopic(title, language) {
-    const s = store();
-    topicReady = null;
-    if (!s || !user) return;
-    topicReady = s.createTopic({ title, language }).then(id => (topicId = id));
-  }
-
+  // Fire-and-forget: a failed save never interrupts learning (the store logs it). It is tried
+  // again with the next save, and leaving the page warns while anything is still unsaved.
+  const worthSaving = (n) => !!(n.text.trim() || n.imageData || n.imagePath);
   // Per node, so the warning stays honest after a sign-out (what's already saved, stays saved).
   const hasUnsavedWork = () => nodes.some(n => (n.text.trim() || n.imageData) && !n.saved);
 
   // The learn_nodes `extras` column: glosses and suggestion chips, or null if neither came back.
   const extrasOf = (n) => (n.terms || n.suggestions ? { keyTerms: n.terms || [], suggestions: n.suggestions || [] } : null);
 
-  // Signed in with a tree that isn't saved yet (made while signed out, or carried across the
-  // Google redirect): create the topic and write every node, parents first.
+  function startSavedTopic() {
+    const p = store().createTopic({ title: topic, language: langEl.value }).then(id => {
+      // Answering after the learner moved on, it must not take over the tree now open.
+      if (topicReady === p) { topicId = id; if (!id) topicReady = null; }   // failed: the next save tries again
+      return id;
+    });
+    topicReady = p;
+  }
+
+  // Signed in with work that isn't saved (made while signed out, carried across the Google
+  // redirect, or finished before sign-in was known): write it all, parents first.
   async function saveAll() {
-    const s = store();
-    if (!s || !user || topicReady || !nodes.length || !hasUnsavedWork()) return;
-    startSavedTopic(topic, langEl.value);
-    if (!(await topicReady)) return;
-    for (const node of [...nodes].sort((a, b) => a.seq - b.seq)) {
-      if (node.imageData && !node.imagePath) {
-        node.imagePath = await s.uploadDiagram(node.id, node.imageData.base64, node.imageData.mimeType);
-      }
-      await persist(node);
-    }
-    updateBanner();
+    for (const node of [...nodes]) if (!node.saved && !node.streaming) await persist(node);
   }
 
   async function persist(node) {
     const s = store();
-    if (!s || !topicReady || !byId(node.id)) return;
-    if (!node.text.trim() && !node.imagePath) return;   // nothing worth saving (e.g. a failed branch)
+    if (!s || !user || !byId(node.id) || !worthSaving(node)) return;
+    if (!topicReady) startSavedTopic();
     const tid = await topicReady;
-    if (!tid || tid !== topicId) return;                 // not saved, or the tree was switched
-    const ok = await s.saveNode({
-      id: node.id,
-      topic_id: tid,
-      parent_id: node.parentId,
-      kind: node.kind,
-      label: node.label,
-      question: node.question,
-      after_block: node.afterBlock,
-      // Creation time, not first-save time: a quick branch finishes (and saves) before a slow
-      // sibling, and loadTree orders by created_at — siblings would come back swapped.
-      created_at: node.createdAt,
-      mastery: node.mastery,
-      body: node.text,
-      extras: extrasOf(node),
-      image_path: node.imagePath || null,
-    });
-    if (ok) node.saved = true;
+    // Earlier failures go first: a branch is refused until its parent is in.
+    for (const n of nodes.filter(n => n === node || (!n.saved && !n.streaming && worthSaving(n)))) {
+      if (!tid || tid !== topicId) return;               // not saved, or the tree was switched
+      if (n.imageData && !n.imagePath) {
+        const path = await s.uploadDiagram(n.id, n.imageData.base64, n.imageData.mimeType);
+        if (tid !== topicId) return;   // signed out meanwhile: the path is under the old account
+        n.imagePath = path;
+      }
+      if (!n.text.trim() && !n.imagePath) continue;      // nothing worth saving (e.g. a failed branch)
+      const ok = await s.saveNode({
+        id: n.id,
+        topic_id: tid,
+        parent_id: n.parentId,
+        kind: n.kind,
+        label: n.label,
+        question: n.question,
+        after_block: n.afterBlock,
+        // Creation time, not first-save time: a quick branch finishes (and saves) before a slow
+        // sibling, and loadTree orders by created_at — siblings would come back swapped.
+        created_at: n.createdAt,
+        mastery: n.mastery,
+        body: n.text,
+        extras: extrasOf(n),
+        image_path: n.imagePath || null,
+      });
+      if (ok) n.saved = true;
+    }
     updateBanner();
   }
 
@@ -518,6 +521,7 @@
       // wider than the column, so its scrolling wrapper is the block. Assigned, not added, so
       // any other class must come after this line.
       p.className = "learn-block";
+      p.dir = block.kind === "math" || block.kind === "code" ? "ltr" : "auto";   // Arabic reads right to left
       if (block.kind === "table") p.classList.add("learn-table-wrap");
       p.dataset.nodeId = node.id;
       p.dataset.blockIdx = i;
@@ -653,6 +657,7 @@
         const b = document.createElement("button");
         b.type = "button";
         b.textContent = s;
+        b.dir = "auto";
         b.addEventListener("click", () => {
           b.remove();
           node.suggestions = node.suggestions.filter(x => x !== s);
@@ -739,8 +744,8 @@
     node.el.className = "learn-node" + (parentId != null ? " child" : "");
     node.el.dataset.nodeId = node.id;
     node.el.dataset.mastery = node.mastery;
-    node.el.innerHTML = `<div class="learn-crumb-row">${parentId != null ? `<button type="button" class="learn-fold" aria-expanded="true" title="Collapse">&#9662;</button>` : ""}<div class="learn-crumb">${crumbHtml(node)}</div></div>`
-      + (question ? `<p class="learn-question">Q: ${esc(question)}</p>` : "")
+    node.el.innerHTML = `<div class="learn-crumb-row">${parentId != null ? `<button type="button" class="learn-fold" aria-expanded="true" title="Collapse">&#9662;</button>` : ""}<div class="learn-crumb" dir="auto">${crumbHtml(node)}</div></div>`
+      + (question ? `<p class="learn-question" dir="auto">${esc(question)}</p>` : "")
       + `<div class="learn-thinking" role="status"><span class="learn-spinner"></span><span>Thinking…</span></div>`;
     if (parentId != null) wireFold(node);
     nodes.push(node);
@@ -954,14 +959,10 @@
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.base64) throw new Error(data.error || `HTTP ${res.status}`);
       showFigure(node, `data:${data.mimeType};base64,${data.base64}`, `Diagram: ${body.selection}`);
-      // Save the picture too, so it's there when the tree is reopened. Signed out, keep the
-      // bytes so saveAll() can upload them after sign-in.
+      // Save the picture too, so it's there when the tree is reopened. Signed out, the bytes
+      // stay on the node so saveAll() can upload them after sign-in.
       node.imageData = { base64: data.base64, mimeType: data.mimeType };
-      const s = store();
-      if (s && topicReady && await topicReady) {
-        node.imagePath = await s.uploadDiagram(node.id, data.base64, data.mimeType);
-        persist(node);
-      }
+      await persist(node);
       updateBanner();
     } catch (e) {
       showError(node, e, "Image failed.");
@@ -1282,6 +1283,7 @@
       open.type = "button";
       open.className = "learn-topic-open";
       const title = document.createElement("span");
+      title.dir = "auto";
       title.textContent = t.title;
       const meta = document.createElement("small");
       meta.textContent = `${t.language} · ${ago(t.updated_at)}`;
@@ -1407,10 +1409,13 @@
 
   // Browsers only allow their own generic "Leave site?" dialog here — custom text is ignored.
   window.addEventListener("beforeunload", (e) => {
-    if (leavingForSignIn || user || !hasUnsavedWork()) return;
+    if (leavingForSignIn || !hasUnsavedWork()) return;
     e.preventDefault();
     e.returnValue = "";
   });
+
+  // Back from Google's page without signing in, restored as it was: warn about leaving again.
+  window.addEventListener("pageshow", (e) => { if (e.persisted) { leavingForSignIn = false; takeStash(); } });
 
   window.pokenScreens?.register("learn", () => show());
 
@@ -1443,6 +1448,7 @@
           n.el.dataset.nodeId = n.id;
           for (const p of n.el.querySelectorAll("[data-node-id]")) p.dataset.nodeId = n.id;
         }
+        if (pending) pending.nodeId = fresh.get(pending.nodeId);   // the Ask box stays usable
       }
     }
     if (!nodes.length && screen.style.display === "block") showTopics();
@@ -1458,7 +1464,6 @@
     reset();
     topicsEl.replaceChildren();
     hintEl.style.display = "";
-    startSavedTopic(topic, langEl.value);
     explain(createNode(null, "", 0), { topic, language: langEl.value });
   });
 

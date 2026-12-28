@@ -1,0 +1,184 @@
+// Runs public/learn.js, learn-store.js and open-questions.js in a stub page against a fake Supabase
+// that enforces the migrations' constraints: saved work must survive failures. Offline.
+// Run: node scripts/test-learn-save.mjs
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+
+const wait = (ms = 20) => new Promise(r => setTimeout(r, ms));
+
+function fakeEl(tag = 'div', id = '') {
+  const listeners = {}, classes = new Set(), kids = {};
+  const el = {
+    tagName: tag.toUpperCase(), id, listeners, children: [], dataset: {}, value: '', checked: false, disabled: false, hidden: false,
+    textContent: '', innerHTML: '', className: '', files: [],
+    style: { setProperty() {}, removeProperty() {} },
+    classList: { add: (...c) => c.forEach(x => classes.add(x)), remove: (...c) => c.forEach(x => classes.delete(x)), contains: c => classes.has(c), toggle: (c, on = !classes.has(c)) => { on ? classes.add(c) : classes.delete(c); return on; } },
+    addEventListener: (t, f) => (listeners[t] ||= []).push(f), removeEventListener() {},
+    fire: (t, e = {}) => Promise.all((listeners[t] || []).map(f => f({ preventDefault() {}, stopPropagation() {}, target: el, ...e }))),
+    click: () => el.fire('click'),
+    appendChild: c => (el.children.push(c), c), append: (...c) => el.children.push(...c), prepend() {}, replaceChildren: (...c) => { el.children = c; }, remove() {}, insertAdjacentElement() {},
+    querySelector: s => (kids[s] ||= fakeEl('div', s)), querySelectorAll: () => [],
+    setAttribute() {}, getAttribute: () => '', focus() {}, scrollIntoView() {}, play: async () => {}, contains: () => false, closest: () => null,
+    getBoundingClientRect: () => ({ width: 100, height: 100, left: 0, top: 0 }),
+    getContext: () => new Proxy({}, { get: () => () => {}, set: () => true }), toDataURL: () => 'data:image/jpeg;base64,AAAA',
+    get lastElementChild() { return (kids.__last ||= fakeEl()); }, get childElementCount() { return el.children.length; }, isConnected: true,
+  };
+  return el;
+}
+// Fake Supabase with the migrations' constraints. `net` injects failures and delays.
+function db() {
+  const t = { learn_topics: [], learn_nodes: [], open_questions: [] }, images = new Map();
+  const net = { fail: () => false, delay: () => 0, log: [] };
+  let uid = null; const authCbs = new Set();
+  const check = (table, r) => {
+    if (!uid || r.user_id !== uid) return 'rls';
+    if (table === 'learn_nodes') {
+      if (!t.learn_topics.some(x => x.id === r.topic_id && x.user_id === uid)) return 'rls topic';
+      if (r.parent_id && !t.learn_nodes.some(p => p.id === r.parent_id && p.topic_id === r.topic_id && p.user_id === uid)) return 'rls parent';
+      if ((r.label||'').length > 400 || (r.question||'').length > 1000 || (r.body||'').length > 20000) return 'check';
+    }
+    if (table === 'open_questions' && r.topic_id && !t.learn_topics.some(x => x.id === r.topic_id)) return 'fk topic';
+    if (table === 'learn_topics' && !(r.title.length >= 1 && r.title.length <= 200)) return 'check';
+  };
+  function q(table) {
+    let op = 'select', payload, filters = [], one = false, lim = 1e9;
+    const run = async () => {
+      const d = net.delay(table, op); if (d) await wait(d);
+      net.log.push(`${op} ${table}`);
+      if (net.fail(table, op)) return { data: null, error: { message: 'network' } };
+      const mine = t[table].filter(r => r.user_id === uid && filters.every(f => f(r)));
+      if (op === 'insert') { const r = { id: crypto.randomUUID(), user_id: uid, ...payload }; const e = check(table, r); if (e) return { data: null, error: { message: e } }; t[table].push(r); return { data: r, error: null }; }
+      if (op === 'upsert') { for (const p of [payload].flat()) { const old = t[table].find(x => x.id === p.id); const r = { user_id: uid, ...old, ...p }; const e = check(table, r); if (e) return { data: null, error: { message: e } }; old ? Object.assign(old, r) : t[table].push(r); } return { error: null }; }
+      if (op === 'delete') { for (const r of mine) { t[table].splice(t[table].indexOf(r), 1); if (table === 'learn_topics') t.learn_nodes = t.learn_nodes.filter(n => n.topic_id !== r.id); } return { error: null }; }
+      if (op === 'update') { mine.forEach(r => Object.assign(r, payload)); return { error: null }; }
+      const rows = mine.slice(0, lim).map(r => ({ ...r }));
+      return { data: one ? rows[0] ?? null : rows, error: null };
+    };
+    const b = {
+      select: () => b, single: () => (one = true, b), maybeSingle: () => (one = true, b), order: () => b, limit: n => (lim = n, b),
+      eq: (k, v) => (filters.push(r => r[k] === v), b), is: (k, v) => (filters.push(r => (r[k] ?? null) === v), b),
+      not: (k) => (filters.push(r => r[k] != null), b), or: () => b,
+      insert: p => (op = 'insert', payload = p, b), upsert: p => (op = 'upsert', payload = p, b), update: p => (op = 'update', payload = p, b), delete: () => (op = 'delete', b),
+      then: (a, c) => run().then(a, c),
+    };
+    return b;
+  }
+  const sb = {
+    from: q,
+    auth: { getSession: async () => ({ data: { session: uid ? { user: { id: uid } } : null } }) },
+    storage: { from: () => ({ upload: async (p, bytes) => net.fail('storage', 'upload') ? { error: { message: 'network' } } : (images.set(p, bytes), { error: null }), remove: async ps => (ps.forEach(p => images.delete(p)), { error: null }), createSignedUrl: async p => ({ data: { signedUrl: 'https://x/' + p }, error: null }) }) },
+  };
+  const hooks = [];
+  const pokenAuth = {
+    client: async () => sb, onAuthReset: f => hooks.push(f), currentUser: async () => uid && { id: uid }, takeReturn: () => null, writeReturn() {},
+    signIn: async () => true, signOut: async () => true,
+    onAuthChange: cb => { authCbs.add(cb); return () => authCbs.delete(cb); },
+  };
+  return { t, images, net, pokenAuth, auth(id) { uid = id; hooks.forEach(f => f()); authCbs.forEach(f => f(id ? { id } : null)); }, setUid(id) { uid = id; } };
+}
+
+function page(d, { explain } = {}) {
+  const els = {}, listeners = {}, gates = [];
+  const doc = fakeEl('document');
+  doc.getElementById = id => (els[id] ||= fakeEl('div', id));
+  doc.createElement = t => fakeEl(t);
+  doc.createTextNode = t => ({ textContent: t });
+  doc.body = fakeEl('body');
+  const store = new Map();
+  const sse = objs => new TextEncoder().encode(objs.map(o => `data: ${JSON.stringify(o)}\n\n`).join(''));
+  const fetch = async (url, o) => {
+    if (url === '/api/learn/explain') {
+      let n = 0, done; const body = JSON.parse(o.body); const gate = new Promise(r => done = r); gates.push(done);
+      if (explain !== 'manual') done(`About ${body.selection || body.topic}.`);
+      return { ok: true, body: { getReader: () => ({ read: async () => n++ ? { done: true } : { value: sse([{ text: await gate }, { done: true }]), done: false } }) } };
+    }
+    return { ok: true, json: async () => (url === '/api/learn/extras' ? {} : { base64: 'AAAA', mimeType: 'image/png' }) };
+  };
+  const ctx = {
+    document: doc, console: { log() {}, info() {}, warn() {}, error: console.error }, fetch, pokenAuth: d.pokenAuth, pokenConfirm: async () => true, alert() {},
+    sessionStorage: { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: k => store.delete(k) },
+    setTimeout, clearTimeout, setInterval, clearInterval, TextDecoder, TextEncoder, URL, URLSearchParams, crypto, atob, btoa,
+    requestAnimationFrame: () => 1, scrollTo() {}, scrollY: 0,
+    addEventListener: (t, f) => (listeners[t] ||= []).push(f),
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  const load = f => vm.runInContext(fs.readFileSync(new URL('../public/' + f, import.meta.url), 'utf8'), ctx, { filename: f });
+  load('learn-store.js'); load('learn.js');
+  const el = id => doc.getElementById(id);
+  const learn = async (topic) => { el('learnTopic').value = topic; el('learnLanguage').value = 'English'; await el('learnForm').fire('submit'); await wait(); };
+  const followup = async q => { el('learnFollowupInput').value = q; await el('learnFollowup').fire('submit'); await wait(); };
+  const fire = (t, e) => (listeners[t] || []).forEach(f => f({ preventDefault() {}, ...e }));
+  const leaveWarns = () => { let w = false; fire('beforeunload', { preventDefault() { w = true; } }); return w; };
+  return { ctx, el, load, gates, learn, followup, fire, leaveWarns };
+}
+
+const labels = d => d.t.learn_nodes.map(n => n.label);
+const signedIn = async (opts) => { const d = db(), p = page(d, opts); d.auth('A'); await wait(); return { d, p }; };
+const once = (d, table, op, times = 1) => { let k = 0; d.net.fail = (t, o) => t === table && o === op && k++ < times; };
+
+const checks = {
+  'a topic that could not be created is created by the next save': async () => {
+    const { d, p } = await signedIn(); once(d, 'learn_topics', 'insert');
+    await p.learn('Vaccines');
+    assert.equal(p.leaveWarns(), true, 'warns while unsaved');
+    await p.followup('Why?');
+    assert.deepEqual([d.t.learn_topics.length, labels(d)], [1, ['', 'Why?']]);
+    assert.equal(p.leaveWarns(), false);
+  },
+  'a root that failed to save goes in ahead of its branch': async () => {
+    const { d, p } = await signedIn(); once(d, 'learn_nodes', 'upsert');
+    await p.learn('Vaccines'); await p.followup('Why?');
+    assert.deepEqual(labels(d), ['', 'Why?']);
+  },
+  'sign-in that arrives mid-explanation still saves it': async () => {
+    const d = db(), p = page(d, { explain: 'manual' });
+    await p.learn('Vaccines'); d.auth('A'); await wait(); p.gates[0]('Immunity.'); await wait(50);
+    assert.equal(d.t.learn_nodes[0]?.body, 'Immunity.');
+  },
+  'a slow create for an abandoned topic leaves the open one alone': async () => {
+    const { d, p } = await signedIn(); await p.learn('Old'); const old = d.t.learn_topics[0].id;
+    let k = 0; d.net.delay = (t, o) => (o === 'insert' && !k++ ? 150 : 0);
+    await p.el('learnTopicsBtn').click(); await p.learn('Slow');
+    await p.el('learnTopicsBtn').click(); await p.ctx.pokenLearnFromQuestion({ topicId: old, question: 'x' }); await wait(250);
+    assert.equal(p.ctx.pokenLearnTopicId('Old'), old);
+  },
+  'a question typed across a sign-out in another tab is still asked': async () => {
+    const { d, p } = await signedIn(); d.net.fail = (t, o) => o === 'insert';
+    await p.learn('Vaccines');
+    const node = p.el('learnTree').children[0];
+    const block = { dataset: { nodeId: node.dataset.nodeId, blockIdx: '0' }, textContent: 'About Vaccines.', nodeType: 1, closest: () => block, contains: () => true };
+    node.querySelectorAll = () => [block]; p.el('learn-screen').style.display = 'block';
+    p.ctx.document.getSelection = () => ({ isCollapsed: false, rangeCount: 1, removeAllRanges() {}, getRangeAt: () => ({ startContainer: block, endContainer: block, startOffset: 0, endOffset: 5, intersectsNode: () => true, getBoundingClientRect: () => ({ left: 0, top: 0, width: 0 }) }) });
+    p.ctx.document.createRange = () => { let n = 0; return { selectNodeContents() {}, setEnd(c, o) { n = o; }, toString: () => 'x'.repeat(n) }; };
+    await p.ctx.document.fire('selectionchange'); await p.el('learnAskBtn').click(); p.el('learnAskInput').value = 'why?';
+    d.auth(null); await wait();
+    await p.el('learnAskForm').fire('submit'); await wait();
+    assert.equal(p.gates.length, 2);
+  },
+  'a page restored after leaving for Google warns about unsaved work again': async () => {
+    const d = db(), p = page(d); d.auth(null); await wait(); await p.learn('Vaccines');
+    await p.el('learnBannerSignIn').click(); await wait(); p.fire('pageshow', { persisted: true });
+    assert.equal(p.leaveWarns(), true);
+  },
+  'a question still open is not saved again': async () => {
+    const { d, p } = await signedIn(); p.load('open-questions.js'); d.auth('A'); await wait();
+    const topic = { id: null, title: 'Vaccines' }, q = (question) => ({ openQuestions: [{ question, reason: 'skipped' }] });
+    await p.ctx.pokenSaveOpenQuestions(topic, q('Why boosters?'));
+    await p.ctx.pokenSaveOpenQuestions(topic, q('why boosters'));
+    await p.ctx.pokenSaveOpenQuestions(topic, q('Why two doses?'));
+    assert.equal(d.t.open_questions.length, 2);
+  },
+  'questions from a lesson whose topic was deleted are still kept': async () => {
+    const { d, p } = await signedIn(); p.load('open-questions.js'); d.auth('A'); await wait();
+    assert.equal(await p.ctx.pokenSaveOpenQuestions({ id: 'gone', title: 'Vaccines' }, { openQuestions: [{ question: 'Why?', reason: 'wrong' }] }), 1);
+  },
+  'generated text takes its direction from its own language': async () => {
+    const { p } = await signedIn(); await p.learn('اللقاحات');
+    const block = p.el('learnTree').children[0].children.find(c => c.className === 'learn-block');
+    assert.equal(block.dir, 'auto');
+  },
+};
+
+for (const [name, check] of Object.entries(checks)) { await check(); console.log('ok -', name); }

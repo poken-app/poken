@@ -8,7 +8,7 @@
     "dev": "tsx --watch --env-file=.env main.ts",
     "start": "tsx main.ts",
     "typecheck": "tsc --noEmit",
-    "verify": "npm run typecheck && node --check public/app.js && node --check public/learn.js && node --check public/auth.js && node scripts/test-auth-return.mjs && node scripts/test-open-questions.mjs && node --env-file=scripts/test-env.txt --import tsx scripts/test-language.ts && node --env-file=scripts/test-env.txt --import tsx scripts/test-reflection.ts && node scripts/test-speech-gate.mjs && node scripts/test-learn-blocks.mjs && node --import tsx scripts/test-guard.ts && node --max-old-space-size=256 --import tsx scripts/test-abuse.ts && node --import tsx scripts/test-page.mjs"
+    "verify": "npm run typecheck && node --check public/app.js && node --check public/learn.js && node --check public/auth.js && node scripts/test-auth-return.mjs && node scripts/test-open-questions.mjs && node --env-file=scripts/test-env.txt --import tsx scripts/test-language.ts && node --env-file=scripts/test-env.txt --import tsx scripts/test-reflection.ts && node scripts/test-speech-gate.mjs && node scripts/test-learn-blocks.mjs && node scripts/test-learn-save.mjs && node --import tsx scripts/test-guard.ts && node --max-old-space-size=256 --import tsx scripts/test-abuse.ts && node --import tsx scripts/test-page.mjs"
   },
   "dependencies": {
     "@google/genai": "^1.30.0",
