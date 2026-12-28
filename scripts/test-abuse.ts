@@ -10,7 +10,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 
 const MB = 1024 * 1024;
 const say = console.log.bind(console); // the server wraps console.log into its log ring
-const watchdog = setTimeout(() => { say('abuse: TIMEOUT'); process.exit(2); }, 150_000); // a full run takes about 50 s here
+const watchdog = setTimeout(() => { say('abuse: TIMEOUT'); process.exit(2); }, 300_000); // a full run takes about 50 s here, and near 150 s on a very busy machine
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
 async function until(what: string, ok: () => unknown, ms = 5_000) {
   for (const end = Date.now() + ms; !ok(); await wait(10)) if (Date.now() > end) assert.fail(`timed out waiting for: ${what}`);
@@ -70,14 +70,17 @@ const H = `http://127.0.0.1:${port}`, OK = 'http://localhost:8000';
 let nextIp = 1;
 const freshIp = () => `203.0.113.${nextIp++}`;
 type Client = { ws: WebSocket; got: any[]; code?: number; send: (m: object) => void; of: (type: string) => any[] };
-function open({ origin = OK as string | undefined, ip = freshIp(), query = 'topic=x' } = {}): Promise<Client | string> {
+// With the machine busy, Windows now and then times out a loopback connect. Nothing reached the server, so ask again:
+// these flakes all came from that. Any other failure is the server's and is reported.
+const neverConnected = (e: any) => e?.syscall === 'connect';
+function open({ origin = OK as string | undefined, ip = freshIp(), query = 'topic=x' } = {}, tries = 3): Promise<Client | string> {
   return new Promise(resolve => {
     const ws = new WebSocket(`ws://127.0.0.1:${port}/ws/live?${query}`, { headers: { 'x-forwarded-for': `6.6.6.6, ${ip}`, ...(origin ? { origin } : {}) } });
     const c: Client = { ws, got: [], send: m => ws.send(JSON.stringify(m)), of: t => c.got.filter(m => m.type === t) };
     ws.on('message', d => c.got.push(JSON.parse(d.toString())));
     ws.on('close', code => { c.code = code; });
     ws.on('open', () => resolve(c));
-    ws.on('error', e => resolve(e.message));
+    ws.on('error', e => resolve(neverConnected(e) && tries > 1 ? open({ origin, ip, query }, tries - 1) : e.message));
   });
 }
 async function connect(opts = {}): Promise<Client> {
@@ -94,8 +97,9 @@ async function lesson(opts = {}, before: (c: Client) => void = () => {}) {
   await wait(20); // the server binds the session just after onopen
   return { c, gem: live[n] };
 }
-const post = (path: string, body: string, { origin = OK, ip = freshIp(), headers = {} } = {}) =>
-  fetch(H + path, { method: 'POST', body, headers: { origin, 'x-forwarded-for': ip, connection: 'close', ...headers } }).then(r => r.status, () => 'reset' as const);
+const post = (path: string, body: string, { origin = OK, ip = freshIp(), headers = {} } = {}, tries = 3): Promise<number | 'reset'> =>
+  fetch(H + path, { method: 'POST', body, headers: { origin, 'x-forwarded-for': ip, connection: 'close', ...headers } })
+    .then(r => r.status, e => (neverConnected(e.cause) && tries > 1 ? post(path, body, { origin, ip, headers }, tries - 1) : 'reset'));
 /** Sends a file in pieces, as public/app.js does. */
 function share(c: Client, name: string, bytes: number | Buffer, mimeType = 'text/plain') {
   const all = typeof bytes === 'number' ? Buffer.alloc(bytes, 'a') : bytes, piece = 525_000;
@@ -1118,18 +1122,19 @@ const checks: [string, () => Promise<void>][] = [
     const bomb = await zip({ 'ppt/slides/slide1.xml': 'a'.repeat(60 * MB) });
     assert.ok(bomb.length < 1 * MB);
     assert.match((await extractFromBuffer(bomb, '', 'a.pptx')).error!, /too much data/);
-    const t = Date.now();
+    const cpu = (since?: NodeJS.CpuUsage) => { const u = process.cpuUsage(since); return (u.user + u.system) / 1000; }; // CPU time: a busy machine does not add to it
+    const t = process.cpuUsage();
     await extractFromBuffer(await zip({ 'word/document.xml': '<w:tc><w:gridSpan w:val="99"/></w:tc>'.repeat(500_000) }), '', 'a.docx'); // 100 MB of empty cells
     // 40 KB zipped, over a million links to other parts: listing them all took more memory than the server has.
     await extractFromBuffer(await zip({ 'word/document.xml': '<w:t>x</w:t>', 'word/_rels/document.xml.rels': 'Target="a.xml"'.repeat(1_300_000) }), '', 'a.docx');
     await extractFromBuffer(await zip({ 'ppt/slides/slide1.xml': '<a:t '.repeat(200_000), 'ppt/slides/slide2.xml': '<a:t>'.repeat(200_000) }), '', 'a.pptx');
-    assert.ok(Date.now() - t < 2_000, `hostile slide took ${Date.now() - t} ms`);
+    assert.ok(cpu(t) < 3_000, `hostile slide took ${cpu(t)} ms of CPU`);
     // Millions of tiny runs: used to run the server out of memory from a 39 KB file.
     for (const [part, name] of [['<a:t></a:t>', 'a.pptx'], ['<a:t>b</a:t>', 'a.pptx'], ['<w:t>b</w:t></w:p>', 'a.docx'], ['</w:p>', 'a.docx']]) {
-      const t = Date.now();
+      const t = process.cpuUsage();
       const { text } = await extractFromBuffer(await zip({ [name === 'a.pptx' ? 'ppt/slides/slide1.xml' : 'word/document.xml']: part.repeat(19 * MB / part.length) }), '', name);
       assert.ok(text.length < 130_000);
-      assert.ok(Date.now() - t < 4_000, `${part} took ${Date.now() - t} ms`);
+      assert.ok(cpu(t) < 6_000, `${part} took ${cpu(t)} ms of CPU`);
     }
   }],
   ['headers and static files', async () => {

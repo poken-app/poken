@@ -574,7 +574,7 @@
     // Left before any of it was saved: the topic just made would be listed and open as a blank page.
     if (fresh && tid && tid !== topicId) return s.deleteTopic?.(tid);
     // Earlier failures go first: a branch is refused until its parent is in.
-    for (const n of nodes.filter(n => n === node || (!n.saved && !n.streaming && worthSaving(n)))) {
+    for (const n of nodes.filter(n => n === node || n.stale || (!n.saved && !n.streaming && worthSaving(n)))) {
       if (!tid || tid !== topicId) return;               // not saved, or the tree was switched
       if (n.imageData && !n.imagePath) {
         const path = await s.uploadDiagram(n.id, n.imageData.base64, n.imageData.mimeType);
@@ -602,6 +602,7 @@
       });
       // Signed out meanwhile: this node now has a new id, which this save did not write.
       if (ok && tid === topicId) n.saved = true;
+      if (tid === topicId) n.stale = !ok;   // a saved row changed since (its mastery) goes again next time
       // Deleted in another tab or on another device and still being added to here: save all that is on screen again.
       // Something new only: a mastery mark on what was already saved must not bring a deleted topic back.
       if (!ok && !n.saved && await s.topicGone?.(tid, owner) && tid === topicId) {

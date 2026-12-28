@@ -562,6 +562,17 @@ const checks = {
     await p.learn('Vaccines'); await p.learn('Other'); await wait();
     assert.equal(opts.focusCancel, true);
   },
+
+  'a mastery mark that failed to save goes with the next save': async () => {
+    const d = db(), p = page(d); d.auth('A'); await wait();
+    await p.learn('Photosynthesis'); await wait();
+    const [{ id }] = p.ctx.pokenLearnIndex('Photosynthesis');
+    p.el('learnTree').querySelectorAll = () => [{ dataset: { nodeId: id } }]; p.ctx.pokenLearnNotes('Photosynthesis');   // the lesson was given it
+    let down = true; d.net.fail = (table, op) => down && table === 'learn_nodes' && op === 'upsert';
+    p.ctx.pokenLearnReflection({ gapNodes: [{ nodeId: id }] }, 'Photosynthesis'); await wait(); down = false;
+    await p.followup('why green'); await wait();
+    assert.equal(d.t.learn_nodes.find(n => n.id === id).mastery, 'shaky');
+  },
 };
 
 for (const [name, check] of Object.entries(checks)) { await check(); console.log('ok -', name); }
