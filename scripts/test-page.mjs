@@ -139,6 +139,12 @@ const checks = {
     await until('reflection', () => got(p, 'reflection').length);
     for (const w of ['node-1', 'seededAnswered', 'LASTWORDS']) assert.ok(reflectionPrompt('resumekeeps').includes(w), w);
   },
+  'text dropped on the message box is left to the browser': async () => {
+    const b = browser(); b.load('app.js'); let stopped = 0;
+    const drop = (types, box) => b.el('session-screen').fire('drop', { preventDefault: () => stopped++, stopPropagation: () => {}, target: { closest: () => box }, dataTransfer: { types, files: [] } });
+    await drop(['text/plain'], true); assert.equal(stopped, 0);
+    await drop(['text/uri-list'], null); await drop(['Files'], true); assert.equal(stopped, 2, 'a link or a file must not replace the lesson');
+  },
   'M mutes, but not with Cmd or Ctrl held or in a dropdown': async () => {
     const b = browser(); b.load('app.js'); b.el('session-screen').style.display = 'flex'; b.run('_startupPlayed = true'); // the first key press plays a sound
     const press = e => b.ctx.document.fire('keydown', { key: 'm', target: { tagName: 'BODY' }, ...e });

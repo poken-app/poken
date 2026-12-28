@@ -1910,6 +1910,8 @@ function setupSessionFileDrop() {
     }
   });
   sessionScreen.addEventListener("drop", (e) => {
+    // Words dragged into the message box are the browser's to insert.
+    if (!e.dataTransfer.types.includes("Files") && e.target.closest("input, textarea")) return;
     e.preventDefault();
     e.stopPropagation();
     sessionScreen.classList.remove("drag-over-session");
