@@ -36,7 +36,10 @@ async function startServer() {
   delete process.env.GOOGLE_API_KEY; delete process.env.NODE_ENV; delete process.env.LOGS_KEY;
   console.log = console.warn = console.error = () => {};
   const server = (await import('../api/server.ts')).default;
+  // The server keeps itself alive through any error; here that would hide one thrown by a page script.
+  for (const ev of ['uncaughtException', 'unhandledRejection']) { assert.ok(process.listenerCount(ev), `the server does not catch ${ev}`); process.removeAllListeners(ev); process.on(ev, e => { failed++; say(`  FAIL thrown outside a check\n       ${e?.stack ?? e}`); }); }
   await new Promise(r => server.listen(0, '127.0.0.1', r));
+  assert.equal(server.requestTimeout, 120_000); // a stalled upload holds its share of the budget until then
   // No LOGS_KEY set: an empty key header must not open the logs.
   assert.equal((await fetch(`http://127.0.0.1:${server.address().port}/api/logs`, { headers: { 'x-poken-logs-key': '' } })).status, 401);
   return server.address().port;
@@ -70,6 +73,7 @@ function browser(extra = {}) {
   doc.createTextNode = t => ({ textContent: t });
   doc.querySelector = s => (els[s] ||= fakeEl('div', s));
   doc.body = fakeEl('body'); doc.documentElement = fakeEl('html');
+  doc.getElementById('ambientCanvas').parentElement = fakeEl('div'); // the page's canvas always sits in one
   const store = () => { const m = new Map(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: k => m.delete(k) }; };
   const ctx = {
     document: doc, els, console: { log() {}, info() {}, warn() {}, error: (...a) => say('  [page error]', ...a) },

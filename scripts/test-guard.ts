@@ -1,6 +1,7 @@
 // Offline checks for server/guard.ts. Run: node --import tsx scripts/test-guard.ts
 import assert from 'node:assert/strict';
 import dns from 'node:dns';
+import fs from 'node:fs';
 import http from 'node:http';
 import { gzipSync } from 'node:zlib';
 import { decodeText, sharedUrls, allow, clientIp, fetchPublicText, htmlToReadableText, isSignIn, readableAddress, linkNotice, linkText, isPublicIp, originAllowed, reserveUpload, clip, takeTurn } from '../server/guard.js';
@@ -381,4 +382,7 @@ for (const u of ['https://docs.google.com/document/d/e/2PACX-1/pub', 'https://do
   assert.equal(readableAddress(new URL(u)).href, u);
 // fetching goes through it (refused before anything is sent)
 await assert.rejects(fetchPublicText('https://youtube.com/watch?v=x'), /not a text page/);
+// Two numbers that must change together: a wrong one silently breaks the handover to a new session.
+const deploy = fs.readFileSync(new URL('../cloudbuild.yaml', import.meta.url), 'utf8');
+assert.equal(deploy.match(/SESSION_TIMEOUT_S=(\d+)/)![1], deploy.match(/--timeout=(\d+)/)![1]);
 console.log('guard: ok');
