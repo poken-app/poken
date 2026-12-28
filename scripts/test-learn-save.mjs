@@ -49,8 +49,8 @@ function db() {
       net.log.push(`${op} ${table}`);
       if (net.fail(table, op)) return { data: null, error: { message: 'network' } };
       const mine = t[table].filter(r => r.user_id === asker && filters.every(f => f(r)));
-      if (op === 'insert') { const r = { id: crypto.randomUUID(), user_id: uid, ...payload }; const e = check(table, r); if (e) return { data: null, error: { message: e } }; t[table].push(r); return { data: r, error: null }; }
-      if (op === 'upsert') { for (const p of [payload].flat()) { const old = t[table].find(x => x.id === p.id); const r = { user_id: uid, ...old, ...p }; const e = check(table, r); if (e) return { data: null, error: { message: e } }; old ? Object.assign(old, r) : t[table].push(r); } return { error: null }; }
+      if (op === 'insert') { const r = { id: crypto.randomUUID(), user_id: uid, ...payload }; const e = check(table, r); if (e) return { data: null, error: { message: e, code: e === 'fk topic' ? '23503' : '42501' } }; t[table].push(r); return { data: r, error: null }; }
+      if (op === 'upsert') { for (const p of [payload].flat()) { const old = t[table].find(x => x.id === p.id); const r = { user_id: uid, ...old, ...p }; const e = check(table, r); if (e) return { data: null, error: { message: e, code: e === 'fk topic' ? '23503' : '42501' } }; old ? Object.assign(old, r) : t[table].push(r); } return { error: null }; }
       if (op === 'delete') { for (const r of mine) { t[table].splice(t[table].indexOf(r), 1); if (table === 'learn_topics') t.learn_nodes = t.learn_nodes.filter(n => n.topic_id !== r.id); } return { error: null }; }
       if (op === 'update') { mine.forEach(r => Object.assign(r, payload)); return { error: null }; }
       const rows = mine.slice(0, lim).map(r => ({ ...r }));
@@ -394,6 +394,12 @@ const checks = {
   'questions that could not be saved after every try are said to be missing': async () => {
     const { d, p } = await signedIn(); p.load('open-questions.js'); d.auth('A'); await wait();
     d.net.fail = (t, o) => t === 'open_questions' && o !== 'select';
+    // One lost request does not cost a question its topic; a deleted topic does.
+    let lost = 1; const ask = (id, topic) => p.ctx.pokenStore.saveOpenQuestions({ id: topic, title: 'Plants' }, [{ id, question: 'Why?', reason: 'skipped' }], [1]);
+    d.t.learn_topics.push({ id: 'plants', user_id: 'A', title: 'Plants' }); const fail = d.net.fail; d.net.fail = () => lost-- > 0;
+    await ask('linked', 'plants'); await wait(40); await ask('unlinked', 'deleted'); await wait(40); d.net.fail = fail;
+    assert.deepEqual(d.t.open_questions.filter(q => /linked/.test(q.id)).map(q => q.topic_id), ['plants', null]);
+    d.t.open_questions = d.t.open_questions.filter(q => !/linked/.test(q.id));
     await p.ctx.pokenStore.saveOpenQuestions({ title: 'Plants' }, [{ id: 'q', question: 'Why?', reason: 'skipped' }], [1]); await wait(40);
     p.el('openQuestionsLink').fire('click'); await wait(200);
     const all = e => [e, ...(e.children || []).flatMap(all)];

@@ -320,7 +320,7 @@
       const upsert = (r) => ctx.sb.from("open_questions").upsert(r, { onConflict: "id" });
       let { error } = await upsert(rows);
       // The topic may have been deleted during the lesson: keep the questions without the link.
-      if (error && topic?.id) ({ error } = await upsert(rows.map(r => ({ ...r, topic_id: null }))));
+      if (error?.code === "23503" && topic?.id) ({ error } = await upsert(rows.map(r => ({ ...r, topic_id: null }))));
       if (error) throw error;
       return rows.length;
     } catch (err) {
