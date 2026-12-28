@@ -104,7 +104,10 @@ export async function processVideoMaterial(
         ],
       }],
     });
-    const result = parseVideoResponse((gen.text || '').trim(), filename);
+    const raw = (gen.text || '').trim();
+    // Blocked or empty: a result would be a bare heading, reported as a video that was read.
+    if (!raw) throw new Error('no text came back');
+    const result = parseVideoResponse(raw, filename);
     console.log(`[Video] Analysis complete: ${result.keyMoments.length} key moments found`);
     return result;
   } catch (e: any) {

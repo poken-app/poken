@@ -1442,6 +1442,11 @@ function buildServer(): http.Server {
       sendJson({ type: 'material_processing', filename: name });
       try {
         const { content, error } = await takeTurn(buf.length, alive, () => extractMaterialTextWithFallback(name, buf, mimeType, 20_000, alive));
+        if (content) {
+          // A later Gemini session without a resumption handle learns of the file only from here.
+          materialsContext = (materialsContext + '\n\n---\n[From file: ' + name + ']\n' + content).slice(0, MAX_MATERIALS_CHARS * 2);
+          sendJson({ type: 'session_context', materialsContext });
+        }
         sendJson({ type: 'material_processed', filename: name, ...(content ? {} : { failed: true, reason: `Couldn't read "${name}". Your student hasn't seen it.` }) });
         if (content) return `[The teacher has shared a study material: "${name}".]\n\nContent:\n${content}`;
         return `[The teacher has shared a file: "${name}".]${error ? ` (${error})` : ''}`;
@@ -1500,6 +1505,7 @@ function buildServer(): http.Server {
       if (!text) return;
       logTurn('student', name, text);
       lastExchangeAt = Date.now();
+      pushSessionState(); // or a connection dropping now resumes without this reply
       const emotion = await classifyEmotion(ai, text);
       if (emotion) sendJson({ type: 'emotion', state: emotion });
     }
@@ -1656,10 +1662,14 @@ function buildServer(): http.Server {
               : `Say a short greeting out loud in ${language} right now (e.g. "Hi, ready when you are!" or "Hey there!"). Say ONLY this greeting — nothing else. Do NOT ask a question. Do NOT mention the topic. Just greet and wait silently.`);
           },
           onmessage: (message: types.LiveServerMessage) => {
-            handleSessionMeta('solo', message);
+            // A session we already replaced still delivers what was on its way. Only the teacher's words
+            // are wanted from it: its reply has been closed, and its handle and goAway are out of date.
+            const replaced = !!sess && sess !== session;
+            if (!replaced) handleSessionMeta('solo', message);
             if (message.serverContent?.inputTranscription?.text) {
               ingestTeacherTranscript(message.serverContent.inputTranscription.text);
             }
+            if (replaced) return;
             if (message.serverContent?.outputTranscription?.text) {
               const chunk = transcriptChunk(message.serverContent.outputTranscription.text, language);
               if (chunk) {

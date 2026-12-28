@@ -282,6 +282,13 @@ const checks: [string, () => Promise<void>][] = [
     assert.equal(texts()[1], 'TYPEDMIDSWAP');
     c.ws.terminate();
   }],
+  ['the token the page holds includes the last reply', async () => {
+    const { c, gem } = await lesson();
+    gem.socket.send(JSON.stringify({ serverContent: { outputTranscription: { text: 'LASTREPLY' } } }));
+    gem.socket.send(JSON.stringify({ serverContent: { turnComplete: true } }));
+    await until('a token with it', () => JSON.stringify(c.of('session_state').at(-1) ?? '').includes('LASTREPLY'));
+    c.ws.terminate();
+  }],
   ['the last sentence before End is in the reflection', async () => {
     const { c, gem } = await lesson();
     c.send({ type: 'speech_start' });
@@ -314,6 +321,16 @@ const checks: [string, () => Promise<void>][] = [
     assert.ok(!live[n].got.some(m => m.realtimeInput?.text?.includes('screenshot')));
     c.ws.terminate();
   }],
+  ['a file shared during the lesson reaches a later fresh session', async () => {
+    const { c, gem } = await lesson(), n = live.length;
+    share(c, 'handout.txt', Buffer.from('HANDOUTFACT about cells'));
+    await until('it to be read', () => c.of('material_processed').length);
+    gem.socket.send(JSON.stringify({ goAway: { timeLeft: '10s' } }));
+    await until('the new session', () => live[n]?.got.length);
+    assert.ok(JSON.stringify(live[n].got[0].setup.systemInstruction).includes('HANDOUTFACT'));
+    assert.ok(c.of('session_context').at(-1).materialsContext.includes('HANDOUTFACT'));
+    c.ws.terminate();
+  }],
   ['oversized audio is ignored; normal messages pass', async () => {
     const { c, gem } = await lesson();
     c.ws.send(Buffer.alloc(0.9 * MB));
@@ -338,6 +355,19 @@ const checks: [string, () => Promise<void>][] = [
     c.send({ type: 'text_input', text: 'ok' });
     await until('the log', () => c.of('session_state').at(-1)?.resumeToken.logTail.some((e: any) => e.text === 'ok'));
     assert.deepEqual(c.of('session_state').at(-1).resumeToken.logTail.map((e: any) => e.text), ['cut off mid', 'next reply', 'ok']);
+    c.ws.terminate();
+  }],
+  ['a replaced Gemini session cannot add to the next reply', async () => {
+    const { c, gem } = await lesson(), n = live.length;
+    const say = (s: typeof gem, serverContent: object) => s.socket.send(JSON.stringify({ serverContent }));
+    gem.socket.send(JSON.stringify({ goAway: { timeLeft: '10s' } }));
+    say(gem, { outputTranscription: { text: 'LATEWORDS' } }); // already on its way
+    await until('the new session', () => live[n]?.got.length);
+    await wait(50);
+    say(live[n], { outputTranscription: { text: 'fresh reply' } });
+    say(live[n], { turnComplete: true });
+    await until('the reply', () => c.of('turn_complete').length);
+    assert.deepEqual(c.of('transcript').map((m: any) => m.text), ['fresh reply']);
     c.ws.terminate();
   }],
   ['malformed messages never end a lesson', async () => {
@@ -489,6 +519,9 @@ const checks: [string, () => Promise<void>][] = [
     share(c, 'during.png', Buffer.from('pixels'), 'image/png');
     await until('material_processed', () => c.of('material_processed').length);
     assert.equal(c.of('material_processed')[0].failed, true);
+    const { processVideoMaterial } = await import('../server/materials-video.js');
+    const fakeFiles = (text: string) => ({ files: { upload: async () => ({ uri: 'u', name: 'files/v' }), get: async () => ({ state: 'ACTIVE' }) }, models: { generateContent: async () => ({ text }) } }) as any;
+    await assert.rejects(processVideoMaterial(fakeFiles(''), Buffer.from('v'), 'clip.mp4', 'video/mp4'), /no text/);
     fileReply = 'fine';
     c.ws.close();
   }],
