@@ -334,8 +334,10 @@ const checks: [string, () => Promise<void>][] = [
     c.ws.terminate();
   }],
   ['what is typed before the lesson is ready still reaches the student', async () => {
-    const { c, gem } = await lesson({}, c => c.send({ type: 'text_input', text: 'TYPEDEARLY' }));
-    await until('it', () => gem.got.some(m => m.realtimeInput?.text === 'TYPEDEARLY'));
+    const { c, gem } = await lesson({}, c => { for (let i = 0; i < 21; i++) c.send({ type: 'text_input', text: 'TYPEDEARLY' + i }); });
+    await until('them', () => gem.got.some(m => m.realtimeInput?.text === 'TYPEDEARLY19'));
+    assert.match(await notice(c, 'one too many'), /not sent/);
+    assert.ok(!gem.got.some(m => m.realtimeInput?.text === 'TYPEDEARLY20'));
     c.ws.terminate();
   }],
   ['the token the page holds includes the last reply', async () => {

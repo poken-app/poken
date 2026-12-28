@@ -1874,8 +1874,9 @@ function buildServer(): http.Server {
 
       // Pre-session: only the messages below; everything else is dropped.
       if (!sessionReady) {
-        if (parsed.type === 'text_input' && typeof parsed.text === 'string' && parsed.text.trim() && typedEarly.length < 20) {
-          typedEarly.push(clip(parsed.text.trim(), MAX_TEXT_INPUT_CHARS));
+        if (parsed.type === 'text_input' && typeof parsed.text === 'string' && parsed.text.trim()) {
+          if (typedEarly.length < 20) typedEarly.push(clip(parsed.text.trim(), MAX_TEXT_INPUT_CHARS));
+          else sendJson({ type: 'notice', message: 'That message was not sent. Wait until your student is ready, then try again.' });
           return;
         }
         if (parsed.type === 'materials_text' && typeof parsed.text === 'string') {
