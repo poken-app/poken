@@ -122,7 +122,8 @@ assert.deepEqual([60, 30, 20].map(n => allow('chars', 100, 1_000, n)), [true, tr
 
 // A reply cut off inside code or a formula: only what is really open is closed.
 for (const [t, close] of [['Plain.', ''], ['A\n\n$$\nE = mc', '\n$$'], ['$$\nx\n$$\nB', ''], ['\\[\nx', '\n\\]'], ['\\[x\\] b', ''], ['```js\nlet a', '\n```'],
-  ['```sh\necho $$\n```\nThen', ''], ['```sh\necho $$', '\n```'], ['```\na\n```\n$$\nx', '\n$$']]) assert.equal(closeBlock(t), close, t);
+  ['```sh\necho $$\n```\nThen', ''], ['```sh\necho $$', '\n```'], ['```\na\n```\n$$\nx', '\n$$'],
+  ['Shell uses `$$` for', ''], ['~~~\necho $$\n~~~\nThen', ''], ['~~~\na', '\n~~~'], ['so \\(x', '\n\\)'], ['\\[ a $$ b \\] c', '']]) assert.equal(closeBlock(t), close, t);
 
 // Powers, empty cells and rows survive a web page.
 {

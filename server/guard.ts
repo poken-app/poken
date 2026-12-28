@@ -222,9 +222,15 @@ export async function fetchPublicText(raw: string, { maxBytes = 2_000_000, timeo
 
 /** What closes the code block or formula a reply was cut off in, so that a note after it is not taken in. */
 export function closeBlock(text: string): string {
-  const rest = text.replace(/^[ \t]*```[\s\S]*?\n[ \t]*```/gm, ''); // finished code may hold any sign
-  if (/^[ \t]*```/m.test(rest)) return '\n```';
-  return rest.split('$$').length % 2 ? (rest.lastIndexOf('\\[') > rest.lastIndexOf('\\]') ? '\n\\]' : '') : '\n$$';
+  const rest = text.replace(/^[ \t]*(`{3,}|~{3,})[\s\S]*?\n[ \t]*\1[ \t]*$/gm, '');
+  const fence = /^[ \t]*(`{3,}(?=[^`\n]*$)|~{3,})/m.exec(rest);
+  if (fence) return '\n' + fence[1];
+  let open = '';
+  for (const [sign] of rest.replace(/`[^`\n]*`/g, '').matchAll(/\$\$|\\[\[\]()]/g)) {
+    if (!open) open = sign === '$$' ? '$$' : sign === '\\[' ? '\\]' : sign === '\\(' ? '\\)' : '';
+    else if (sign === open) open = '';
+  }
+  return open && '\n' + open;
 }
 
 /** Page HTML to plain text. Every pattern stops at the next `<` or runs to the end once, so hostile
