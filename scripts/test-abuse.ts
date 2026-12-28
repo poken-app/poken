@@ -527,6 +527,21 @@ const checks: [string, () => Promise<void>][] = [
     await until('the swap with nothing owed', () => live[n + 2]?.got.length, 2_000);
     c.ws.terminate();
   }],
+  ['a goAway wait ends with its session: a close in between swaps once', async () => {
+    const { c, gem } = await lesson(), n = live.length;
+    await until('the greeting', () => gem.got.some(m => m.realtimeInput?.text));
+    c.send({ type: 'text_input', text: 'OWED' }); // still owed after the reopen
+    await until('the line', () => gem.got.some(m => m.realtimeInput?.text === 'OWED'));
+    gem.socket.send(JSON.stringify({ goAway: { timeLeft: '50s' } }));
+    await wait(100);
+    gem.socket.close(1011);
+    await until('the new session', () => live[n]?.got.length);
+    await wait(600);
+    live[n].socket.send(JSON.stringify({ serverContent: { turnComplete: true } }));
+    await wait(800);
+    assert.equal(live.length, n + 1);
+    c.ws.terminate();
+  }],
   ['a screenshot dropped during a Gemini swap is not announced', async () => {
     const { c, gem } = await lesson(), n = live.length;
     gem.socket.send(JSON.stringify({ goAway: { timeLeft: '10s' } }));

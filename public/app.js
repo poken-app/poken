@@ -1867,11 +1867,14 @@ async function sendSessionMaterialFile(file) {
     showProblem(`"${file.name}" was not shared. Try again once you're reconnected.`);
   } else {
     try {
-      sendFile(ws, { name: file.name, mimeType, base64 });
-      sessionDocs.push({ name: file.name, mimeType, url: URL.createObjectURL(viewable(file, mimeType)), reading: true });
+      // Answers name the file, so no two may share a name: an iPad calls every photo "image.jpg".
+      let name = file.name;
+      for (let i = 2; sessionDocs.some(d => d.name === name); i++) name = `(${i}) ${file.name}`;
+      sendFile(ws, { name, mimeType, base64 });
+      sessionDocs.push({ name, mimeType, url: URL.createObjectURL(viewable(file, mimeType)), reading: true });
       if (viewMaterialBtn) viewMaterialBtn.hidden = false;
       materialAnalysesInFlight++;
-      showSessionToast(`Analyzing "${file.name}"…`, "processing", true);
+      showSessionToast(`Analyzing "${name}"…`, "processing", true);
       updateActivity();
     } catch (_) {}
   }

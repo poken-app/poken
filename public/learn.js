@@ -1540,7 +1540,7 @@
       extras: extrasOf(n), mastery: n.mastery,
       image_data: n.imageData || null,
     }));
-    const stash = { owner, topic, language: langEl.value, rows };
+    const stash = { owner, topic, language: topicLang || langEl.value, rows };
     try { sessionStorage.setItem(STASH_KEY, JSON.stringify(stash)); }
     catch (_) {
       // Over the ~5 MB quota (diagrams are big): keep the text, drop the pictures.

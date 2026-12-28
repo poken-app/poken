@@ -244,6 +244,34 @@ const checks = {
     assert.equal(p.el('learn-screen').style.display, 'none');
     assert.notEqual(p.el('learnTopic').value, 'Old');
   },
+  'leaving Learn while the best saved answer loads writes nothing new': async () => {
+    const { d, p } = await signedIn(); d.t.learn_topics.push({ id: 'saved', user_id: 'A', title: 'Old', language: 'English' });
+    p.ctx.pokenStore.searchNodes = async () => [{ id: 'n', topicId: 'saved', body: 'chlorophyll leaves absorb light strongly' }];
+    let release; const load = p.ctx.pokenStore.loadTree;
+    p.ctx.pokenStore.loadTree = async id => { await new Promise(r => (release = r)); return load(id); };
+    const asking = p.ctx.pokenLearnFromQuestion({ topicTitle: 'Light', question: 'Why do chlorophyll leaves absorb light?' }); await wait();
+    await p.el('learnBackBtn').click(); release(); await asking; await wait(250);
+    assert.deepEqual(d.t.learn_topics.map(t => t.title), ['Old']);
+  },
+  'Open questions gives way to Learn at once, and comes back if Learn has nothing': async () => {
+    const { d, p } = await signedIn(); p.load('open-questions.js'); d.auth('A'); await wait();
+    d.t.open_questions.push({ id: 'q', user_id: 'A', topic_title: 'Diary', question: 'Why?', reason: 'wrong', language: 'English' });
+    p.el('openQuestionsLink').fire('click'); await wait(20);
+    const find = e => (e.className === 'q-learn' ? e : (e.children || []).map(find).find(Boolean));
+    let answer; p.ctx.pokenLearnFromQuestion = () => new Promise(r => { answer = r; });
+    const done = find(p.el('questionsList')).click();
+    assert.equal(p.el('questions-screen').style.display, 'none');
+    answer(false); await done; await wait();
+    assert.equal(p.el('questions-screen').style.display, 'block');
+  },
+  'a tree carried across sign-in keeps the language it was written in': async () => {
+    const { d, p } = await signedIn(); d.t.learn_topics.push({ id: 'saved', user_id: 'A', title: 'Vie', language: 'French' });
+    d.t.learn_nodes.push({ id: 'n', user_id: 'A', topic_id: 'saved', body: 'Les cellules.' });
+    await p.ctx.pokenLearnFromQuestion({ topicId: 'saved', question: 'x' }); await wait(250);
+    p.el('learnLanguage').value = 'German';   // the list, changed for the next topic
+    p.ctx.pokenStashForSignIn();
+    assert.equal(JSON.parse(p.ctx.sessionStorage.getItem('poken_learn_stash')).language, 'French');
+  },
   'work that will not save is not dropped without asking': async () => {
     for (const leave of [p => p.learn('Other'), p => p.el('learnTopicsBtn').click(), p => p.ctx.pokenLearnFromQuestion({ topicId: 'saved', question: 'why?' })]) {
       const { d, p } = await signedIn(); d.t.learn_topics.push({ id: 'saved', user_id: 'A', title: 'Old', language: 'English' });

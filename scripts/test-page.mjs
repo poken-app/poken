@@ -449,6 +449,20 @@ const checks = {
     await until('the notice', () => got(p, 'notice').some(m => /your notes/.test(m.message)));
     p.run('disconnect(true)');
   },
+  'the answer about one of two files with one name is about that one': async () => {
+    const p = await lesson();
+    p.ctx.Blob = Blob;
+    p.run('readFileBase64 = async (f) => f.b');
+    const file = (name, b, type = 'image/png') => Object.assign(new Blob(['x'], { type }), { name, b });
+    for (let i = 0; i < 4; i++) { p.ctx.f = file('n' + i + '.png', 'aGk='); await p.run('sendSessionMaterialFile(f)'); }
+    await until('four', () => got(p, 'material_processed').length === 4);
+    p.ctx.a = file('image.png', 'aGk='); p.ctx.b = file('image.png', 'aG8=', 'image/jpeg');
+    await p.run('sendSessionMaterialFile(a)'); await p.run('sendSessionMaterialFile(b)'); // the sixth is refused at once
+    await until('both', () => got(p, 'material_processed').length === 6);
+    await wait(50);
+    assert.equal(p.run('sessionDocs.slice(4).map(d => d.mimeType).join()'), 'image/png'); // the one that was sent
+    p.run('disconnect(true)');
+  },
   'a refused file stays on screen while the next one is read': async () => {
     const p = await lesson();
     p.ctx.Blob = Blob;
@@ -1239,6 +1253,35 @@ const checks = {
     await feed({ type: 'transcript', text: 'Oh!' }); await feed({ type: 'teacher_transcript', text: 'air.' });
     assert.deepEqual(lines().slice(2), ['And also air.', '6 CO2', 'Oh!']);
     p.run('disconnect(true)');
+  },
+  'late words of a reply reopen its line only while nothing has come after it': async () => {
+    const p = await lesson(), body = p.el('transcriptBody');
+    Object.defineProperty(body, 'lastElementChild', { get: () => body.children.at(-1) });
+    const feed = m => p.run(`ws.onmessage({ data: ${JSON.stringify(JSON.stringify(m))} })`);
+    const lines = () => body.children.map(e => e.children[1].textContent);
+    const student = text => feed({ type: 'transcript', text }), over = () => feed({ type: 'turn_complete' });
+    p.run('requestTranscriptCleanup = async (e, t) => t');
+    body.children.length = 0;
+    await student('One '); await over(); await student('two '); await wait(700); await student('three.');
+    assert.equal(lines().length, 1); // reopened
+    await over(); await wait(700); await over(); await student('New.');
+    assert.equal(lines().length, 2); // an empty turn does not bring the old line back
+    await over(); await feed({ type: 'teacher_transcript', text: 'Me.' }); await student('Late.'); await wait(700); await student('Next.');
+    assert.equal(lines().length, 4);
+    p.run('disconnect(true)');
+  },
+  'a file that never finishes reading, or finishes too late, goes nowhere': async () => {
+    const p = await lesson();
+    p.ctx.FileReader = class { readAsDataURL() {} abort() { this.onabort(); } };
+    const timer = p.ctx.setTimeout; p.ctx.setTimeout = (f, ms) => (ms === 120_000 ? timer(f, 0) : timer(f, ms));
+    assert.equal(await Promise.race([p.run('readFileBase64({})'), wait(500).then(() => 'still reading')]), '');
+    p.run('var release; readFileBase64 = () => new Promise(r => { release = r; }); uploadedFiles = []');
+    const picked = p.run("processFiles([{ name: 'old.txt', size: 2, type: 'text/plain' }])");
+    p.run('uploadedFiles = []'); p.run('release("aGk=")'); await picked;
+    assert.equal(p.run('uploadedFiles.length'), 0); // the new topic does not get it
+    const sent = p.run("sendSessionMaterialFile({ name: 'late.txt', size: 2, type: 'text/plain' })");
+    p.run('disconnect(true); sessionToast.textContent = ""; problemUntil = 0'); p.run('release("aGk=")'); await sent;
+    assert.equal(p.run('sessionToast.textContent'), '');
   },
   'a typed line the server did not take is marked in the transcript': async () => {
     const p = await lesson(), body = p.el('transcriptBody');
