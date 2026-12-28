@@ -642,7 +642,7 @@ const checks: [string, () => Promise<void>][] = [
   }],
   ['a reconnect keeps the start of the lesson for the reflection', async () => {
     const { c, gem } = await lesson();
-    c.send({ type: 'text_input', text: 'FIRSTFACT about cells' });
+    c.send({ type: 'text_input', text: 'FIRSTFACT about cells' + ' and more'.repeat(700) + ' LONGFACT' });
     for (let i = 1; i <= 35; i++) {
       c.send({ type: 'text_input', text: `point ${i}` });
       gem.socket.send(JSON.stringify({ serverContent: { outputTranscription: { text: `reply ${i}` } } }));
@@ -658,8 +658,29 @@ const checks: [string, () => Promise<void>][] = [
     d.send({ type: 'request_reflection' });
     d.send({ type: 'text_input', text: 'and one more' });
     await until('the reflection', () => d.of('reflection').length);
-    assert.ok(prompts.some(p => p.includes('topicsCovered') && p.includes('FIRSTFACT')));
+    assert.ok(prompts.some(p => p.includes('topicsCovered') && p.includes('FIRSTFACT') && p.includes('LONGFACT')));
     d.ws.terminate();
+  }],
+  ['a page still being fetched when the connection drops is fetched by the next one', async () => {
+    const real = dns.lookup, asked: any[] = [];
+    dns.lookup = ((host: string, o: any, cb: any) => (host === 'slow.example' ? asked.push(cb) : (real as any)(host, o, cb))) as any;
+    try {
+      const { c } = await lesson();
+      c.send({ type: 'text_input', text: 'read http://slow.example/a please' });
+      await until('the fetch', () => asked.length === 1 && c.of('session_state').length);
+      const token = c.of('session_state').at(-1).resumeToken;
+      assert.deepEqual(token.links, ['http://slow.example/a']);
+      c.ws.terminate();
+      const d = (await lesson({}, d => d.send({ type: 'resume', token }))).c;
+      await until('the second fetch', () => asked.length === 2);
+      d.send({ type: 'text_input', text: 'hello' });
+      await until('a token that still has it', () => d.of('session_state').at(-1)?.resumeToken.links.length === 1);
+      asked[1](new Error('no such host'));
+      await until('the teacher is told', () => d.of('notice').some(n => n.message.includes('slow.example')));
+      await until('a token without it', () => d.of('session_state').at(-1).resumeToken.links.length === 0);
+      asked[0](new Error('no such host'));
+      d.ws.terminate();
+    } finally { dns.lookup = real; }
   }],
   ['text held for a Gemini that never opens reaches the next connection once', async () => {
     const { c, gem } = await lesson(), n = live.length;

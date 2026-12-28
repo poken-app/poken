@@ -134,6 +134,7 @@ type ResumeToken = {
   logTail: SessionEntry[];
   elapsedMs: number;
   held?: string[];                   // typed or shared while no Gemini session could take it
+  links?: string[];                  // linked pages still being fetched: the next connection fetches them
   issuedAt: number;
 };
 
@@ -1271,7 +1272,7 @@ function buildServer(): http.Server {
       const elapsedMs = elapsedBaseMs + (Date.now() - connectedAt);
       const logTail: SessionEntry[] = [];
       for (let i = sessionLog.length - 1, chars = 0; i >= 0 && logTail.length < RESUME_TAIL_ENTRIES && chars < RESUME_TAIL_CHARS; i--) {
-        const text = sessionLog[i].text.slice(0, 2000);
+        const text = sessionLog[i].text.slice(0, MAX_TEXT_INPUT_CHARS);
         chars += text.length;
         logTail.unshift({ ...sessionLog[i], text });
       }
@@ -1287,6 +1288,7 @@ function buildServer(): http.Server {
       }
       return {
         held,
+        links: [...pendingLinks],
         v: 1,
         key,
         topic, persona, language, video,
@@ -1623,6 +1625,29 @@ function buildServer(): http.Server {
     }
 
     /** Typed teacher input. */
+    const pendingLinks = new Set<string>();
+    async function readLinks(urls: string[], skipped: string[] = []) {
+      const unread: string[] = [];
+      const long: string[] = [];
+      for (const u of urls) {
+        const note = allow(`link:${ip}`, 30) ? await fetchUrlContextNote(u) : null;
+        pendingLinks.delete(u);
+        if (!note) { unread.push(clip(u, 60)); continue; }
+        sendText(note.note);
+        if (note.cut) long.push(clip(u, 60));
+        // A later Gemini session without a resumption handle learns of the page only from here.
+        // Only while it fits: a link must not push the teacher's own notes out.
+        const more = materialsContext + '\n\n---\n' + note.note;
+        if (!materialsContext.includes(note.note) && more.length <= MAX_MATERIALS_CHARS * 2) {
+          materialsContext = more;
+          sendJson({ type: 'session_context', materialsContext });
+        }
+      }
+      const message = linkNotice(unread, long, skipped);
+      if (message) sendJson({ type: 'notice', message });
+      if (urls.length) pushSessionState(); // the page's token must not have them fetched again
+    }
+
     function onTextInput(userText: string) {
       markTeacherSpoken('text input');
       const requested = detectLanguageSwitchRequest(userText);
@@ -1631,33 +1656,14 @@ function buildServer(): http.Server {
       logTurn('teacher', 'Teacher', userText);
       lastExchangeAt = Date.now();
       if (++teacherTurns % 10 === 0) refreshDigestSummary().catch(() => {}); // a typed lesson needs its summary too
+      const all = sharedUrls(userText, Infinity), urls = all.slice(0, 2);
+      for (const u of urls) pendingLinks.add(u);
       pushSessionState();
       if (isVisionRefreshRequest(userText)) {
         console.log('[Poken] Vision refresh requested via text_input');
         sendJson({ type: 'request_screenshot' });
       }
-      const all = sharedUrls(userText, Infinity), urls = all.slice(0, 2);
-      if (urls.length) {
-        (async () => {
-          const unread: string[] = [];
-          const long: string[] = [];
-          for (const u of urls) {
-            const note = allow(`link:${ip}`, 30) ? await fetchUrlContextNote(u) : null;
-            if (!note) { unread.push(clip(u, 60)); continue; }
-            sendText(note.note);
-            if (note.cut) long.push(clip(u, 60));
-            // A later Gemini session without a resumption handle learns of the page only from here.
-            // Only while it fits: a link must not push the teacher's own notes out.
-            const more = materialsContext + '\n\n---\n' + note.note;
-            if (!materialsContext.includes(note.note) && more.length <= MAX_MATERIALS_CHARS * 2) {
-              materialsContext = more;
-              sendJson({ type: 'session_context', materialsContext });
-            }
-          }
-          const message = linkNotice(unread, long, all.slice(2));
-          if (message) sendJson({ type: 'notice', message });
-        })();
-      }
+      void readLinks(urls, all.slice(2));
       maybeCoach(userText);
     }
 
@@ -1702,6 +1708,7 @@ function buildServer(): http.Server {
       if (socket.readyState !== WebSocket.OPEN) return;
 
       await startSolo(fullMaterials);
+      void readLinks([...pendingLinks]); // what the last connection was still fetching
     }
 
     /** ai.live.connect only settles when the socket opens, so a refused handshake (bad key, no quota)
@@ -1891,7 +1898,7 @@ function buildServer(): http.Server {
           if (typeof handle === 'string' && handle && handle.length <= MAX_HANDLE_CHARS) resumeHandles.set('solo', handle);
           digestSummary = clip(t.digest, 4000);
           for (const e of (Array.isArray(t.logTail) ? t.logTail : []).slice(-RESUME_TAIL_ENTRIES)) {
-            if (e && typeof e.text === 'string') logTurn(e.role === 'teacher' ? 'teacher' : 'student', clip(e.name, 100), clip(e.text, 2000), Number(e.time) || Date.now());
+            if (e && typeof e.text === 'string') logTurn(e.role === 'teacher' ? 'teacher' : 'student', clip(e.name, 100), clip(e.text, MAX_TEXT_INPUT_CHARS), Number(e.time) || Date.now());
           }
           // The token is whatever the page sends, so the limits apply again on the way in. A file note cut here
           // loses nothing: the file's text is in materialsContext.
@@ -1899,6 +1906,8 @@ function buildServer(): http.Server {
             const h = clip(list[i], MAX_TEXT_INPUT_CHARS);
             if (h && (chars += h.length) <= RESUME_HELD_CHARS) heldTexts.push(h);
           }
+          const links = (Array.isArray(t.links) ? t.links : []).slice(0, 4).map(u => clip(u, MAX_TEXT_INPUT_CHARS)).join(' ');
+          for (const u of sharedUrls(links, 4)) pendingLinks.add(u);
           teacherHasSpoken = true; // mid-lesson: never gate transcription on resume
           console.log(`[Poken] Resume requested | handles=${resumeHandles.size} | log=${sessionLog.length} | elapsed=${Math.round((t.elapsedMs || 0) / 1000)}s`);
           sendDebug('info', `Resuming session (${resumeHandles.size} Gemini handle${resumeHandles.size === 1 ? '' : 's'})`);
