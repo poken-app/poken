@@ -488,6 +488,10 @@
     clearUpload();
   });
 
+  uploadEl?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); uploadEl.click(); }
+  });
+
   // ── Saving ──────────────────────────────────────────────────────────────
   // Fire-and-forget: a failed save never interrupts learning (the store logs it). It is tried
   // again with the next save, and leaving the page warns while anything is still unsaved.
@@ -599,6 +603,15 @@
       if (block.kind === "table") p.classList.add("learn-table-wrap");
       p.dataset.nodeId = node.id;
       p.dataset.blockIdx = i;
+      // By keyboard: Enter selects the whole paragraph and moves on to its follow-ups.
+      p.tabIndex = 0;
+      p.setAttribute("aria-description", "Press Enter for follow-ups");
+      p.onkeydown = (e) => {
+        if (e.key !== "Enter" || e.target !== p) return;
+        e.preventDefault();
+        document.getSelection().selectAllChildren(p);
+        setTimeout(() => deeperBtn.focus(), 50);   // the toolbar opens on selectionchange
+      };
       if (block.kind === "math") {
         p.classList.add("learn-math");
         p.dataset.latex = block.text;   // what selection and context read, rather than rendered glyphs

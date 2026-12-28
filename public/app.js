@@ -833,7 +833,7 @@ function setMicActive(active) {
 }
 
 function setStatus(msg, type) {
-  statusText.textContent = msg;
+  if (statusText.textContent !== msg) statusText.textContent = msg; // a screen reader reads every write aloud
   statusText.title = msg; // the line is clipped to one row in CSS; hover shows the full text
   statusDot.className = "status-dot" + (type === "connected" ? " connected" : type === "error" ? " error" : "");
 }
@@ -2261,6 +2261,7 @@ function showTimeoutModal() {
   idleCountdownSec = IDLE_COUNTDOWN_SEC;
   countEl.textContent = String(idleCountdownSec);
   timeoutModal.classList.add("visible");
+  document.getElementById("timeoutStayBtn")?.focus();
   if (idleCountdownInterval) clearInterval(idleCountdownInterval);
   idleCountdownInterval = setInterval(() => {
     idleCountdownSec--;

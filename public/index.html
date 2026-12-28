@@ -1808,7 +1808,7 @@
           </select>
           <button type="submit" id="learnGoBtn">Learn</button>
         </form>
-        <label class="learn-upload" id="learnUploadLabel" title="Upload slides, a PDF or a photo to learn from">
+        <label class="learn-upload" id="learnUploadLabel" tabindex="0" role="button" title="Upload slides, a PDF or a photo to learn from">
           <input type="file" id="learnFile" accept=".pdf,.pptx,.docx,.txt,.md,.csv,image/*" hidden />
           <span id="learnUploadText">Upload</span>
           <span class="pk-progress" aria-hidden="true"></span>
@@ -2055,7 +2055,7 @@
         <span class="session-timer" id="sessionTimer">00:00</span>
         <div class="session-status">
           <div class="status-dot" id="statusDot"></div>
-          <span id="statusText">Connecting</span>
+          <span id="statusText" role="status">Connecting</span>
         </div>
       </div>
     </div>
