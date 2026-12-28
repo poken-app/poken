@@ -117,7 +117,7 @@ export function decodeText(buf: Buffer, charset = ''): string {
 
 // ── Fetching a link a user typed ─────────────────────────────────────────────
 // A link ends at a space, or at Chinese, Arabic (، ؛ ؟ ۔) or Hindi (। ॥) punctuation.
-const URL_IN_TEXT = /https?:\/\/[^\s<>"'\]\u2018-\u201f\u2026\u3000-\u303f\uff00-\uff65\u060c\u061b\u061f\u06d4\u0964\u0965]+/gi;
+const URL_IN_TEXT = /https?:\/\/[^\s<>"\]\u2018-\u201f\u2026\u3000-\u303f\uff00-\uff65\u060c\u061b\u061f\u06d4\u0964\u0965]+/gi;
 
 /** The first two links in a typed message, without the punctuation of the sentence around them. */
 export function sharedUrls(text: string, max = 2): string[] {
@@ -125,7 +125,7 @@ export function sharedUrls(text: string, max = 2): string[] {
   return [...new Set((text.match(URL_IN_TEXT) || []).map(url => {
     // A ")" stays when the link opened it, as in /wiki/Mercury_(planet).
     let extra = count(url, ')') - count(url, '('), end = url.length;
-    while ('.,;:!?}*'.includes(url[end - 1]) || (url[end - 1] === ')' && extra-- > 0)) end--;
+    while ('.,;:!?}*\''.includes(url[end - 1]) || (url[end - 1] === ')' && extra-- > 0)) end--;
     return url.slice(0, end);
   }))].slice(0, max);
 }
@@ -260,8 +260,16 @@ export function htmlToReadableText(html: string): string {
     .replace(/\x00/g, ' ')
     .replace(/<\/t[dh]\s*>\s*(?=<t[dh][\s>\/])/gi, ' | ')
     .replace(/<\/tr\s*>/gi, '\x00')
-    .replace(/<[^<>]+>/g, ' ')
+    // H<sub>2</sub>O is one word, and only "<" before a tag name is a tag: "x < 5 and y > 2" is maths.
+    .replace(/<\/?sub(?=[\s>\/])[^<>]*>/gi, '')
+    .replace(/<[a-z\/!?][^<>]*>/gi, ' ')
     .replace(/&nbsp;/gi, ' ')
+    .replace(/&ndash;/g, '\u2013').replace(/&mdash;/g, '\u2014').replace(/&minus;/g, '\u2212').replace(/&times;/g, '\u00d7')
+    .replace(/&#(x[\da-f]{1,6}|\d{1,7});/gi, (e, n) => {
+      const code = Number(n[0] === 'x' || n[0] === 'X' ? '0' + n : n);
+      if (code === 38) return '&amp;'; // "&" is unescaped once, last
+      return code <= 0x10ffff && (code < 0xd800 || code > 0xdfff) ? String.fromCodePoint(code) : e;
+    })
     .replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>')
     .replace(/&#39;/gi, "'")

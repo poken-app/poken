@@ -133,7 +133,7 @@ assert.deepEqual([60, 30, 20].map(n => allow('chars', 100, 1_000, n)), [true, tr
     ['5<sup>th</sup> 2<sup>e</sup> 180<sup>o</sup>C M<sup>lle</sup> Mac<sup>Pro</sup>', '5th 2e 180oC Mlle Mac Pro'],
   ]) assert.equal(h(page), read);
   assert.equal(h('<table><tr><th>Week</th><th>Lab</th><th>Quiz</th></tr>\n<tr><td>2</td> <td></td> <td>yes</td></tr></table>'), 'Week | Lab | Quiz\n2 | | yes');
-  for (const c of [...'</>suptdr \n&;#[]|\x00', '<sup>', '</sup', '</sup ', '<sup ', '</td>', '</td ', '</tr ', '&minus;']) {
+  for (const c of [...'</>suptdr \n&;#[]|\x00', '<sup>', '</sup', '</sup ', '<sup ', '</td>', '</td ', '</tr ', '&minus;', '<a', '&#', '&#x', '&#1', '&#1;', '<sub', '<sub ', '</sub', '<!', '<nav', '<script ', '</script ']) {
     const t = Date.now();
     h(c.repeat(400_000));
     assert.ok(Date.now() - t < 2_000, JSON.stringify(c));
@@ -342,4 +342,14 @@ assert.equal(clip({ toString: 1 }, 3), '');
   assert.equal(await read('ppt/slides/slide1.xml', '<a:p><a:r><a:rPr baseline="30000"/><a:t>2</a:t></a:r><a:br><a:rPr/></a:br><a:fld type="datetime1"><a:rPr/><a:t>7</a:t></a:fld></a:p>', 'a.pptx').then(t => t.split('\n').pop()), '7');
 }
 
+// Maths that is not a tag, chemistry, entities, and links with an apostrophe.
+assert.equal(htmlToReadableText('<p>if x < 5 and y > 2: 10<sup>23</sup> H<sub>2</sub>O, 1<sup>st</sup>, 5&ndash;10 &#x3b1; &#38;lt;</p>'),
+  'if x < 5 and y > 2: 10^23 H2O, 1st, 5\u201310 \u03b1 &lt;');
+assert.deepEqual(sharedUrls("see https://en.wikipedia.org/wiki/Newton's_laws, or 'https://example.com/a'."), ["https://en.wikipedia.org/wiki/Newton's_laws", 'https://example.com/a']);
+for (const c of ["https://a.com/'", "https://a.com/)", 'http://', "'"]) {
+  const t = Date.now();
+  sharedUrls(c.repeat(400_000));
+  sharedUrls('https://a.com/' + c.repeat(400_000));
+  assert.ok(Date.now() - t < 3_000, JSON.stringify(c));
+}
 console.log('guard: ok');
