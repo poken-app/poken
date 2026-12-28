@@ -522,7 +522,9 @@
   // again with the next save, and leaving the page warns while anything is still unsaved.
   const worthSaving = (n) => !!(n.text.trim() || n.imageData || n.imagePath);
   // Per node, so the warning stays honest after a sign-out (what's already saved, stays saved).
-  const hasUnsavedWork = () => nodes.some(n => (n.text.trim() || n.imageData) && !n.saved);
+  // `stale`: saved once, but a later change to it (a mastery mark, its suggestions) was not.
+  const owed = (n) => !n.saved || n.stale;
+  const hasUnsavedWork = () => nodes.some(n => (n.text.trim() || n.imageData) && owed(n));
 
   // The learn_nodes `extras` column: glosses and suggestion chips, or null if neither came back.
   const extrasOf = (n) => (n.terms || n.suggestions ? { keyTerms: n.terms || [], suggestions: n.suggestions || [] } : null);
@@ -542,7 +544,7 @@
   // redirect, or finished before sign-in was known): write it all, parents first.
   async function saveAll() {
     // Once: persist() writes every other unsaved node too, so one call each would try each of them N times.
-    const first = nodes.find(n => !n.saved && !n.streaming && worthSaving(n));
+    const first = nodes.find(n => owed(n) && !n.streaming && worthSaving(n));
     if (first) await persist(first);
   }
 
@@ -553,11 +555,14 @@
     return (dropQuestion ||= (async () => {
       const who = user?.id;   // the click, and the answer, are about this person's tree
       // A request that never answers must not leave the click doing nothing.
-      await Promise.race([saveAll(), new Promise(r => setTimeout(r, 3000))]);
+      let tried = false;
+      await Promise.race([saveAll().then(() => { tried = true; }), new Promise(r => setTimeout(r, 3000))]);
       if (screen.style.display !== "block") return false;   // they have gone elsewhere meanwhile
       const ok = !hasUnsavedWork() || await ask({
         title: "Leave without saving?",
-        body: "This topic couldn't be saved. Check your connection. If you leave now, the unsaved part is lost.",
+        // A slow line is not a failed save: that one may still get there.
+        body: tried ? "This topic couldn't be saved. Check your connection. If you leave now, the unsaved part is lost."
+          : "This topic is still being saved. If you leave now, part of it may be lost.",
         confirmLabel: "Leave anyway",
         focusCancel: true,   // it follows an Enter or a click by a moment
       });
@@ -574,7 +579,7 @@
     // Left before any of it was saved: the topic just made would be listed and open as a blank page.
     if (fresh && tid && tid !== topicId) return s.deleteTopic?.(tid);
     // Earlier failures go first: a branch is refused until its parent is in.
-    for (const n of nodes.filter(n => n === node || n.stale || (!n.saved && !n.streaming && worthSaving(n)))) {
+    for (const n of nodes.filter(n => n === node || (owed(n) && !n.streaming && worthSaving(n)))) {
       if (!tid || tid !== topicId) return;               // not saved, or the tree was switched
       if (n.imageData && !n.imagePath) {
         const path = await s.uploadDiagram(n.id, n.imageData.base64, n.imageData.mimeType);
@@ -601,8 +606,7 @@
         image_path: n.imagePath || null,
       });
       // Signed out meanwhile: this node now has a new id, which this save did not write.
-      if (ok && tid === topicId) n.saved = true;
-      if (tid === topicId) n.stale = !ok;   // a saved row changed since (its mastery) goes again next time
+      if (ok && tid === topicId) { n.saved = true; n.stale = false; }
       // Deleted in another tab or on another device and still being added to here: save all that is on screen again.
       // Something new only: a mastery mark on what was already saved must not bring a deleted topic back.
       if (!ok && !n.saved && await s.topicGone?.(tid, owner) && tid === topicId) {
@@ -610,6 +614,8 @@
         nodes.forEach(x => { x.saved = false; x.imagePath = null; });   // its pictures went with it
         return persist(node);
       }
+      // Not when the topic is gone: see above.
+      if (!ok && n.saved && tid === topicId && !(await s.topicGone?.(tid, owner))) n.stale = true;
     }
     updateBanner();
   }
@@ -1217,7 +1223,7 @@
   }
 
   // After a teaching session: what the reflection flagged is shaky, what it didn't is a level
-  // better. Only explanations that were actually taught (in the index we sent) move.
+  // better. Only explanations the lesson was given move (see below).
   // Mastery only: the reflection page itself offers the way back, one button per concept.
   window.pokenLearnReflection = (data, sessionTopic) => {
     if (!isThisTopic(sessionTopic)) return;   // the lesson was about something else
@@ -1334,7 +1340,7 @@
       }
     }
     // Its own topic had nothing matching — or it has no topic at all. The answer may still be
-    // sitting in something else already studied, so search every saved explanation before
+    // sitting in something else already studied, so search the saved explanations before
     // falling back to writing a new one.
     if (await openBestSavedMatch(q, at)) return true;
     if (moves !== at || user?.id !== who) return true;   // the question was the last person's
@@ -1382,9 +1388,10 @@
     return out;
   }
 
-  // Search every saved explanation for the one that best answers this question, open its topic
+  // Search the saved explanations for the one that best answers this question, open its topic
   // and highlight the paragraph. Postgres does the narrowing (ilike on any of the question's
-  // distinctive words); the scoring that decides the winner happens here, on the same scale the
+  // distinctive words, and returns at most 60 rows in no set order);
+  // the scoring that decides the winner happens here, on the same scale the
   // in-tree matcher uses, so a weak match is rejected rather than opened on a hunch.
   async function openBestSavedMatch(question, at) {
     const s = store();

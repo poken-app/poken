@@ -1313,6 +1313,25 @@ const checks = {
     c.auth({ id: 'u' }); await wait(60);
     assert.equal(tries, 3);
   },
+  'Learn: leaving asks about a mark that failed to save, and does not call a slow save a failed one': async () => {
+    const b = browser(), c = b.ctx, asks = [], made = [];
+    const make = c.document.createElement; c.document.createElement = t => { const e = make(t); made.push(e); e.querySelectorAll = () => made.filter(m => m.className === 'learn-block'); return e; };
+    b.el('learnTree').querySelectorAll = () => made.filter(e => e.dataset.nodeId && e.dataset.mastery);
+    let answer = true;
+    c.pokenStore = { onAuthChange: cb => { c.auth = cb; }, listTopics: async () => [], createTopic: async () => 't1', saveNode: () => (answer === null ? new Promise(() => {}) : Promise.resolve(answer)) };
+    c.pokenConfirm = async o => (asks.push(o.body), false);
+    c.fetch = async url => url.includes('explain')
+      ? new Response('data: {"text":"Cells divide."}\n\ndata: {"done":true}\n\n') : { ok: false, json: async () => ({}) };
+    b.el('learn-screen').style.display = 'block'; b.load('learn.js'); c.auth({ id: 'u' });
+    b.el('learnTopic').value = 'Cells'; b.el('learnForm').fire('submit'); await wait(40);
+    answer = false;
+    b.run('pokenLearnNotes("Cells"); pokenLearnReflection({ gapNodes: [] }, "Cells")'); await wait(30);
+    b.el('learnTopicsBtn').fire('click'); await wait(40);
+    assert.match(asks[0], /couldn't be saved/);
+    answer = null;
+    b.el('learnTopicsBtn').fire('click'); await wait(3200);
+    assert.match(asks[1], /still being saved/);
+  },
   'Learn: an explanation still being written is not stashed as a finished one': async () => {
     const b = browser(), c = b.ctx;
     c.pokenStore = { onAuthChange: cb => { c.auth = cb; }, listTopics: async () => [] };
@@ -1827,6 +1846,16 @@ const checks = {
     c.auth(null); c.pokenLessonStarts(); c.auth({ id: 'A' }); c.auth({ id: 'B' });
     await c.pokenSaveOpenQuestions({ title: 'Cells' }, { openQuestions: [{ question: 'Why?' }] });
     assert.equal(saved, 0);
+  },
+  'notes typed in setup survive signing in from another screen': async () => {
+    const open = (store) => { const on = {}; const b = browser({ addEventListener: (t, f) => (on[t] ||= []).push(f) }); if (store) b.ctx.sessionStorage = store; b.load('app.js'); return { b, fire: (t) => (on[t] || []).forEach(f => f({})) }; };
+    const first = open();
+    first.b.el('materials').value = 'my notes';
+    first.b.ctx.sessionStorage.setItem('poken_return', '{}'); first.fire('pagehide');
+    for (const [screen, notes] of [[null, ''], ['landing', 'my notes']]) {   // null: back after more than ten minutes
+      const back = open(first.b.ctx.sessionStorage); back.b.ctx.window.pokenAuth = { takeReturn: () => screen, onAuthChange() {} }; back.fire('DOMContentLoaded');
+      assert.equal(back.b.el('materials').value, notes);
+    }
   },
 };
 

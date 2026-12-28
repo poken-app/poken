@@ -2571,9 +2571,13 @@ window.pokenScreens = {
   register(name, restore) { screenRestorers.set(name, restore); },
 };
 
+// The button on the landing or Learn screen leaves for Google too, with a topic and notes still typed in setup.
+window.addEventListener("pagehide", () => { if (sessionStorage.getItem("poken_return")) stashSetup(); });
+
 function restoreScreenAfterSignIn() {
   const screen = window.pokenAuth?.takeReturn?.();
   if (!screen) return;
+  restoreSetup();   // whichever screen they signed in from
   const restore = screenRestorers.get(screen);
   if (!restore) return;
   try { restore(); } catch (e) { console.warn("[Poken] restoring after sign-in failed:", e); }
@@ -2592,7 +2596,6 @@ window.pokenScreens.register("landing", () => showLanding());
 window.pokenScreens.register("setup", () => {
   landingScreen.style.display = "none";
   setupScreen.style.display = "block";
-  restoreSetup();
 });
 
 // Signing in from setup leaves the page for Google, which would lose what was typed and attached.
