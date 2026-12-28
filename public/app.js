@@ -2408,9 +2408,12 @@ function hideTimeoutModal() {
 
 const REQUEST_REFLECTION = JSON.stringify({ type: "request_reflection" });
 
+// Over, and kept for Resume while setup is on its way: ending or leaving it again would forget it.
+let keptForResume = false;
+
 /** End the lesson: with a reflection if there is (or will again be) a connection to ask on. */
 function endLesson() {
-  if (awaitingReflection) return;
+  if (awaitingReflection || keptForResume) return;
   if (sessionReady && (wsOpen() || handoverInProgress)) endSessionForReflection();
   else disconnect();
 }
@@ -3003,6 +3006,7 @@ const STALE_SOCKET_OK = new Set(["audio", "transcript", "teacher_transcript", "t
  */
 async function connect(opts = {}) {
   const resuming = !!(opts.resume && resumeToken);
+  keptForResume = false;
   // In-session handover: the session screen is already up, so nothing on it is reset.
   const freshScreen = !resuming || (sessionScreen.style.display !== "flex" && !awaitingReflection);
 
@@ -3124,6 +3128,7 @@ async function connect(opts = {}) {
       disconnect();
       [resumeToken, materialsContext, window.pokenSeedQuestion] = held;
       storeSessionForResume(); // the setup screen offers to resume it
+      keptForResume = true;
       handoverQueue = typed;   // sent if they do
       resumeToken = null; materialsContext = ""; window.pokenSeedQuestion = null;
     } else {
@@ -3570,6 +3575,7 @@ changeTopicBtn.addEventListener("click", () => {
 // settle the seed question; clear it here.
 
 async function leaveSession() {
+  if (keptForResume) return;
   // One tap on the logo would otherwise throw away a lesson: no reflection, and nothing to resume.
   // After a reload and Resume the lines are not on screen; the resume token still has them.
   const taught = Array.from(transcriptBody.children).some(e => e.children[0]?.className.includes("teacher"))

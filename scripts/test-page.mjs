@@ -257,6 +257,20 @@ const checks = {
     b.run('pokenLearnNotes("Cells"); pokenLearnReflection({ gapNodes: [] }, "Cells")'); await wait(30);
     assert.equal(new Set(saved.filter(n => n.mastery !== 'read').map(n => n.id)).size, 60);
   },
+  'End or Back pressed after a failed reconnect keeps the Resume': async () => {
+    const p = await lesson();
+    p.type('hi'); await until('token', () => p.run('!!resumeToken'));
+    p.run('resumeFailures = RESUME_MAX_FAILURES - 1; beginClientHandover(null, "test")');
+    await until('new socket', () => p.sockets[1]?.readyState === 1); p.sockets[1].terminate();
+    await until('giving up', () => p.run('ws === null'));
+    await p.el('stopBtn').click(); await p.el('sessionBackBtn').click();
+    assert.ok(p.run('!!loadStoredSession()'));
+    // The next lesson can be left again, also while it is not connected yet.
+    p.run('playbackContext = { state: "suspended", resume: () => new Promise(() => {}), close() {} }; void connect()');
+    await p.el('stopBtn').click();
+    assert.ok(!p.run('loadStoredSession()'));
+    p.run('disconnect(true)');
+  },
   'M mutes, but not with Cmd or Ctrl held or in a dropdown': async () => {
     const b = browser(); b.load('app.js'); b.el('session-screen').style.display = 'flex'; b.run('_startupPlayed = true'); // the first key press plays a sound
     const press = e => b.ctx.document.fire('keydown', { key: 'm', target: { tagName: 'BODY' }, ...e });
