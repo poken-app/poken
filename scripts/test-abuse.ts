@@ -5,6 +5,8 @@ import assert from 'node:assert/strict';
 import dns from 'node:dns';
 import http from 'node:http';
 import { deflateSync } from 'node:zlib';
+import { EventEmitter } from 'node:events';
+import { Readable } from 'node:stream';
 import JSZip from 'jszip';
 import { WebSocket, WebSocketServer } from 'ws';
 
@@ -710,6 +712,18 @@ const checks: [string, () => Promise<void>][] = [
       }
       assert.equal(slow.code, undefined);
       await until('it is closed once the pieces stop', () => slow.code === 1008);
+      // Neither small pieces nor a start that is 31 minutes old keep it open.
+      const clock = Date.now;
+      for (const [size, late] of [[40_000, 0], [140_000, 31 * 60_000]]) {
+        const held = await connect();
+        Date.now = () => clock() + late;
+        for (let i = 0; i < 6 && held.code === undefined; i++) {
+          held.ws.send(JSON.stringify({ type: 'material_file', name: 'a.txt', base64: 'A'.repeat(size), last: false }));
+          await new Promise(r => real(r, 150));
+        }
+        Date.now = clock;
+        assert.equal(held.code, 1008, `${size} bytes, ${late} ms after the start`);
+      }
     } finally { globalThis.setTimeout = real; }
   }],
   ['the student is told of a new persona, and what is switched on', async () => {
@@ -861,6 +875,19 @@ const checks: [string, () => Promise<void>][] = [
     assert.ok(prompts.some(p => p.includes('topicsCovered') && p.includes('FIRSTFACT') && p.includes('LONGFACT')));
     d.ws.terminate();
   }],
+  ['a link does not push notes that fill the space out', async () => {
+    const full = 'NOTESTART ' + 'n'.repeat(59_980);
+    const { c, gem } = await lesson({}, d => d.send({ type: 'resume', token: { v: 1 }, materialsContext: full }));
+    const real = http.get; // the page the link leads to, without leaving this computer
+    http.get = ((u: any, o: any, cb: any) => u.host !== 'full.example' ? (real as any)(u, o, cb)
+      : (queueMicrotask(() => cb(Object.assign(Readable.from([Buffer.from('LINKPAGE words')]), { statusCode: 200, headers: { 'content-type': 'text/plain' } }))), new EventEmitter())) as any;
+    try {
+      c.send({ type: 'text_input', text: 'read http://full.example/a please' });
+      await until('the student to get the page', () => JSON.stringify(gem.got).includes('LINKPAGE'));
+    } finally { http.get = real; }
+    for (const m of c.of('session_context')) assert.ok(m.materialsContext.length <= 60_000, `${m.materialsContext.length}`);
+    c.ws.terminate();
+  }],
   ['a page still being fetched when the connection drops is fetched by the next one', async () => {
     const real = dns.lookup, asked: any[] = [];
     dns.lookup = ((host: string, o: any, cb: any) => (host === 'slow.example' ? asked.push(cb) : (real as any)(host, o, cb))) as any;
@@ -994,6 +1021,16 @@ const checks: [string, () => Promise<void>][] = [
     const preflight = await fetch(H + '/api/learn/visual', { method: 'OPTIONS', headers: { origin: 'https://evil.example', 'access-control-request-method': 'POST' } });
     assert.equal(preflight.headers.get('access-control-allow-origin'), null);
   }],
+  ['the reopen test hook does nothing in production', async () => {
+    const { c } = await lesson(), n = live.length;
+    process.env.NODE_ENV = 'production';
+    try {
+      c.send({ type: 'debug_reopen' });
+      await wait(400);
+      assert.equal(live.length, n, 'a new Gemini session was opened');
+    } finally { delete process.env.NODE_ENV; }
+    c.ws.terminate();
+  }],
   ['10. a link to a private address is never fetched', async () => {
     let hit = 0;
     const internal = http.createServer((_q, r) => { hit++; r.end('secret'); });
@@ -1122,12 +1159,19 @@ const checks: [string, () => Promise<void>][] = [
     const bomb = await zip({ 'ppt/slides/slide1.xml': 'a'.repeat(60 * MB) });
     assert.ok(bomb.length < 1 * MB);
     assert.match((await extractFromBuffer(bomb, '', 'a.pptx')).error!, /too much data/);
+    // Each limit in materials-extract has an input that shows when it is gone.
+    const slides = (one: string, two = '') => zip({ 'ppt/slides/slide1.xml': one, ...(two && { 'ppt/slides/slide2.xml': two }) });
+    // Enough text already: the next slide is not unpacked, so its size cannot get the whole deck refused.
+    assert.equal((await extractFromBuffer(await slides(`<a:t>${'word '.repeat(30_000)}</a:t>`, 'a'.repeat(30 * MB)), '', 'a.pptx')).error, undefined);
+    assert.equal((await extractFromBuffer(await zip({ 'word/document.xml': '<w:tbl><w:tr><w:tc><w:gridSpan w:val="999999999"/><w:t>a</w:t></w:tc></w:tr></w:tbl>' }), '', 'a.docx')).error, undefined);
+    assert.match((await extractFromBuffer(Buffer.alloc(12 * MB + 1), '', 'a.txt')).error!, /too large/);
     const cpu = (since?: NodeJS.CpuUsage) => { const u = process.cpuUsage(since); return (u.user + u.system) / 1000; }; // CPU time: a busy machine does not add to it
     const t = process.cpuUsage();
     await extractFromBuffer(await zip({ 'word/document.xml': '<w:tc><w:gridSpan w:val="99"/></w:tc>'.repeat(500_000) }), '', 'a.docx'); // 100 MB of empty cells
     // 40 KB zipped, over a million links to other parts: listing them all took more memory than the server has.
     await extractFromBuffer(await zip({ 'word/document.xml': '<w:t>x</w:t>', 'word/_rels/document.xml.rels': 'Target="a.xml"'.repeat(1_300_000) }), '', 'a.docx');
     await extractFromBuffer(await zip({ 'ppt/slides/slide1.xml': '<a:t '.repeat(200_000), 'ppt/slides/slide2.xml': '<a:t>'.repeat(200_000) }), '', 'a.pptx');
+    await extractFromBuffer(await slides('<a:fld >'.repeat(100_000)), '', 'a.pptx'); // fields that never end
     assert.ok(cpu(t) < 3_000, `hostile slide took ${cpu(t)} ms of CPU`);
     // Millions of tiny runs: used to run the server out of memory from a 39 KB file.
     for (const [part, name] of [['<a:t></a:t>', 'a.pptx'], ['<a:t>b</a:t>', 'a.pptx'], ['<w:t>b</w:t></w:p>', 'a.docx'], ['</w:p>', 'a.docx']]) {

@@ -607,7 +607,7 @@
       // Something new only: a mastery mark on what was already saved must not bring a deleted topic back.
       if (!ok && !n.saved && await s.topicGone?.(tid, owner) && tid === topicId) {
         topicReady = null; topicId = null; draftId = crypto.randomUUID();
-        nodes.forEach(x => { x.saved = false; if (x.imageData) x.imagePath = null; });   // its pictures went with it
+        nodes.forEach(x => { x.saved = false; x.imagePath = null; });   // its pictures went with it
         return persist(node);
       }
     }

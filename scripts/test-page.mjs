@@ -33,10 +33,12 @@ async function startServer() {
   process.env.GOOGLE_GEMINI_BASE_URL = `http://127.0.0.1:${gemini.address().port}`;
   process.env.GEMINI_API_KEY = 'dummy';
   process.env.SESSION_TIMEOUT_S = '53'; // the server asks for a handover 8 s after a page connects
-  delete process.env.GOOGLE_API_KEY; delete process.env.NODE_ENV;
+  delete process.env.GOOGLE_API_KEY; delete process.env.NODE_ENV; delete process.env.LOGS_KEY;
   console.log = console.warn = console.error = () => {};
   const server = (await import('../api/server.ts')).default;
   await new Promise(r => server.listen(0, '127.0.0.1', r));
+  // No LOGS_KEY set: an empty key header must not open the logs.
+  assert.equal((await fetch(`http://127.0.0.1:${server.address().port}/api/logs`, { headers: { 'x-poken-logs-key': '' } })).status, 401);
   return server.address().port;
 }
 
@@ -1331,6 +1333,22 @@ const checks = {
     b.el('learnFollowupInput').value = 'more'; await b.el('learnFollowup').fire('submit'); await wait(30);
     assert.equal(topics.size, 1);
     assert.deepEqual(saved.map(n => n.kind), ['root', 'ask']);
+  },
+  'Learn: a topic saved again after being deleted elsewhere does not point at a picture deleted with it': async () => {
+    const b = browser(), c = b.ctx, topics = new Set(['t1']), saved = [];
+    const row = (id, parent_id, kind, more) => ({ id, parent_id, kind, label: id, question: '', after_block: 0, body: 'Text.', mastery: 'read', ...more });
+    c.pokenStore = { onAuthChange: cb => { c.auth = cb; }, listTopics: async () => [{ id: 't1', title: 'Old', language: 'English', updated_at: new Date().toISOString() }],
+      loadTree: async () => ({ topic: { title: 'Old', language: 'English' }, nodes: [row('root', null, 'root'), row('pic', 'root', 'visual', { body: '', image_path: 'u/pic.png' })] }),
+      diagramUrl: async () => 'blob:pic', createTopic: async t => (topics.add(t.id), t.id),
+      saveNode: async n => topics.has(n.topic_id) && (saved.push(n), true), topicGone: async id => !topics.has(id) };
+    c.fetch = async () => new Response('data: {"text":"Cells are small."}\n\ndata: {"done":true}\n\n');
+    b.el('learn-screen').style.display = 'block'; b.load('learn.js');
+    c.auth({ id: 'u' }); await wait(20);
+    b.el('learnTopics').children.find(x => x.className === 'learn-topic').children[0].click(); await wait(30);
+    topics.clear(); // deleted on another device, its pictures with it
+    b.el('learnFollowupInput').value = 'more'; await b.el('learnFollowup').fire('submit'); await wait(30);
+    assert.deepEqual(saved.map(n => n.kind), ['root', 'ask']);
+    assert.ok(saved.every(n => !n.image_path));
   },
   'Learn: a branch dated before the explanation it grew from is still shown': async () => {
     const b = browser(), c = b.ctx;
