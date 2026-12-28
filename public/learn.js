@@ -137,7 +137,7 @@
   // paragraph with the exact text the old paragraph-only splitter produced — saved trees
   // address children by block index, so markdown-free text must split identically.
   const LINE = {
-    fence: /^\s*(`{3,}|~{3,})/,
+    fence: /^\s*(`{3,}(?=[^`]*$)|~{3,})/,   // ```x``` on one line is not an opening fence
     heading: /^\s*#{1,6}\s+(.*)$/,
     bullet: /^\s*[-*•]\s+(.*)$/,
     numbered: /^\s*\d{1,3}[.)]\s+(.*)$/,
@@ -221,7 +221,9 @@
         } else if ((m = LINE.bullet.exec(line)) || (m = LINE.numbered.exec(line))) {
           const ordered = !LINE.bullet.test(line);
           if (para.length || quote.length || table || (list && list.ordered !== ordered)) flush();
-          list ??= { kind: "list", ordered, items: [] };
+          // Kept, so a list resumed after sub-bullets or a formula carries on counting.
+          const start = ordered ? parseInt(line.trim(), 10) : 1;
+          list ??= { kind: "list", ordered, items: [], ...(start > 1 && { start }) };
           const item = parseInline(m[1]);
           if (item.text) list.items.push(item);
         } else if (LINE.quote.test(line)) {
@@ -291,12 +293,17 @@
   function proseWithMath(text) {
     const out = [];
     let carry = "", last = 0;
-    for (const m of text.matchAll(MATH)) {
+    // A dollar or a backslash inside `code` is code (shell, PHP, regex), not maths. Same length, so indexes hold.
+    const masked = text.replace(/`[^`\n]*`/g, s => s.replace(/[$\\]/g, "_"));
+    for (const m of masked.matchAll(MATH)) {
       const inline = m[7] ?? (m[5] != null && m[6] ? m[5] : null);
       const symbol = inline != null ? inlineSymbol(inline) : null;
       const before = carry + text.slice(last, m.index);
       last = m.index + m[0].length;
-      if (symbol != null) { carry = before + symbol; continue; }
+      // In a table row it stays in its cell, as source: a block of its own would cut the table apart.
+      const end = text.indexOf("\n", m.index), line = text.slice(text.lastIndexOf("\n", m.index) + 1, end < 0 ? undefined : end);
+      const inRow = !m[0].includes("\n") && LINE.tableRow.test(line);
+      if (symbol != null || inRow) { carry = before + (symbol ?? (m[1] ?? m[3] ?? m[5] ?? m[7]).trim().replace(/\|/g, "∣")); continue; }
       carry = "";
       out.push(...proseBlocksOf(before));
       const tex = (m[1] ?? m[3] ?? m[5] ?? m[7]).trim();
@@ -370,6 +377,7 @@
     uploadEl.classList.toggle("has-file", state === "ready");
     uploadText.textContent = label;
     fileInput.disabled = state === "busy";
+    goBtn.disabled = state === "busy" || streamingCount > 0;   // or the topic is explained without the file
   }
 
   function revokeMaterialUrl() {
@@ -391,7 +399,8 @@
   function failUpload(label, ms) {
     setUpload("empty", label);
     fileInput.value = "";
-    setTimeout(() => { if (!materialText) setUpload("empty", "Upload"); }, ms);
+    // Not while the next file is being read: this also switches Learn back on.
+    setTimeout(() => { if (!materialText && !fileInput.disabled) setUpload("empty", "Upload"); }, ms);
   }
 
   async function onFilePicked() {
@@ -408,6 +417,7 @@
         method: "POST",
         headers: { "Content-Type": file.type || "application/octet-stream", "X-File-Name": encodeURIComponent(file.name) },
         body: file,
+        signal: AbortSignal.timeout?.(180_000),   // Learn waits for this, so a stalled upload has to end
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.text) throw new Error(data.error || `HTTP ${res.status}`);
@@ -424,7 +434,7 @@
       if (!topicEl.value.trim()) topicEl.value = file.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim();
     } catch (err) {
       console.warn("[Poken][Learn] upload failed:", err);
-      failUpload(err.message?.slice(0, 40) || "Couldn't read that", 5000);
+      failUpload(err.name === "TimeoutError" ? "Took too long, try again" : err.message?.slice(0, 40) || "Couldn't read that", 5000);
     }
   }
 
@@ -540,6 +550,7 @@
       // wider than the column, so its scrolling wrapper is the block. Assigned, not added, so
       // any other class must come after this line.
       p.className = "learn-block";
+      if (block.start) p.start = block.start;
       p.dir = block.kind === "math" || block.kind === "code" ? "ltr" : "auto";   // Arabic reads right to left
       if (block.kind === "table") p.classList.add("learn-table-wrap");
       p.dataset.nodeId = node.id;
@@ -561,9 +572,9 @@
           for (const cell of cells) {
             const td = document.createElement(r < (block.header || 0) ? "th" : "td");
             decorateTerms(td, cell, node.terms, usedTerms);
-            tr.append(td);
+            tr.append(td, " ");   // cells apart in textContent, which is what a selection reads
           }
-          table.append(tr);
+          table.append(tr, "\n");
         });
         p.append(table);
       } else if (block.kind === "list") {
@@ -861,7 +872,7 @@
   }
 
   function setGoBusy(busy) {
-    goBtn.disabled = busy;
+    goBtn.disabled = busy || fileInput.disabled;
     followBtn.disabled = busy;
     goBtn.innerHTML = busy ? '<span class="learn-spinner"></span>Learning…' : "Learn";
   }

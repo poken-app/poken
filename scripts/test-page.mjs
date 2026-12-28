@@ -73,7 +73,7 @@ function browser(extra = {}) {
     document: doc, els, console: { log() {}, info() {}, warn() {}, error: (...a) => say('  [page error]', ...a) },
     location: { protocol: 'http:', host: 'x', search: '', href: 'http://localhost/', pathname: '/', hash: '' },
     sessionStorage: store(), localStorage: store(), navigator: { mediaDevices: {} },
-    setTimeout, clearTimeout, setInterval, clearInterval, URL, URLSearchParams, TextDecoder, TextEncoder, crypto, atob, btoa, Blob,
+    setTimeout, clearTimeout, setInterval, clearInterval, URL, URLSearchParams, TextDecoder, TextEncoder, crypto, AbortSignal, atob, btoa, Blob,
     requestAnimationFrame: () => 1, cancelAnimationFrame() {}, fetch: async () => ({ ok: true, json: async () => ({}) }),
     addEventListener() {}, removeEventListener() {}, scrollTo() {}, scrollY: 0, innerWidth: 1200, innerHeight: 800,
     MediaStream: class { constructor() {} }, AudioContext: class { addEventListener() {} state = 'running'; currentTime = 0; destination = {}; resume = async () => {}; suspend = async () => {}; close = async () => {}; createGain = () => ({ gain: { value: 0, setTargetAtTime() {} }, connect() {} }); createScriptProcessor = () => ({ connect() {}, disconnect() {} }); createMediaStreamSource = () => ({ connect() {} }); createAnalyser = () => ({ connect() {}, getByteFrequencyData() {}, frequencyBinCount: 8 }); },
@@ -562,6 +562,22 @@ const checks = {
     assert.equal(saved.length, 2);
     assert.notEqual(saved[1].id, saved[0].id);
     held.splice(0).forEach(done => done(true));
+  },
+  'Learn waits for the chosen file, also when the one before it had just failed': async () => {
+    const b = browser(), c = b.ctx, answers = [];
+    c.pokenStore = { onAuthChange: cb => { c.auth = cb; }, listTopics: async () => [] };
+    c.fetch = () => new Promise(resolve => answers.push(resolve));
+    c.URL = { createObjectURL: () => 'blob:x', revokeObjectURL() {} };
+    c.setTimeout = (f, ms) => setTimeout(f, ms === 5000 ? 40 : ms); // "Couldn't read that" clears after 5 s
+    b.load('learn.js'); c.auth(null);
+    const pick = () => { b.el('learnFile').files = [{ name: 'a.pdf', type: 'application/pdf', size: 1000 }]; b.el('learnFile').fire('change'); };
+    pick(); assert.equal(b.el('learnGoBtn').disabled, true);
+    answers[0]({ ok: false, status: 502, json: async () => ({}) }); await wait(10);
+    assert.equal(b.el('learnGoBtn').disabled, false);
+    pick(); await wait(80);
+    assert.equal(b.el('learnGoBtn').disabled, true);
+    answers[1]({ ok: true, json: async () => ({ text: 'read' }) }); await wait(10);
+    assert.equal(b.el('learnGoBtn').disabled, false);
   },
   'Learn: a file that was cut short says so on the page': async () => {
     const b = browser(), c = b.ctx;

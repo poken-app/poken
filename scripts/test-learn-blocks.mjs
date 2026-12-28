@@ -52,3 +52,18 @@ assert.equal(open.at(-1).open, true);
 assert.deepEqual(blocksOf('$$\na &= b + c \\\\\n  &= d\n$$')[0].lines, ['\\begin{aligned}a &= b + c\\\\&= d\\end{aligned}']);
 
 console.log('learn block parser checks OK');
+
+// Dollars and backslashes inside inline code are not maths, and a one-line triple backtick opens nothing.
+for (const t of ['Use `$HOME` and `$PATH` here.', 'In a shell, `$$` is the process.\n\nNext.', 'Write `\\[` to match.\n\nNext.', '```ls -l```\n\nThen read.'])
+  assert.deepEqual(blocksOf(t), proseBlocksOf(t), t);
+assert.deepEqual(kinds('`$x` costs \n\n$$\na+b\n$$'), ['paragraph', 'math']);
+
+// Maths in a table cell must not split the table.
+const tm = blocksOf('| Shape | Area |\n|---|---|\n| Circle | $\\pi r^2$ |\n| Size | $|x|$ |\n\nEnd.');
+assert.deepEqual(tm.map(b => b.kind), ['table', 'paragraph']);
+assert.deepEqual(tm[0].rows.map(r => r.map(c => c.text)), [['Shape', 'Area'], ['Circle', '\\pi r^2'], ['Size', '∣x∣']]);
+
+// A line that only starts with a bar is not a table row, so its formula is still drawn.
+assert.deepEqual(kinds('|v| = $$\\sqrt{x^2+y^2}$$'), ['paragraph', 'math']);
+
+assert.deepEqual(blocksOf('1. First\n   - sub\n2. Second').map(b => b.start), [undefined, undefined, 2]);
