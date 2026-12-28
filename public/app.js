@@ -1349,13 +1349,18 @@ function isWbFullscreenActive() {
   return !!(document.fullscreenElement === sessionScreen || wbCssFullscreen);
 }
 
+let panelsBeforeFull = null;
 function syncWbFullscreenUi() {
   const active = isWbFullscreenActive();
   mediaContainer.classList.toggle("wb-fullscreen", active);
   sessionScreen.classList.toggle("wb-overlay-active", active);
   if (active) {
+    panelsBeforeFull ||= [transcriptCollapsed, coachingCollapsed];
     transcriptCollapsed = false;
     coachingCollapsed = false;
+  } else if (panelsBeforeFull) {   // or an upright tablet's board is left a strip between them again
+    [transcriptCollapsed, coachingCollapsed] = panelsBeforeFull;
+    panelsBeforeFull = null;
   }
   applyPanelWidths();
   if (wbFullscreenBtn) wbFullscreenBtn.textContent = active ? "\u2716" : "\u26F6";
@@ -2268,6 +2273,12 @@ window.addEventListener("keypress", updateActivity);
 window.addEventListener("touchstart", updateActivity);
 
 let focusBeforeTimeout = null;
+/** A full-screen board is drawn above any question: leave it, and focus once the button can take it. */
+function showOverBoard(button) {
+  if (document.fullscreenElement) document.exitFullscreen?.().then(() => button.focus()).catch(() => {});
+  button.focus();
+}
+
 function showTimeoutModal() {
   const countEl = document.getElementById("timeoutCountdown");
   if (!timeoutModal || !countEl) return;
@@ -2275,7 +2286,8 @@ function showTimeoutModal() {
   countEl.textContent = String(idleCountdownSec);
   timeoutModal.classList.add("visible");
   focusBeforeTimeout = document.activeElement;
-  document.getElementById("timeoutStayBtn")?.focus();
+  const stayBtn = document.getElementById("timeoutStayBtn");
+  if (stayBtn) showOverBoard(stayBtn);
   if (idleCountdownInterval) clearInterval(idleCountdownInterval);
   idleCountdownInterval = setInterval(() => {
     idleCountdownSec--;
@@ -2517,10 +2529,8 @@ window.pokenConfirm = function pokenConfirm({ title = "Are you sure?", body = ""
     // Tab stays in the question. "Are you still there?" can arrive over it, so it stays usable.
     behind.push(...[...document.body.children].filter(el => el !== root && el.id !== "timeoutModal" && !el.inert));
     behind.forEach(el => el.inert = true);
-    // A full-screen board is drawn above the question, which would then be unseen with everything else inert.
-    if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
     // focusCancel: for a question that can arrive while Enter is still being pressed.
-    try { (focusCancel ? cancelBtn : okBtn).focus(); } catch (_) { /* ignore */ }
+    try { showOverBoard(focusCancel ? cancelBtn : okBtn); } catch (_) { /* ignore */ }
   });
 };
 
@@ -3288,7 +3298,7 @@ wbToggleBtn.addEventListener("click", () => {
     if (!whiteboardInited) initWhiteboard();
   } else {
     if (isWbFullscreenActive()) setWbFullscreen(false);
-    if (panelsBeforeBoard) { [transcriptCollapsed, coachingCollapsed] = panelsBeforeBoard; panelsBeforeBoard = null; applyPanelWidths(); }
+    if (panelsBeforeBoard) { [transcriptCollapsed, coachingCollapsed] = panelsBeforeBoard; panelsBeforeBoard = panelsBeforeFull = null; applyPanelWidths(); }
   }
   updateMediaLayout();
   sendMediaState({ whiteboard: whiteboardEnabled });

@@ -933,6 +933,18 @@ const checks = {
     const gate = css.slice(css.indexOf('@media (pointer: coarse) and (max-width: 37.5rem)')).split('#mobile-block .pk-blob')[0];
     assert.equal(gate.match(/body:not\(\.had-room\) >/g)?.length, 2);
   },
+  'full-screen board: a question is seen and takes the focus, and the panels go back as they were': async () => {
+    const p = page(port), stay = p.el('timeoutStayBtn');
+    let focused = 0;
+    p.ctx.document.fullscreenElement = p.el('session-screen');
+    p.ctx.document.exitFullscreen = async () => { p.ctx.document.fullscreenElement = null; };
+    stay.focus = () => { if (!p.ctx.document.fullscreenElement) focused++; };   // under the board it cannot
+    p.run('showTimeoutModal()'); await wait(20);
+    assert.equal(p.ctx.document.fullscreenElement, null, 'the board is left');
+    assert.ok(focused, 'and the button takes the focus');
+    p.run('hideTimeoutModal(); transcriptCollapsed = coachingCollapsed = true; wbCssFullscreen = true; syncWbFullscreenUi(); wbCssFullscreen = false; syncWbFullscreenUi()');
+    assert.equal(p.run('[transcriptCollapsed, coachingCollapsed]').join(), 'true,true');
+  },
 };
 
 let failed = 0;
