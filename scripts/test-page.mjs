@@ -145,6 +145,54 @@ const checks = {
     await drop(['text/plain'], true); assert.equal(stopped, 0);
     await drop(['text/uri-list'], null); await drop(['Files'], true); assert.equal(stopped, 2, 'a link or a file must not replace the lesson');
   },
+  'the Start button is not rewritten under a click on a translated page': async () => {
+    const b = browser(); b.load('app.js'); b.el('customTopic').value = 'Cells';
+    b.run('updateStartButton()'); b.el('startBtn').textContent = '«Start teaching»';   // the translator's
+    b.run('updateStartButton()');
+    assert.equal(b.el('startBtn').textContent, '«Start teaching»');
+  },
+  'Mute still changes the status line on a translated page': async () => {
+    const b = browser(); b.load('app.js'); b.run("setStatus('Your turn \u2014 speak and pause when done.', 'connected')");
+    b.el('statusText').textContent = '«translated»';
+    await b.el('muteBtn').fire('click');
+    assert.match(b.el('statusText').textContent, /^Mic off/);
+  },
+  'Learn finds the paragraph a gap is about on a translated page': async () => {
+    const b = browser(), c = b.ctx, made = [], rows = [];
+    c.pokenStore = { onAuthChange: cb => { c.auth = cb; }, listTopics: async () => [], createTopic: async () => 't1', saveNode: async r => (rows.push(r), true) };
+    const make = c.document.createElement; c.document.createElement = t => { const e = make(t); made.push(e); e.querySelectorAll = () => made.filter(m => m.className === 'learn-block'); return e; };
+    c.fetch = async url => {
+      if (!url.includes('explain')) return { ok: false, json: async () => ({}) };
+      const q = [{ value: new TextEncoder().encode('data: {"text":"Chlorophyll absorbs red and blue light."}\n\ndata: {"done":true}\n\n') }, { done: true }];
+      return { ok: true, body: { getReader: () => ({ read: async () => q.shift() }) } };
+    };
+    b.el('learn-screen').style.display = 'block'; b.load('learn.js'); c.auth({ id: 'u' });
+    b.el('learnTopic').value = 'Leaves'; b.el('learnForm').fire('submit'); await wait(40);
+    const block = made.find(m => m.className === 'learn-block'); block.textContent = '«translated»';
+    c.disconnect = () => {};
+    b.run(`pokenLearnRevisit('Chlorophyll', '${rows[0].id}', 'Why chlorophyll absorbs red and blue light')`);
+    assert.ok(block.classList.contains('learn-hl'));
+  },
+  'after a reload and Resume, open questions still belong to the Learn topic': async () => {
+    const p = await lesson(); let saved;
+    p.run("window.pokenLearnTopicId = () => 't9'");
+    p.type('hi'); await until('token', () => p.run('!!resumeToken'));
+    p.run('resumeFailures = RESUME_MAX_FAILURES - 1; beginClientHandover(null, "test")');
+    await until('new socket', () => p.sockets[1]?.readyState === 1); p.sockets[1].terminate();
+    await until('giving up', () => p.run('ws === null'));
+    p.run('clearTimeout(setupTimer); window.pokenLearnTopicId = () => null');   // the reload took the tree
+    p.ctx.pokenSaveOpenQuestions = t => { saved = t; };
+    await p.el('resumeSessionBtn').click();
+    p.run('showReflection({ gaps: [] })');
+    assert.equal(saved?.id, 't9');
+    p.run('disconnect(true)');
+  },
+  'a small board keeps its toolbar over the status pill, and full screen caps the side panels': async () => {
+    const css = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+    const z = rule => Number(css.match(new RegExp(`\\.${rule} \\{[^}]*?z-index: (\\d+)`))[1]);
+    assert.ok(z('wb-toolbar') > z('orb-pill'));
+    assert.match(css, /wb-overlay-active \.coaching-panel \{[^}]*max-width: 40vw/);
+  },
   'M mutes, but not with Cmd or Ctrl held or in a dropdown': async () => {
     const b = browser(); b.load('app.js'); b.el('session-screen').style.display = 'flex'; b.run('_startupPlayed = true'); // the first key press plays a sound
     const press = e => b.ctx.document.fire('keydown', { key: 'm', target: { tagName: 'BODY' }, ...e });

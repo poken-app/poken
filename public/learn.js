@@ -641,6 +641,7 @@
       if (block.kind === "table") p.classList.add("learn-table-wrap");
       p.dataset.nodeId = node.id;
       p.dataset.blockIdx = i;
+      p.said = block.text;   // matched against: the browser's translator rewrites what is on screen
       // By keyboard: Enter selects the whole paragraph and moves on to its follow-ups.
       p.tabIndex = 0;
       p.setAttribute("aria-description", "Press Enter for follow-ups");
@@ -1263,7 +1264,7 @@
     const blocks = node ? node.el.querySelectorAll(":scope > .learn-block") : treeEl.querySelectorAll(".learn-block");
     let best = null, bestScore = 0;
     for (const el of blocks) {
-      const score = matchScore(want, el.textContent);
+      const score = matchScore(want, el.said ?? el.textContent);
       if (score > bestScore) { best = el; bestScore = score; }
     }
     return bestScore >= 6 ? best : null;

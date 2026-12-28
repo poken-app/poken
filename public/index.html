@@ -631,7 +631,7 @@
 
     /* Whiteboard toolbar */
     .wb-toolbar {
-      display: none; position: absolute; top: 10px; left: 10px; z-index: 10;
+      display: none; position: absolute; top: 10px; left: 10px; z-index: 11; /* over the status pill: on a small board it sat on the full-screen button */
       flex-wrap: wrap; max-width: calc(100% - 20px);
       align-items: center; gap: 0.2rem; padding: 0.35rem 0.5rem;
       background: rgba(255,255,255,0.95); backdrop-filter: blur(8px);
@@ -709,6 +709,7 @@
       bottom: 80px;
       z-index: 1205;
       display: flex !important;
+      max-width: 40vw; /* two widely dragged panels must leave the board and its way out */
       border: 1.5px solid #E5E7EB;
       box-shadow: 0 14px 36px rgba(0,0,0,0.22);
       background: rgba(249,250,251,0.96);

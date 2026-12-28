@@ -263,6 +263,7 @@ window.addEventListener("beforeunload", e => {
 });
 
 let accountId, lessonAccount; // who is signed in, and who started the lesson
+let resumedLearnTopic = null; // the Learn tree does not survive a reload; which topic it was must
 function storeSessionForResume() {
   // A lesson still running after its owner left must not come back as the next person's "Resume last session".
   if (!resumeToken || (lessonAccount && lessonAccount !== accountId)) return;
@@ -271,7 +272,7 @@ function storeSessionForResume() {
       token: resumeToken,
       materialsContext,
       // materials is the box only: Learn notes are not the teacher's typing, and materialsContext already has them.
-      settings: { topic: sessionTopic, language: sessionLanguage, persona: selectedPersona, materials: materialsEl.value, seed: window.pokenSeedQuestion },
+      settings: { topic: sessionTopic, language: sessionLanguage, persona: selectedPersona, materials: materialsEl.value, seed: window.pokenSeedQuestion, learnTopic: window.pokenLearnTopicId?.(sessionTopic) || resumedLearnTopic },
       savedAt: Date.now(),
     }));
   } catch (_) {}
@@ -686,7 +687,9 @@ function updateStartButton() {
   const hasTopic = !!customTopic?.value.trim();
   // A file kept in iCloud is fetched as it is read: a lesson started meanwhile would go without it.
   startBtn.disabled = !hasTopic || filesReading > 0;
-  startBtn.textContent = filesReading > 0 ? "Reading your files\u2026" : hasTopic ? "Start teaching" : "Enter a topic";
+  const label = filesReading > 0 ? "Reading your files\u2026" : hasTopic ? "Start teaching" : "Enter a topic";
+  // Written only when it changes: on a translated page a rewrite on blur takes away the node under the finger, and the click is lost.
+  if (startBtn.said !== label) startBtn.textContent = startBtn.said = label;
 }
 
 function getSelectedTopic() {
@@ -878,7 +881,7 @@ function setMicActive(active) {
 }
 
 function setStatus(msg, type) {
-  if (statusText.textContent !== msg) statusText.textContent = msg; // a screen reader reads every write aloud
+  if (statusText.said !== msg) statusText.textContent = statusText.said = msg; // a screen reader reads every write aloud
   statusText.title = msg; // the line is clipped to one row in CSS; hover shows the full text
   statusDot.className = "status-dot" + (type === "connected" ? " connected" : type === "error" ? " error" : "");
   // The full-screen board covers the status line; the toast is above it.
@@ -2530,6 +2533,7 @@ if (resumeSessionBtn) {
     if (sessionLanguageEl && s.language) sessionLanguageEl.value = s.language;
     if (materialsEl) materialsEl.value = s.materials || "";
     window.pokenSeedQuestion = s.seed || null; // or answering it now leaves it open
+    resumedLearnTopic = s.learnTopic || null;
     resumeToken = stored.token;
     materialsContext = stored.materialsContext || "";
     await connect({ resume: true });
@@ -2736,7 +2740,7 @@ function showReflection(data) {
   // answer. Both are fire-and-forget — a storage failure must never block the reflection.
   try {
     const lang = getSessionLanguage();
-    const topicId = window.pokenLearnTopicId?.(sessionTopic) || null;
+    const topicId = window.pokenLearnTopicId?.(sessionTopic) || resumedLearnTopic;
     window.pokenSaveOpenQuestions?.({ id: topicId, title: sessionTopic, language: lang }, data);
     window.pokenSettleSeedQuestion?.(data);
   } catch (e) { console.warn("[Poken] open questions hook:", e); }
@@ -3000,7 +3004,7 @@ async function connect(opts = {}) {
   if (freshScreen) {
     lessonAccount = accountId;
     lastError = null;
-    if (!resuming) { debugEvents.length = 0; chatInput.value = ""; window.pokenLessonStarts?.(); }   // a draft belongs to the lesson it was typed in
+    if (!resuming) { resumedLearnTopic = null; debugEvents.length = 0; chatInput.value = ""; window.pokenLessonStarts?.(); }   // a draft belongs to the lesson it was typed in
     awaitingReflection = false;
     // Learn Mode and Open Questions call connect() directly, skipping showSetup(), so re-enable End here.
     stopBtn.disabled = false;
@@ -3435,7 +3439,7 @@ muteBtn.addEventListener("click", () => {
     setMicActive(!!micStream?.getAudioTracks?.().length);
   }
   // Only the turn prompt follows the button: "Reconnecting\u2026" and errors stay.
-  if (!retry && /^(Your turn|Mic off)/.test(statusText.textContent)) setStatus(turnStatus(), "connected");
+  if (!retry && /^(Your turn|Mic off)/.test(statusText.said)) setStatus(turnStatus(), "connected");
 });
 
 camToggleBtn.addEventListener("click", async () => {
