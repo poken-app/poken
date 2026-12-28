@@ -303,6 +303,7 @@
     .file-drop-zone:hover { border-color: var(--poken-accent); background: rgba(255,115,85,0.06); }
     .file-drop-zone.drag-over { border-color: var(--poken-accent); background: rgba(255,115,85,0.1); border-style: solid; }
     .file-drop-zone.has-files { min-height: auto; padding: 0.65rem 0.75rem; align-items: flex-start; }
+    .file-drop-problem { font-size: 0.8rem; line-height: 1.4; color: #DC2626; }
     .file-drop-icon { font-size: 1.5rem; line-height: 1; opacity: 0.5; }
     .file-drop-label {
       font-size: 0.78rem; color: #9CA3AF; text-align: center; line-height: 1.4;
@@ -1803,7 +1804,7 @@
           <button type="submit" id="learnGoBtn">Learn</button>
         </form>
         <label class="learn-upload" id="learnUploadLabel" title="Upload slides, a PDF or a photo to learn from">
-          <input type="file" id="learnFile" accept=".pdf,.ppt,.pptx,.doc,.docx,.txt,.md,.csv,image/*" hidden />
+          <input type="file" id="learnFile" accept=".pdf,.pptx,.docx,.txt,.md,.csv,image/*" hidden />
           <span id="learnUploadText">Upload</span>
           <span class="pk-progress" aria-hidden="true"></span>
         </label>
@@ -1964,7 +1965,7 @@
           <div class="setup-form">
             <div>
               <label class="field-label" for="customTopic">What are you teaching?</label>
-              <input type="text" id="customTopic" placeholder="e.g. How vaccines work" />
+              <input type="text" id="customTopic" placeholder="e.g. How vaccines work" maxlength="200" />
             </div>
             <div>
               <label class="field-label" for="sessionLanguage">Session language</label>
@@ -1982,9 +1983,9 @@
             <div class="materials-section">
               <label class="field-label">Study materials <span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--poken-text-secondary)">(optional)</span></label>
               <div class="file-drop-zone" id="fileDropZone">
-                <input type="file" class="file-drop-input" id="fileInput" multiple accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,.txt,.md,.csv,.doc,.docx" />
+                <input type="file" class="file-drop-input" id="fileInput" multiple accept=".pdf,.pptx,.docx,.png,.jpg,.jpeg,.gif,.webp,.txt,.md,.csv" />
                 <div class="file-drop-icon">&#x1F4CE;</div>
-                <div class="file-drop-label">Drop files here or <span>browse</span><br>PDF, images, text files</div>
+                <div class="file-drop-label">Drop files here or <span>browse</span><br>PDF, slides, Word, images or text, up to 12 MB each</div>
               </div>
               <div class="materials-divider">or paste notes</div>
               <textarea id="materials" placeholder="Paste notes or a reading you'd expect your students to have studied&hellip;"></textarea>
@@ -2021,7 +2022,7 @@
     <div id="debugPanel" style="display:none">
       <div class="debug-header">
         <span>Session Debug Log</span>
-        <button onclick="clearDebugPanel()" title="Dismiss">&#x2715;</button>
+        <button id="debugDismissBtn" title="Dismiss">&#x2715;</button>
       </div>
       <div class="debug-body" id="debugPanelBody"></div>
     </div>
@@ -2198,10 +2199,10 @@
         <button class="toolbar-btn danger" id="stopBtn" type="button"><span class="icon">&#x23F9;&#xFE0F;</span> End session</button>
       </div>
       <div class="session-chat">
-        <input type="text" id="chatInput" placeholder="Type a message&hellip;" />
+        <input type="text" id="chatInput" placeholder="Type a message&hellip;" maxlength="8000" />
         <button id="chatSendBtn" type="button">Send</button>
       </div>
-      <input type="file" id="sessionFileInput" class="file-drop-input" multiple accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,.txt,.md,.csv,.doc,.docx" />
+      <input type="file" id="sessionFileInput" class="file-drop-input" multiple accept=".pdf,.pptx,.docx,.png,.jpg,.jpeg,.gif,.webp,.txt,.md,.csv" />
     </div>
     <div class="session-toast" id="sessionToast" role="status" aria-live="polite"></div>
   </div>

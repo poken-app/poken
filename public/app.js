@@ -269,6 +269,7 @@ function clearDebugPanel() {
   const panel = document.getElementById("debugPanel");
   if (panel) panel.style.display = "none";
 }
+document.getElementById("debugDismissBtn")?.addEventListener("click", clearDebugPanel);
 function escapeHtml(s) {
   const d = document.createElement("div");
   d.textContent = s;
@@ -616,13 +617,20 @@ const ACCEPTED_TYPES = new Set([
   "image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp",
   "text/plain", "text/markdown", "text/csv",
   "video/mp4", "video/quicktime", "video/webm", "video/x-msvideo", "video/mpeg",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 ]);
-const MAX_FILE_SIZE = 100 * 1024 * 1024;
+// api/server.ts enforces the same limits; these are here so the teacher gets a clear reason.
+const MAX_FILES = 5;
+const MAX_FILE_SIZE = 12 * 1024 * 1024;
+const MAX_TOTAL_FILE_SIZE = 30 * 1024 * 1024;
 // Fallbacks for files the browser reports with an empty MIME type.
 const EXT_MIME_TYPES = {
   md: "text/markdown", txt: "text/plain", csv: "text/csv", pdf: "application/pdf",
   jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif", webp: "image/webp",
   mp4: "video/mp4", mov: "video/quicktime", webm: "video/webm", avi: "video/x-msvideo",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 };
 const fileExt = (name) => name.split(".").pop().toLowerCase();
 
@@ -630,7 +638,8 @@ const fileExt = (name) => name.split(".").pop().toLowerCase();
 function readFileBase64(file) {
   return new Promise((resolve) => {
     const reader = new FileReader();
-    reader.onload = () => resolve(reader.result.split(",")[1]);
+    reader.onload = () => resolve(reader.result.split(",")[1] || "");
+    reader.onerror = () => resolve("");
     reader.readAsDataURL(file);
   });
 }
@@ -648,8 +657,26 @@ function formatFileSize(bytes) {
   return (bytes / (1024 * 1024)).toFixed(1) + " MB";
 }
 
-function renderFileList() {
+/** Why `file` can't be added next to `others`, or "" when it can. */
+function fileProblem(file, mimeType, others = []) {
+  if (!ACCEPTED_TYPES.has(mimeType)) return `Your student can't read "${file.name}". Try a PDF, slides, Word, an image or text.`;
+  if (!file.size) return `"${file.name}" is empty.`;
+  if (file.size > MAX_FILE_SIZE) return `"${file.name}" is too big (${formatFileSize(file.size)}). The limit is ${formatFileSize(MAX_FILE_SIZE)}.`;
+  if (others.length >= MAX_FILES) return `"${file.name}" wasn't added. A lesson can take ${MAX_FILES} files.`;
+  if (others.reduce((sum, f) => sum + f.size, file.size) > MAX_TOTAL_FILE_SIZE) return `"${file.name}" wasn't added. Files can add up to ${formatFileSize(MAX_TOTAL_FILE_SIZE)}.`;
+  return "";
+}
+
+function renderFileList(problem = "") {
   const zone = fileDropZone;
+  zone.querySelector(".file-drop-problem")?.remove();
+  if (problem) {
+    const note = document.createElement("div");
+    note.className = "file-drop-problem";
+    note.setAttribute("role", "alert");
+    note.textContent = problem;
+    zone.prepend(note);
+  }
   zone.querySelector(".file-list")?.remove();
   zone.querySelector(".file-drop-add-more")?.remove();
 
@@ -694,26 +721,17 @@ function renderFileList() {
 }
 
 async function processFiles(files) {
+  let problem = "";
   for (const file of files) {
-    const mimeType = file.type || EXT_MIME_TYPES[fileExt(file.name)];
-
-    if (!ACCEPTED_TYPES.has(mimeType)) {
-      // Word files: best-effort read as plain text; anything else unsupported is skipped.
-      if (/\.(doc|docx)$/i.test(file.name)) {
-        try {
-          const text = await file.text();
-          uploadedFiles.push({ name: file.name, mimeType: "text/plain", base64: btoa(unescape(encodeURIComponent(text))), size: file.size });
-        } catch (_) {}
-      }
-      continue;
-    }
-
-    if (file.size > MAX_FILE_SIZE) continue;
     if (uploadedFiles.some(f => f.name === file.name && f.size === file.size)) continue;
-
-    uploadedFiles.push({ name: file.name, mimeType, base64: await readFileBase64(file), size: file.size });
+    const mimeType = file.type || EXT_MIME_TYPES[fileExt(file.name)];
+    const why = fileProblem(file, mimeType, uploadedFiles);
+    if (why) { problem ||= why; continue; }
+    const base64 = await readFileBase64(file);
+    if (base64) uploadedFiles.push({ name: file.name, mimeType, base64, size: file.size });
+    else problem ||= `Couldn't read "${file.name}".`;
   }
-  renderFileList();
+  renderFileList(problem);
 }
 
 fileDropZone.addEventListener("click", () => fileInput.click());
@@ -1025,7 +1043,7 @@ function addCoachingTip(tipText) {
 
   const div = document.createElement("div");
   div.className = "coaching-tip active";
-  div.innerHTML = tipText.replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>");
+  div.innerHTML = escapeHtml(tipText).replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>");
   coachingBody.appendChild(div);
   coachingBody.scrollTop = coachingBody.scrollHeight;
 
@@ -1498,13 +1516,17 @@ function makeDraggable(panel, handle, minVisible = 80) {
   document.addEventListener("touchend", dragEnd);
 }
 
-// Images get an <img>; everything else (PDF, text, Markdown, CSV) is left to the browser in an <iframe>.
+// Images get an <img>; PDF, text, Markdown and CSV are left to the browser in an <iframe>. Browsers
+// can't show Word or PowerPoint, and an iframe would download the file instead.
 function renderDocInto(container, doc) {
   container.innerHTML = "";
   let el;
   if (doc.mimeType.startsWith("image/")) {
     el = document.createElement("img");
     el.alt = doc.name;
+  } else if (doc.mimeType.includes("officedocument")) {
+    container.textContent = "No preview for this file type. Your student has read it.";
+    return;
   } else {
     el = document.createElement("iframe");
     el.title = doc.name;
@@ -1656,16 +1678,20 @@ function resetMaterialAnalyses() {
   hideSessionToast();
 }
 
-// In-session uploads only infer text/PDF types from the extension; other untyped files are dropped.
-const SESSION_EXT_MIME = new Set(["md", "txt", "csv", "pdf"]);
+// In-session uploads only infer document types from the extension; other untyped files are refused.
+const SESSION_EXT_MIME = new Set(["md", "txt", "csv", "pdf", "pptx", "docx"]);
 
 async function sendSessionMaterialFile(file) {
   const ext = fileExt(file.name);
   const mimeType = file.type || (SESSION_EXT_MIME.has(ext) ? EXT_MIME_TYPES[ext] : "") || "application/octet-stream";
-  if (!ACCEPTED_TYPES.has(mimeType) && !/\.(doc|docx)$/i.test(file.name)) return;
-
-  const base64 = await readFileBase64(file);
-  if (!base64) return;
+  // The server counts files across the lesson and answers for the count and total limits.
+  const problem = fileProblem(file, mimeType);
+  const base64 = problem ? "" : await readFileBase64(file);
+  if (!base64) {
+    showSessionToast(problem || `Couldn't read "${file.name}".`, "error");
+    setTimeout(() => { if (!materialAnalysesInFlight) hideSessionToast(); }, 5000);
+    return;
+  }
 
   if (wsOpen()) {
     try {
@@ -1682,7 +1708,7 @@ async function sendSessionMaterialFile(file) {
 function setupSessionFileDrop() {
   if (!sessionScreen) return;
   sessionScreen.addEventListener("dragover", (e) => {
-    if (!e.dataTransfer.types.includes("files")) return;
+    if (!e.dataTransfer.types.includes("Files")) return;
     e.preventDefault();
     e.stopPropagation();
     sessionScreen.classList.add("drag-over-session");
@@ -2706,7 +2732,9 @@ async function connect(opts = {}) {
     resetMaterialAnalyses();
     if (awaitingReflection) return;
     if (handoverInProgress) {
-      // The replacement socket died before session_ready.
+      // The replacement socket died before session_ready. The server caps connections per address,
+      // so give back the old one's place before trying again.
+      if (oldWs) { oldWs.onclose = null; try { oldWs.close(); } catch (_) {} oldWs = null; }
       resumeFailures++;
       if (resumeFailures >= RESUME_MAX_FAILURES) {
         lastError = lastError || "Could not reconnect to the session.";
@@ -2725,8 +2753,9 @@ async function connect(opts = {}) {
     debugLog('error', 'WebSocket connection error');
     resetMaterialAnalyses();
     if (!handoverInProgress && !(sessionReady && resumeToken)) {
-      lastError = "Connection error.";
-      setStatus("Connection error", "error");
+      // The browser hides why a connection was refused; the usual reason is the server's limits.
+      lastError = "Could not start. Poken may be busy, so try again in a minute.";
+      setStatus(lastError, "error");
     }
   };
 
@@ -2811,9 +2840,9 @@ async function connect(opts = {}) {
       if (msg.type === "session_context") { materialsContext = msg.materialsContext || ""; }
       if (msg.type === "material_processed" && materialAnalysesInFlight > 0) {
         materialAnalysesInFlight--;
-        if (materialAnalysesInFlight === 0) {
-          showSessionToast(msg.failed ? `Couldn't read "${msg.filename}"` : `Shared "${msg.filename}" with class`, msg.failed ? "error" : "success");
-          setTimeout(() => hideSessionToast(), 2800);
+        if (materialAnalysesInFlight === 0 || msg.reason) {
+          showSessionToast(msg.failed ? (msg.reason || `Couldn't read "${msg.filename}"`) : `Shared "${msg.filename}" with class`, msg.failed ? "error" : "success");
+          setTimeout(() => hideSessionToast(), msg.reason ? 5000 : 2800);
         }
         if (!msg.failed) {
           const doc = sessionDocs.find((d) => d.name === msg.filename) || sessionDocs[sessionDocs.length - 1];
