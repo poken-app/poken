@@ -163,8 +163,23 @@ const SYMBOL_FONT: Record<string, string> = Object.fromEntries([
   ...[...' ()+,./0123456789:;<=>?[]{|}'].map(c => [c.charCodeAt(0), c]),
 ].map(([code, c]) => [`Symbol:${code}`, c]).concat([['Wingdings:223', '←'], ['Wingdings:224', '→'], ['Wingdings:232', '→'], ['Wingdings:240', '⇒']]));
 const symbol = (attrs: string) => SYMBOL_FONT[`${/w:font="([^"]*)"/.exec(attrs)?.[1]}:${parseInt(/w:char="([\da-f]+)"/i.exec(attrs)?.[1] ?? '', 16) & 0xff}`] ?? '[symbol]';
-const OFFICE = /<(?:a|w|m):t(?:\s[^<>]*)?>([^<]*)<\/(?:a|w|m):t>|<(?:a|w):r(?=[\s>])[^<>]*>|<w:vertAlign w:val="superscript"\s*\/>|<a:rPr(?=\s)[^<>]*>|<(?:a|w):(tab|br)(?:\s[^<>]*)?\/?>|<\/(?:a|w):p>|<(\/?)(m:oMath|mc:Choice|mc:Fallback|w:moveFrom|w:rPrChange)(?:\s[^<>]*)?>|<w:sym(?=\s)([^<>]*)>|<(\/?)(?:a|w):(tc|tr)(?=[\s>\/])[^<>]*>|<w:gridSpan w:val="(\d{1,2})"/g;
-function officeText(xml: string): string {
+const OFFICE = /<(?:a|w|m):t(?:\s[^<>]*)?>([^<]*)<\/(?:a|w|m):t>|<(?:a:fld|(?:a|w):r)(?=[\s>])[^<>]*>|<w:vertAlign w:val="superscript"\s*\/>|<a:rPr(?=\s)[^<>]*>|<(?:a|w):(tab|ptab|br|cr)(?:\s[^<>]*)?\/?>|<\/(?:a|w):p>|<(\/?)(m:oMath|mc:Choice|mc:Fallback|w:moveFrom|w:rPrChange)(?:\s[^<>]*)?>|<w:sym(?=\s)([^<>]*)>|<(\/?)(?:a|w):(tc|tr)(?=[\s>\/])[^<>]*>|<w:gridSpan w:val="(\d{1,2})"/g;
+/** Characters Word stores as elements: losing its non-breaking hyphen made "5-10 mg" read "510 mg". */
+function asText(xml: string): string {
+  xml = xml.replace(/<w:noBreakHyphen\b[^<>]*>/g, '<w:t>-</w:t>')
+    // These print the day the file is opened, so there is no date to read, only its place.
+    .replace(/<w:(day|month|year)(?:Short|Long)\b[^<>]*>/g, '<w:t>[$1]</w:t>');
+  // A reading guide (ruby) is stored before the word it sits over: write the word, then the guide.
+  return xml.split('</w:ruby>').map((part, i, parts) => {
+    if (i === parts.length - 1) return part;
+    const from = part.lastIndexOf('<w:rt>'), to = part.indexOf('</w:rt>', from), base = part.indexOf('<w:rubyBase>', to);
+    return from < 0 || to < 0 || base < 0 ? part
+      : `${part.slice(0, from)}${part.slice(base)}<w:t>(</w:t>${part.slice(from + 6, to)}<w:t>)</w:t>`;
+  }).join('');
+}
+
+function officeText(source: string): string {
+  const xml = asText(source);
   let out = '', midLine = false;
   const outer: { text: string; cells: number; span: number }[] = []; // the row around each open cell
   let cells = 0; // in this row so far
@@ -205,12 +220,12 @@ function officeText(xml: string): string {
     } else if (mathFrom >= 0) continue;
     else if (tag) { if (!close) choiceFrom = out.length; }
     else if (whole.startsWith('<w:vertAlign') || whole.startsWith('<a:rPr')) superRun ||= /^<w:|\sbaseline="[1-9]/.test(whole);
-    else if (/^<(?:a|w):r[\s>]/.test(whole)) superRun = false;
+    else if (/^<(?:a:fld|(?:a|w):r)[\s>]/.test(whole)) superRun = false; // a field is a run too
     else if (text || sym !== undefined) {
       const s = sym === undefined ? unescapeXml(text).replace(/[\x02\x03]/g, '') : symbol(sym);
       out += superRun ? `\x02${s}\x03` : s; midLine = true;
     }
-    else if (gap) { if (midLine) out += gap === 'br' ? '\n' : '\t'; }
+    else if (gap) { if (midLine) out += gap === 'br' || gap === 'cr' ? '\n' : '\t'; }
     else if (text === undefined && midLine) { out += '\n'; midLine = false; }
   }
   while (outer.length) out = outer.pop()!.text + ' ' + out; // stopped, or cut off, inside a table

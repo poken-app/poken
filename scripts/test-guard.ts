@@ -263,4 +263,19 @@ assert.equal(clip({ toString: 1 }, 3), '');
     'ppt/slides/_rels/slide3.xml.rels': '<Relationship Target="../notesSlides/notesSlide1.xml"/>', 'ppt/notesSlides/notesSlide1.xml': '<a:p><a:r><a:t>No</a:t></a:r></a:p>' }),
     '[Hidden slide, not shown in class]\nOld\n[End of hidden slide]\nSpeaker notes for slide 3, "Old": No');
 }
+// Characters that Office keeps as elements, not text.
+{
+  const JSZip = (await import('jszip')).default;
+  const { extractFromBuffer } = await import('../server/materials-extract.js');
+  const read = async (path: string, xml: string, name: string) => {
+    const zip = new JSZip(); zip.file(path, xml);
+    return (await extractFromBuffer(await zip.generateAsync({ type: 'nodebuffer' }), '', name)).text;
+  };
+  const r = (inner: string) => `<w:r>${inner}</w:r>`;
+  assert.equal(await read('word/document.xml', '<w:p>' + r('<w:t>Give 5</w:t><w:noBreakHyphen/><w:t>10 mg at </w:t><w:noBreakHyphen/><w:t>20 C, co</w:t><w:softHyphen/><w:t>op</w:t>')
+    + r('<w:cr/><w:t>a</w:t><w:ptab w:relativeTo="margin"/><w:t>b on </w:t><w:dayLong/>') + '</w:p>', 'a.docx'), 'Give 5-10 mg at -20 C, coop\na\tb on [day]');
+  assert.equal(await read('word/document.xml', '<w:p>' + r(`<w:ruby><w:rubyPr/><w:rt>${r('<w:t>tokyo</w:t>')}</w:rt><w:rubyBase>${r('<w:t>\u6771\u4eac</w:t>')}</w:rubyBase></w:ruby>`) + '</w:p>', 'a.docx'), '\u6771\u4eac(tokyo)');
+  assert.equal(await read('ppt/slides/slide1.xml', '<a:p><a:r><a:rPr baseline="30000"/><a:t>2</a:t></a:r><a:br><a:rPr/></a:br><a:fld type="datetime1"><a:rPr/><a:t>7</a:t></a:fld></a:p>', 'a.pptx').then(t => t.split('\n').pop()), '7');
+}
+
 console.log('guard: ok');
