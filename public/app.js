@@ -2509,6 +2509,8 @@ window.pokenConfirm = function pokenConfirm({ title = "Are you sure?", body = ""
     // Tab stays in the question. "Are you still there?" can arrive over it, so it stays usable.
     behind.push(...[...document.body.children].filter(el => el !== root && el.id !== "timeoutModal" && !el.inert));
     behind.forEach(el => el.inert = true);
+    // A full-screen board is drawn above the question, which would then be unseen with everything else inert.
+    if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
     // focusCancel: for a question that can arrive while Enter is still being pressed.
     try { (focusCancel ? cancelBtn : okBtn).focus(); } catch (_) { /* ignore */ }
   });
