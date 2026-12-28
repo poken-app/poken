@@ -251,7 +251,9 @@ function markRaised(html: string): string {
 export function htmlToReadableText(html: string): string {
   return markRaised(html)
     // Whichever opens first: a tag inside a comment is no tag, and a comment sign inside a script no comment.
-    .replace(/<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<(script|style)\b[\s\S]*?(?:<\/\1\s*>|$)/gi, ' ')
+    // One that never closes is more likely text or an attribute than a comment: only its scripts go.
+    .replace(/<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<(script|style)\b[\s\S]*?(?:<\/\1\s*>|$)/gi, m =>
+      m.startsWith('<!--') && !/--!?>$/.test(m.slice(-4)) ? m.replace(/<(script|style)\b[\s\S]*?(?:<\/\1\s*>|$)/gi, ' ') : ' ')
     // A long menu used to be all that fit. Only a closed <nav> goes: from its last opening tag to its end.
     .split(/<\/nav\s*>/i).map((part, i, parts) => {
       const open = i < parts.length - 1 ? Math.max(part.lastIndexOf('<nav'), part.lastIndexOf('<NAV')) : -1;

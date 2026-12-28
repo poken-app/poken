@@ -123,6 +123,7 @@ assert.deepEqual([60, 30, 20].map(n => allow('chars', 100, 1_000, n)), [true, tr
   const h = htmlToReadableText;
   assert.equal(h('10<sup>-7</sup> M, 1<sup>st</sup>, Acme<sup>TM</sup>, e<sup>n+1</sup>, said<sup class="r"><a href="#1">[1]</a></sup>.'), '10^-7 M, 1st, Acme' + 'TM, e n+1, said [1].');
   assert.equal(h('<p>A</p><!-- if (a > b) <script> HIDDEN --><p>B</p><!--><p>C</p><script>s = "<!--"</script><p>D</p>'), 'A B C D');
+  assert.equal(h('<p>A</p><textarea>type <!-- to start</textarea><p>B</p><script>HIDDEN</script><p>C</p>'), 'A type <!-- to start B C');
   assert.equal(h('e<sup>-x</sup>, 2<sup>n</sup>, A<sup>T</sup>, e<sup>i&pi;</sup>, Na<sup>+</sup>, 1<sup>st</sup>'), 'e -x, 2 n, A T, e i&pi;, Na+, 1st');
   assert.equal(h('x<sup>2</sup > and y<sup><i>&minus;1</i></sup> <sup>open'), 'x^2 and y^\u22121 open');
   // A number is a power only after something that takes one.
