@@ -147,6 +147,28 @@ const checks = {
     await press({});
     assert.equal(b.run('micMuted'), true);
   },
+  'a voice detector that never finishes loading does not stop the teacher interrupting for good': async () => {
+    const p = await lesson();
+    const loud = 'activeSources = [{ stop() {} }]; for (let i = 0; i < 3; i++) processEnergyBuffer(new Float32Array(2048).fill(0.2))';
+    p.run('sileroLoading = new Promise(() => {}); micStartedAt = Date.now()');
+    p.run(loud);
+    assert.equal(p.run('vadInSpeech'), false); // a clap while it loads is not speech
+    p.run('micStartedAt = Date.now() - 11000');
+    p.run(loud);
+    assert.equal(p.run('vadInSpeech'), true);
+    p.run('disconnect(true)');
+  },
+  'a steady hum does not hold the fallback detector\'s turn open': async () => {
+    const p = await lesson();
+    const feed = (level, n) => p.run(`for (let i = 0; i < ${n}; i++) processEnergyBuffer(new Float32Array(2048).fill(${level}))`);
+    feed(0.02, 80);
+    assert.equal(p.run('vadInSpeech'), false);
+    feed(0.2, 3);
+    assert.equal(p.run('vadInSpeech'), true); // speech over the hum
+    feed(0.02, 20);
+    assert.equal(p.run('vadInSpeech'), false);
+    p.run('disconnect(true)');
+  },
   'muting right after a sentence still finishes the turn': async () => {
     const p = await lesson();
     p.run('beginTeacherTurn(); wsSend(new Int16Array(2048).buffer)');

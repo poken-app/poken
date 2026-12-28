@@ -330,6 +330,10 @@ const RECV_SAMPLE_RATE        = 24000;
 const BUFFER_SIZE             = 2048;
 const SILENCE_BUFFERS_BEFORE_END = 18;
 const SPEECH_ENERGY_THRESHOLD = 0.006;
+// A fan or hum above that would hold a turn open for ever, so speech must also stand out from the quietest buffer
+// of the last 5 s. ponytail: a sound held level for longer than that counts as noise; raise the window if it matters.
+const NOISE_WINDOW_BUFFERS = 39; // 128 ms each
+const NOISE_MARGIN = 2.5;
 // When student audio is playing through speakers, the mic picks up echo.
 // Use a higher threshold during playback so only real teacher speech triggers VAD,
 // not speaker echo. This prevents both false interruptions and hallucinated teacher turns.
@@ -343,6 +347,7 @@ let vadInSpeech     = false;
 let vadSilenceCount = 0;
 let vadPendingCount  = 0;
 let vadPendingFrames = [];   // onset audio held until speech is confirmed
+let noiseBuffers = [];       // loudness of the energy detector's last buffers
 
 // ── Speech detection: Silero VAD + SpeechGate (public/speech-gate.js) ────────
 // The energy check above treats any loud sound as speech, so desk slams and whispers cut the
@@ -2051,6 +2056,9 @@ function processEnergyBuffer(input) {
   let sum = 0;
   for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
   const rms = Math.sqrt(sum / input.length);
+  if (noiseBuffers.push(rms) > NOISE_WINDOW_BUFFERS) noiseBuffers.shift();
+  // Only a full window: at the start it may hold nothing but the teacher's first words.
+  const floor = noiseBuffers.length === NOISE_WINDOW_BUFFERS ? Math.min(...noiseBuffers) : 0;
 
   // Dynamic threshold: when student audio is playing through speakers,
   // the mic picks up echo. Use a higher threshold so only real teacher
@@ -2059,14 +2067,14 @@ function processEnergyBuffer(input) {
   const studentIsPlaying = activeSources.length > 0 || (Date.now() - lastAudioChunkAt < 500);
   // While Silero is still loading, loudness alone may open a turn but never cut the student
   // off: that is exactly how claps and desk slams used to interrupt it.
-  if (studentIsPlaying && !vadInSpeech && VAD_ENGINE === "silero" && sileroLoading && !sileroSession) {
+  if (studentIsPlaying && !vadInSpeech && VAD_ENGINE === "silero" && sileroLoading && !sileroSession && Date.now() - micStartedAt < 10000) { // a load that hangs or dies is not waited for
     vadPendingCount = 0;
     vadPendingFrames = [];
     return;
   }
-  const effectiveThreshold = studentIsPlaying
+  const effectiveThreshold = Math.max(floor * NOISE_MARGIN, studentIsPlaying
     ? SPEECH_ENERGY_THRESHOLD * ECHO_GUARD_MULTIPLIER
-    : SPEECH_ENERGY_THRESHOLD;
+    : SPEECH_ENERGY_THRESHOLD);
 
   if (rms > effectiveThreshold) {
     if (!vadInSpeech) {
@@ -2275,6 +2283,7 @@ async function startMic(existingStream = null) {
 }
 
 function closeMic() {
+  noiseBuffers = []; // another mic, another room
   if (micProcessor) { try { micProcessor.disconnect(); } catch (_) {} micProcessor = null; }
   if (micStream) { micStream.getAudioTracks().forEach(t => t.stop()); micStream = null; }
   if (micContext) { try { micContext.close(); } catch (_) {} micContext = null; }
