@@ -321,6 +321,21 @@ const checks = {
     c.auth(null); await wait(10);
     assert.equal(signal.aborted, true);
   },
+  'a microphone question left unanswered is not called "speak"': async () => {
+    const p = await lesson(p => { p.ctx.navigator.mediaDevices.getUserMedia = () => new Promise(() => {}); });
+    p.run("setStatus(turnStatus(), 'connected')");
+    assert.match(p.el('statusText').textContent, /allow the microphone/);
+    p.run('disconnect(true)');
+  },
+  'a wait that never ends can be left, and the lesson resumed': async () => {
+    const p = await lesson();
+    p.type('hi'); await until('token', () => p.run('!!resumeToken'));
+    p.run('ws.onmessage = null'); await p.el('stopBtn').click();
+    await p.el('reflectionGiveUpBtn').click();
+    assert.equal(spinner(p), false);
+    assert.ok(p.run('!!loadStoredSession()'));
+    p.run('clearTimeout(setupTimer)');
+  },
   'M mutes, but not with Cmd or Ctrl held or in a dropdown': async () => {
     const b = browser(); b.load('app.js'); b.el('session-screen').style.display = 'flex'; b.run('_startupPlayed = true'); // the first key press plays a sound
     const press = e => b.ctx.document.fire('keydown', { key: 'm', target: { tagName: 'BODY' }, ...e });

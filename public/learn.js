@@ -1117,7 +1117,7 @@
       // Save the picture too, so it's there when the tree is reopened. Signed out, the bytes
       // stay on the node so saveAll() can upload them after sign-in.
       node.imageData = { base64: data.base64, mimeType: data.mimeType };
-      await persist(node);
+      persist(node);   // not awaited, as for words: a save that hangs must not keep "Learning…" up
       updateBanner();
     } catch (e) {
       showError(node, e, "Image failed.");

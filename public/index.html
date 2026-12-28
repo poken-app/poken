@@ -983,6 +983,13 @@
       gap: 1.5rem;
     }
     #setup-loading.visible { display: flex; }
+    /* The way out of a wait that may never end. It shows up only once the wait is a long one. */
+    .pk-giveup {
+      visibility: hidden; animation: pk-giveup 0s 30s forwards;
+      background: none; border: 1px solid #D1D5DB; border-radius: 999px; padding: 0.5rem 1.25rem;
+      font: inherit; font-size: 0.875rem; color: #374151; cursor: pointer;
+    }
+    @keyframes pk-giveup { to { visibility: visible; } }
     .setup-loading-text { font-size: 0.9375rem; color: #6B7280; text-align: center; max-width: 280px; }
 
     /* ── REFLECTION LOADING ───────────────────────── */
@@ -2262,6 +2269,7 @@
     </div>
     <p class="setup-loading-text" id="setupLoadingText">Preparing your session…</p>
     <span class="pk-progress" aria-hidden="true" style="max-width: 220px;"></span>
+    <button type="button" class="pk-giveup" id="setupGiveUpBtn">Stop waiting</button>
   </div>
 
   <!-- REFLECTION LOADING -->
@@ -2280,6 +2288,7 @@
       </div>
     </div>
     <p class="reflection-loading-text">Your student is writing up their reflection…</p>
+    <button type="button" class="pk-giveup" id="reflectionGiveUpBtn">Stop waiting</button>
   </div>
 
   <!-- REFLECTION -->

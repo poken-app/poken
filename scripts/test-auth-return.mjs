@@ -85,4 +85,20 @@ async function said({ search = '', sb }) {
     assert.equal((await said({ search, sb: sb(null) })).alerts.length, n, search);
 }
 
+// a request to Supabase that is never answered is given up on
+{
+  let options; const waits = [];
+  const ctx = { window: { addEventListener() {} }, console: { warn() {} }, location: { search: '', hash: '' }, URLSearchParams, URL, AbortController,
+    setTimeout: (f, ms) => waits.push([f, ms]), fetch: async (_, o) => o,
+    load: async () => ({ createClient: (_, __, o) => (options = o, { auth: { onAuthStateChange() {} } }) }) };
+  vm.createContext(ctx);
+  vm.runInContext(readFileSync(new URL('../public/auth.js', import.meta.url), 'utf8').replace('import(SUPABASE_JS_URL)', 'load()'), ctx);
+  await ctx.window.pokenAuth.client();
+  const sent = await options.global.fetch('https://x/rest/v1/learn_topics');
+  await options.global.fetch('https://x/storage/v1/object/a.png');
+  assert.deepEqual(waits.map(w => w[1]), [30_000, 120_000]);
+  waits[0][0]();
+  assert.equal(sent.signal.aborted, true);
+}
+
 console.log('auth return-intent checks OK');

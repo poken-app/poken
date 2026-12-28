@@ -2285,6 +2285,7 @@ async function startMic(existingStream = null) {
 
   // Reflect actual mic state: we have a stream and are not muted → show "mic on"
   setMicActive(!micMuted);
+  if (statusText.said === MIC_ASKED) setStatus(turnStatus(), "connected");
   const audioTracks = (micStream || existingStream)?.getAudioTracks?.();
   if (audioTracks?.length) {
     const track = audioTracks[0];
@@ -3418,6 +3419,18 @@ async function connect(opts = {}) {
 }
 
 // ── Controls ─────────────────────────────────────────────────────────────────
+// A server that never answers, or a network that swallows everything, would keep a loading screen up for good.
+// Giving up on the wait is not giving up on the lesson: what could be resumed still can.
+for (const id of ["setupGiveUpBtn", "reflectionGiveUpBtn"]) {
+  document.getElementById(id)?.addEventListener("click", () => {
+    const kept = loadStoredSession();
+    disconnect();
+    if (!kept) return;
+    try { sessionStorage.setItem(STORED_SESSION_KEY, JSON.stringify(kept)); } catch (_) {}
+    keptForResume = true;
+  });
+}
+
 startBtn.addEventListener("click", async () => {
   if (!customTopic?.value.trim()) return;
   playButtonSound("confirm");
@@ -3437,8 +3450,10 @@ function sendMediaState(state) {
   if (wsOpen()) ws.send(JSON.stringify({ type: "media_state", ...state })); // a handover re-sends it when it ends
 }
 
-const turnStatus = () => !micMuted && (micProcessor || mediaStarting === mediaGeneration)
-  ? "Your turn \u2014 speak and pause when done." : "Mic off \u2014 type your answer.";
+const MIC_ASKED = "Mic off \u2014 allow the microphone, or type your answer.";
+const turnStatus = () => micMuted ? "Mic off \u2014 type your answer."
+  : micProcessor ? "Your turn \u2014 speak and pause when done."
+  : mediaStarting === mediaGeneration ? MIC_ASKED : "Mic off \u2014 type your answer.";
 
 muteBtn.addEventListener("click", () => {
   // In a lesson with no mic there is nothing to mute: the button tries to open one.

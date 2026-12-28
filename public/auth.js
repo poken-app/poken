@@ -29,6 +29,15 @@
     console.warn(`[Poken][Auth] ${what}${detail ? `: ${detail}` : ""}`);
   };
 
+  // No request to Supabase may wait for ever: the screens say what failed, but only once it has. A picture
+  // gets longer, for a slow line. A plain abort(): supabase-js does not try an AbortError again.
+  function limited(url, options = {}) {
+    const stop = new AbortController();
+    options.signal?.addEventListener("abort", () => stop.abort());
+    setTimeout(() => stop.abort(), String(url).includes("/storage/") ? 120_000 : 30_000);
+    return fetch(url, { ...options, signal: stop.signal });
+  }
+
   // ── Client (lazy, memoized) ──────────────────────────────────────────────
   let clientPromise = null;
   const resetHooks = [];
@@ -38,6 +47,7 @@
         .then(({ createClient }) => {
           const sb = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
             auth: { flowType: "pkce" },
+            global: { fetch: limited },
           });
           sb.auth.onAuthStateChange(() => { for (const fn of resetHooks) { try { fn(); } catch (_) {} } });
           return sb;
