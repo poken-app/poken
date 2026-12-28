@@ -168,6 +168,9 @@
       // [label](url) → label. handlers[i](event) is a call: glued to a name, and the target is no address.
       .replace(/\[([^\]\n]*)\]\(([^)\n]*)\)/g, (m, label, to, at, all) =>
         /\w$/.test(all.slice(0, at)) && !/[.\/:#]/.test(to) ? mask(m) : label)
+      // A citation, but only where it can hardly be anything else: "known.[1] Later". nums[2] is an index, [1, 5]
+      // an interval, [3] an answer: losing one makes the sentence wrong, a citation left in is only untidy.
+      .replace(/([a-z)]\.)(?:\[\d+(?:\s*,\s*\d+)*\])+(?=\s+[A-Z]|\s*$)/g, "$1")
       // x**2, 3 * 4, 2*3
       .replace(/((?:^|[^A-Za-z*])[A-Za-z]|[\d)\]])\*\*(?=\d+(?![\d*]))/g, (_, a) => `${a}\uE000\uE000`)
       .replace(/\d\*(?=\d)|\d \*(?= \d)/g, (m) => m.slice(0, -1) + "\uE000")
@@ -178,11 +181,12 @@
     // Longest delimiter first: *** is both, ** bold, * italic. Underscores are deliberately not
     // emphasis — prose rarely means them that way and snake_case identifiers would be mangled.
     // A star with a space inside it, or between two letters, is multiplication or *args, not emphasis.
-    const re = /\*\*\*([^*\s](?:[^*\n]*?[^*\s])?)\*\*\*|\*\*([^*\s](?:[^*\n]*?[^*\s])?)\*\*|(^|[^A-Za-z0-9_)\]*])\*([^*\s](?:[^*\n]*?[^*\s])?)\*(?![A-Za-z0-9_])/g;
+    // Bold may hold a star (**A* search**), and f(**a) then g(**b) is no bold.
+    const re = /\*\*\*([^*\s](?:[^*\n]*?[^*\s])?)\*\*\*|\*\*([^*\s](?:(?:[^*\n]|\*(?!\*))*?[^*\s([{])?)\*\*|(^|[^A-Za-z0-9_)\]*])\*([^*\s](?:[^*\n]*?[^*\s])?)\*(?![A-Za-z0-9_])/g;
     let last = 0, m;
     while ((m = re.exec(flat))) {
       text += flat.slice(last, m.index) + (m[3] ?? "");
-      const body = m[1] ?? m[2] ?? m[4];
+      const body = m[1] ?? m[2]?.replace(/(^|[^\w)\]*])\*([^*\s](?:[^*]*?[^*\s])?)\*(?!\w)/g, "$1$2") ?? m[4];
       const range = [text.length, text.length + body.length];
       if (m[1] != null) { bold.push(range); italic.push(range); }
       else if (m[2] != null) bold.push(range);
@@ -191,26 +195,10 @@
       last = m.index + m[0].length;
     }
     text += flat.slice(last);
-    // Citation markers, then trim — offsets shift with the removals, so recompute them through
-    // a position map rather than re-parsing.
-    const keep = [];
-    let cursor = 0;
-    for (const c of text.matchAll(/\s?\[\d+(?:\s*,\s*\d+)*\](?:\s?\[\d+(?:\s*,\s*\d+)*\])*/g)) {
-      // nums[2] is an index, [1, 5] an interval, [3, 1, 2] a list and [3] an answer, and losing one makes the
-      // sentence wrong; a citation left in is only untidy. So only what can hardly be anything else goes: a marker
-      // stuck to a full stop, or single numbers that end the text after one.
-      const listed = c[0].includes(","), stop = /[.!?。！？]/.test(text[c.index - 1] || "");
-      const last = c.index + c[0].length === text.trimEnd().length;
-      if (!stop || (c[0][0] !== "[" && (!last || listed))) continue;
-      keep.push([cursor, c.index]); cursor = c.index + c[0].length;
-    }
-    keep.push([cursor, text.length]);
-    const removedBefore = (i) => { let r = 0, end = 0; for (const [s, e] of keep) { if (i <= s) break; r += s - end; end = e; if (i <= e) break; } return r; };
-    const stripped = keep.map(([s, e]) => text.slice(s, e)).join("");
-    const lead = stripped.length - stripped.trimStart().length;
-    const out = stripped.trim();
+    const lead = text.length - text.trimStart().length;
+    const out = text.trim();
     const remap = (ranges) => ranges
-      .map(([s, e]) => [s - removedBefore(s) - lead, e - removedBefore(e) - lead])
+      .map(([s, e]) => [s - lead, e - lead])
       .map(([s, e]) => [Math.max(0, s), Math.min(out.length, e)])
       .filter(([s, e]) => e > s);
     return { text: unmask(out), bold: remap(bold), italic: remap(italic) };

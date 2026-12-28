@@ -112,13 +112,13 @@ assert.equal(blocksOf('| a | b |\n|---|---|\n| 1 | 2 |')[0].kind, 'table');
   const read = (t) => blocksOf(t).map(b => b.text ?? (b.items || []).map(i => i.text).join('|')).join('/');
   for (const t of ['3 * 4 * 5 = 60', 'x**2 + y**2', 'Call handlers[i](event) now.', 'arr[0] and x[1] = 5.', 'lies in [0, 1].',
     'The first is arr[0], the next arr[1] in Python, and nums[2].', 'Then grid[1][2] is a cell.', 'On the interval [1, 5] it grows.', '[3, 1, 2] is not sorted.', '[3, 1, 2]', '[4]', '在区间[1, 5]上',
-    'The answer is [3].', 'θ[1] and θ[2]', 'Take a list. [1, 2] is sorted.', 'Calvin [1] and later.',
+    'The answer is [3].', 'θ[1] and θ[2]', 'Take a list. [1, 2] is sorted.', 'Calvin [1] and later.', 'Sort this. [3, 1, 2]', 'It gives this. [5]', '排序前是这样。[3, 1, 2]然后排序。', 'In F# xs.[0] returns the first.', 'f(**kw) calls g(**kw).',
     'f(x) = 2 * x * y', 'Here a*b*c = 6.', 'def f(*args, **kwargs):', 'So 2*(x+1)*3 grows.', 'SELECT * FROM t WHERE a * b > 3'])
     assert.equal(read(t), t);
   assert.equal(read('Use `*args` and `**kwargs`, then `a[1]`.'), 'Use *args and **kwargs, then a[1].');
   for (const [t, want] of [['**A**denosine **T**ri**P**hosphate', 'Adenosine TriPhosphate'], ['de**oxy**ribo**nucleic** acid', 'deoxyribonucleic acid'], ['H**2**O', 'H2O'],
     ['an *important* idea', 'an important idea'], ['这是*重点*内容', '这是重点内容'], ['*one* *two* (*three*)', 'one two (three)'], ['***all*** of it', 'all of it'], ['\\*not so\\*', '*not so*'],
-    ['It is known.[2, 3] Later', 'It is known. Later'], ['It is known. [1]', 'It is known.'], ['It holds.[1][2] So', 'It holds. So'], ['叶绿体进行光合作用。[1]', '叶绿体进行光合作用。'],
+    ['It is known.[2, 3] Later', 'It is known. Later'], ['It is known.[1]', 'It is known.'], ['It holds.[1][2] So', 'It holds. So'], ['**A* search** ranks', 'A* search ranks'], ['**The *E. coli* genome** is', 'The E. coli genome is'],
     ['[the guide](www.example.com/g) [me](mailto:a@b.c) [n](notes.html)', 'the guide me n']]) assert.equal(read(t), want, t);
   for (const t of ['* * *']) assert.equal(blocksOf(`Above.\n\n${t}\n\nBelow.`).length, 2, t);
 }
