@@ -263,14 +263,14 @@ const LANGUAGE_ALIASES: [string, string][] = [
 // tells the student to switch when asked, so a missed request costs little and a false one breaks the lesson.
 const FILLER = '(?:it|that|this|again|everything|something|me|us|to|back|over|now|please|language|the|just|only|all|slowly|with|you|our|your|lesson|conversation|speaking|talking|teaching|explaining|going|instead|from|'
   + LANGUAGE_ALIASES.map(([alias]) => alias.replace(/\s/g, '')).filter(a => /^[a-z]+$/.test(a)).join('|') + ')';
-const VERB = "(?<!n['’]t ?|dont ?|do ?not ?|never ?|not ?to ?|stop ?)(?:switch|change|speak|talk|SAY|continue|go ?on|go ?back|carry ?on|respond|reply|repeat|(?<!the ?|an ?)answer|teach|do (?:this|it)|let['’]?s ?(?:try|do|go|continue))";
+const VERB = "(?<!n['’]t ?|dont ?|do ?not ?|never ?|not ?to ?|no ?need ?to ?|n['’]t ?(?:ever|want ?you ?to|have ?to|need ?to) ?|stop ?)(?:switch|change|speak|talk|SAY|continue|go ?on|go ?back|carry ?on|respond|reply|repeat|(?<!the ?|an ?)answer|teach|do (?:this|it)|let['’]?s ?(?:try|do|go|continue))";
 const IN = '(?:in|to|into|using)';
 // These two read the text without spaces, because Gemini's speech recognition splits words ("swi tch to chi nese").
 const REQUEST = new RegExp(`${VERB.replace('SAY', '(?<!es|how(?:do|does|would|can|could|to)?(?:you|we|i|they)?(?:all)?)(?:say|explain)').replace(/ \??/g, '')}${FILLER}{0,6}${IN}(?:simple|plain|easy|basic|only|just)?$`);
-const SPEAK = /(?:(?:^|[^\p{L}\p{N}])(?:ok|okay|alright|now|please|so|just|then|everyone|everybody|class|guys|let['’]?s)*|(?:can|could|will|would)(?:you|we)(?:guys|all|both|please|just)*|(?:want|need|like)(?:you|us)(?:all)?to|i(?:want|need|['’]?dlike|wouldlike)to)(?:speak|talk|try|use|backto)$/u;
+const SPEAK = /(?:(?:^|[^\p{L}\p{N}])(?:ok|okay|alright|now|please|so|just|then|everyone|everybody|class|guys|let['’]?s)*|(?:can|could|will|would)(?:you|we)(?:guys|all|both|please|just)*|(?<!n['’]t|dont|donot|never)(?:want|need|like)(?:you|us)(?:all)?to|i(?:want|need|['’]?dlike|wouldlike)to)(?:speak|talk|try|use|backto)$/u;
 const REQUEST_IN_CLAUSE = new RegExp(`\\b${VERB.replace('SAY', '(?<!\\bhow (?:\\w+ ){0,3})(?:say|explain)')}\\b[^.,?!;:]{0,60}\\s${IN}\\s+$`);
 const CLAUSE_ENDS = /^\s*(?:$|[^\p{L}\p{N}\s-]|(?:please|now|instead|again|today|then|too|only|mode|slowly|ok|okay|if|when|until|but|so|because|since|thanks?|from (?:now|here)|right now|one more time|(?:to|with) (?:me|us)|for (?:me|us|now|this|a (?:bit|while|moment|minute)|the rest)|and (?:speak|talk|say|then|keep|continue|explain)|i|i['’]m|we|you|can|could|let['’]?s)(?![\p{L}\p{N}]))/u;
-const REQUEST_CJK = /(?<!(?:(?:[他她它人民国]|(?<!大)家|学生)们?)(?:都|会|也|只|能|可以|经常|通常|常|大多|多|一般|主要)*)(?<!不要|别|不用|不想|不再)(?:用|说|讲|说回|换回|切回|换成|改用|切换到|切换成|改成|换到)$/;
+const REQUEST_CJK = /(?<!(?:(?:[他她它人民国]|(?<!大)家|学生)们?)(?:都|会|也|只|能|可以|经常|通常|常|大多|多|一般|主要)*)(?<!(?<!要)不要|别|不用|不想|不再)(?:用|说|讲|说回|换回|切回|换成|改用|切换到|切换成|改成|换到)$/;
 const CLAUSE_ENDS_CJK = /^(?:$|[^\p{L}\p{N}]|[吗吧呢啊呀哦啦嘛了]|好[吗吧不]|讲|说(?!的|明)|回答|继续|解释|聊|教我|来(?!自)|可以|行|就|[跟和给](?:我|大家)|对话|交流|告诉|提问|问我|再|谢|试)/u;
 
 /** The language the teacher asked to switch to, or null. */
