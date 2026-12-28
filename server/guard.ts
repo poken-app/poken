@@ -84,14 +84,20 @@ export async function takeTurn<T>(bytes: number, alive: () => boolean, work: () 
 }
 
 // ── Reading text bytes ───────────────────────────────────────────────────────
+const CP1252 = '€\x81‚ƒ„…†‡ˆ‰Š‹Œ\x8dŽ\x8f\x90‘’“”•–—˜™š›œ\x9džŸ'; // bytes 0x80 to 0x9f
 /** Text from a file or page that may not be UTF-8: UTF-16 (Notepad, Excel), GBK (Chinese Windows and many
  *  Chinese sites) or Windows-1252. `charset` is what the sender declared, if anything.
  *  ponytail: a guess for two families; other legacy encodings (Cyrillic, Arabic) need a declared charset. */
 export function decodeText(buf: Buffer, charset = ''): string {
+  // Node 20 reads windows-1252 as Latin-1, which turns curly quotes and dashes into control characters.
+  const decode = (label: string) => {
+    const decoder = new TextDecoder(label), text = decoder.decode(buf);
+    return decoder.encoding === 'windows-1252' ? text.replace(/[\x80-\x9f]/g, c => CP1252[c.charCodeAt(0) - 0x80]) : text;
+  };
   if (buf[0] === 0xff && buf[1] === 0xfe) charset = 'utf-16le';
   else if (buf[0] === 0xfe && buf[1] === 0xff) charset = 'utf-16be';
   else if (buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) charset = 'utf-8';
-  if (charset) { try { return new TextDecoder(charset).decode(buf); } catch { /* unknown label: guess */ } }
+  if (charset) { try { return decode(charset); } catch { /* unknown label: guess */ } }
   const utf8 = new TextDecoder().decode(buf);
   // A few bad bytes in real UTF-8 (a cut-off page, one stray quote) must not change how the rest is read.
   const bad = utf8.match(/\ufffd/g)?.length ?? 0;
@@ -105,7 +111,7 @@ export function decodeText(buf: Buffer, charset = ''): string {
     if (run >= 4) inWords += run;
     run = 0;
   }
-  return new TextDecoder(inWords * 2 > high ? 'gb18030' : 'windows-1252').decode(buf);
+  return decode(inWords * 2 > high ? 'gb18030' : 'windows-1252');
 }
 
 // ── Fetching a link a user typed ─────────────────────────────────────────────
