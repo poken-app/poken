@@ -217,6 +217,14 @@ const checks = {
     assert.equal(p.run('ws'), null);
     p.run('clearTimeout(setupTimer)');
   },
+  'failed attempts from an outage that is over do not count against the next one': async () => {
+    const p = await lesson();
+    p.type('hi'); await until('token', () => p.run('!!resumeToken'));
+    p.run('resumeFailures = RESUME_MAX_FAILURES - 1; beginClientHandover(null, "test")');
+    await until('reconnected', () => !p.run('handoverInProgress'));
+    assert.equal(p.run('resumeFailures'), 0);
+    p.run('disconnect(true)');
+  },
   'giving up on a reconnect keeps what was typed for "Resume last session"': async () => {
     const p = await lesson();
     p.type('hi'); await until('token', () => p.run('!!resumeToken'));

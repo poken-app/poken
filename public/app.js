@@ -193,6 +193,7 @@ let materialsContext   = "";   // server-analyzed materials, handed back on resu
 let handoverInProgress = false;
 let handoverQueue      = [];
 let resumeFailures     = 0;
+let shortSessions      = 0;    // sessions in a row that the server gave up on soon after they were ready
 let stableTimer        = null; // running while a new connection is too young to count as recovered
 let resumeRetryTimer   = null;
 let oldWs              = null; // socket being replaced; kept open until the new one is ready
@@ -2704,6 +2705,7 @@ function disconnect(keepScreen = false) {
   clearTimeout(stableTimer);
   stableTimer = null;
   resumeFailures = 0;
+  shortSessions = 0;
   resumeToken = null;
   materialsContext = "";
   clearStoredSession();
@@ -2753,7 +2755,7 @@ function disconnect(keepScreen = false) {
 function scheduleResume(reason) {
   if (resumeRetryTimer) return;
   handoverInProgress = true;
-  const delay = Math.min(1000 * Math.pow(2, resumeFailures), 30000);
+  const delay = Math.min(1000 * Math.pow(2, Math.max(resumeFailures, shortSessions)), 30000);
   debugLog('warn', `Resuming in ${delay}ms: ${reason}`);
   setStatus("Reconnecting…", "");
   resumeRetryTimer = setTimeout(() => {
@@ -2891,8 +2893,9 @@ async function connect(opts = {}) {
     const brief = !!stableTimer && sock.refused;
     clearTimeout(stableTimer);
     stableTimer = null;
+    if (brief) shortSessions++;
     if (handoverInProgress || awaitingReflection || brief) resumeFailures++;
-    if (resumeFailures >= RESUME_MAX_FAILURES) {
+    if (Math.max(resumeFailures, shortSessions) >= RESUME_MAX_FAILURES) {
       lastError = lastError || (awaitingReflection ? "The connection was lost before your reflection was written." : "Could not reconnect to the session.");
       const held = [resumeToken, materialsContext];
       const typed = handoverQueue.filter(f => typeof f === "string" && f.includes('"type":"text_input"'));
@@ -2937,7 +2940,10 @@ async function connect(opts = {}) {
         updateActivity();
         startIdleCheck();
         clearTimeout(stableTimer);
-        if (!awaitingReflection) stableTimer = setTimeout(() => { stableTimer = null; resumeFailures = 0; }, STABLE_SESSION_MS);
+        if (!awaitingReflection) {
+          resumeFailures = 0; // failed attempts from an outage that is over
+          stableTimer = setTimeout(() => { stableTimer = null; shortSessions = 0; }, STABLE_SESSION_MS);
+        }
         if (!resuming && sessionLearnNotes) {
           showSessionToast("Your student has read your Learn notes on this topic", "success");
           setTimeout(() => hideSessionToast(), 4000);
