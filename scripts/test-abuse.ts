@@ -90,7 +90,9 @@ function share(c: Client, name: string, bytes: number | Buffer, mimeType = 'text
   const all = typeof bytes === 'number' ? Buffer.alloc(bytes, 'a') : bytes, piece = 525_000;
   for (let i = 0; i === 0 || i < all.length; i += piece) c.send({ type: 'material_file', name, mimeType, base64: all.subarray(i, i + piece).toString('base64'), last: i + piece >= all.length });
 }
-const notice = async (c: Client) => { await until('notice', () => c.of('notice').length); return c.of('notice')[0].message as string; };
+/** Resolves once the server has read everything sent so far: it answers a ping in order. */
+const received = (all: Client[]) => Promise.all(all.map(c => new Promise(r => { c.ws.once('pong', r); c.ws.ping(); })));
+const notice = async (c: Client, what: string) => { await until(`the notice about ${what}`, () => c.of('notice').length); return c.of('notice')[0].message as string; };
 
 const checks: [string, () => Promise<void>][] = [
   ['1. only our own pages can connect', async () => {
@@ -156,7 +158,7 @@ const checks: [string, () => Promise<void>][] = [
       for (let i = 0; i < 2; i++) share(c, `ok${i}.txt`, 1000);
       share(c, 'nothing.txt', 0);
     });
-    assert.match(await notice(c), /big\.txt.*too big.*nothing\.txt.*empty/);
+    assert.match(await notice(c, 'a big file'), /big\.txt.*too big.*nothing\.txt.*empty/);
     assert.match(JSON.stringify(gem.got[0]), /ok0\.txt.*ok1\.txt/s);
     assert.ok(!JSON.stringify(gem.got[0]).includes('big.txt'));
     for (let i = 2; i < 6; i++) share(c, `ok${i}.txt`, 1000);
@@ -168,14 +170,14 @@ const checks: [string, () => Promise<void>][] = [
     await until('the lesson to go on', () => JSON.stringify(gem.got).includes('still here'));
     c.ws.close();
     const { c: d } = await lesson({}, d => { for (let i = 0; i < 3; i++) share(d, `t${i}.txt`, 11 * MB); });
-    assert.match(await notice(d), /t2\.txt.*30 MB/);
+    assert.match(await notice(d, '30 MB in total'), /t2\.txt.*30 MB/);
     d.ws.close();
     // Files nobody has started a lesson with stay held; the instance-wide budget of 100 MB refuses the next one.
     const holders = await Promise.all([1, 2, 3, 4].map(() => connect()));
     for (const h of holders) { share(h, 'h0.txt', 11.9 * MB); share(h, 'h1.txt', 11.9 * MB); }
-    await wait(500);
+    await received(holders);
     const { c: f } = await lesson({}, f => share(f, 'f.txt', 11 * MB));
-    assert.match(await notice(f), /f\.txt.*busy/);
+    assert.match(await notice(f, 'a busy server'), /f\.txt.*busy/);
     assert.ok([503, 'reset'].includes(await post('/api/learn/material', 'x'.repeat(6 * MB)))); // refused before it is read
     holders.forEach(h => h.ws.terminate());
     await wait(100);
@@ -191,7 +193,7 @@ const checks: [string, () => Promise<void>][] = [
     await wait(100);
     const holders = await Promise.all([1, 2, 3, 4].map(() => connect()));
     for (const h of holders) { share(h, 'h0.txt', 11.9 * MB); share(h, 'h1.txt', 11.9 * MB); }
-    await wait(500);
+    await received(holders);
     holders.forEach(h => h.ws.terminate());
     await wait(100);
     assert.equal(await post('/api/learn/material', 'hello', { headers: { 'content-type': 'text/plain' } }), 200);
@@ -231,7 +233,7 @@ const checks: [string, () => Promise<void>][] = [
     for (let i = 0; i < 100; i++) c.send({ type: 'video_frame', base64: 'AAAA' });
     for (let i = 0; i < 60; i++) c.send({ type: 'text_input', text: 'typed' + i });
     for (let i = 0; i < 6_000; i++) c.ws.send(Buffer.alloc(2));
-    assert.match(await notice(c), /not sent/);
+    assert.match(await notice(c, 'typing too fast'), /not sent/);
     await wait(1_800); // past the blackout
     const n = (k: string) => gem.got.filter(m => m.realtimeInput?.[k]).length;
     assert.equal(n('video'), 45);
