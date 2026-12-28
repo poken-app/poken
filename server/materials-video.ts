@@ -5,16 +5,8 @@
 import type { GoogleGenAI } from '@google/genai';
 import { cutMark, waitForFileActive } from './materials-vision.js';
 
-export interface KeyMoment {
-  timestamp: string; // MM:SS
-  description: string;
-}
-
 export interface VideoAnalysisResult {
-  transcription: string;
-  visualSummary: string;
-  keyMoments: KeyMoment[];
-  duration?: string;
+  text: string;
   filename: string;
   cut?: string;
 }
@@ -99,9 +91,9 @@ export async function processVideoMaterial(
     const raw = (gen.text || '').trim();
     // Blocked or empty: a result would be a bare heading, reported as a video that was read.
     if (!raw) throw new Error('no text came back');
-    const result = parseVideoResponse(raw, filename);
-    console.log(`[Video] Analysis complete: ${result.keyMoments.length} key moments found`);
-    return { ...result, cut: cutMark(gen).trim() };
+    console.log(`[Video] Analysis complete: ${raw.length} chars`);
+    // Kept whole: picking it apart by heading dropped chapter lines written a little differently.
+    return { text: raw, filename, cut: cutMark(gen).trim() };
   } catch (e: any) {
     throw new Error(`Video analysis failed: ${e.message}`);
   }
@@ -109,24 +101,5 @@ export async function processVideoMaterial(
 
 /** A VideoAnalysisResult as a markdown block for a Gemini system instruction. */
 export function formatVideoForContext(result: VideoAnalysisResult): string {
-  const parts = [`## Video: ${result.filename}${result.duration ? ` (${result.duration})` : ''}`];
-  if (result.transcription.trim()) parts.push('### Transcription\n' + result.transcription.trim());
-  if (result.visualSummary.trim()) parts.push('### Visual Summary\n' + result.visualSummary.trim());
-  if (result.keyMoments.length) {
-    parts.push('### Key Moments\n' + result.keyMoments.map(m => `- **${m.timestamp}** — ${m.description}`).join('\n'));
-  }
-  if (result.cut) parts.push(result.cut);
-  return parts.join('\n\n');
-}
-
-function parseVideoResponse(raw: string, filename: string): VideoAnalysisResult {
-  let transcription = raw.match(/##\s*TRANSCRIPTION\s*\n([\s\S]*?)(?=##\s*VISUAL\s*SUMMARY|$)/i)?.[1].trim() ?? '';
-  const visualSummary = raw.match(/##\s*VISUAL\s*SUMMARY\s*\n([\s\S]*?)(?=##\s*KEY\s*MOMENTS|$)/i)?.[1].trim() ?? '';
-  const moments = raw.match(/##\s*KEY\s*MOMENTS\s*\n([\s\S]*?)$/i)?.[1] ?? '';
-  const keyMoments = [...moments.matchAll(/\*\*(\d{1,2}:\d{2})\*\*\s*[—–-]\s*(.+)/g)]
-    .map(m => ({ timestamp: m[1], description: m[2].trim() }));
-
-  // Sections not found: keep the whole reply as the transcription.
-  if (!transcription && !visualSummary) transcription = raw;
-  return { transcription, visualSummary, keyMoments, filename };
+  return [`## Video: ${result.filename}`, result.text, result.cut].filter(Boolean).join('\n\n');
 }

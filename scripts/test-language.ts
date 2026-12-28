@@ -143,3 +143,7 @@ for (const [chunks, want] of [
 }
 if (transcriptChunk('他说 ， 很重要', 'Simplified Chinese') !== '他说，很重要') throw new Error('Chinese spacing');
 console.log('transcript spacing checks OK');
+
+// A tidy-up that is not the teacher's line is not put in its place.
+for (const out of ["I'm sorry, but I can't help with that.", '```\num yes\n```', '"um yes"', 'Here is the text: um yes']) assert.equal(cleanupLooksBroken('um yes', out), true, out);
+for (const [heard, tidy] of [["i'm sorry i cant remember", "I'm sorry, I can't remember."], ['um i cant divide by zero', "I can't divide by zero."], ["so uh here's the trick", "Here's the trick."]]) assert.equal(cleanupLooksBroken(heard, tidy), false, tidy);

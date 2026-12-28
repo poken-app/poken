@@ -385,13 +385,13 @@ ${text}
       const parsed = JSON.parse(result.text || '{}');
       // Only terms that really occur in the text can be highlighted.
       const keyTerms = (Array.isArray(parsed.keyTerms) ? parsed.keyTerms : [])
-        .filter((k: any) => typeof k?.term === 'string' && typeof k?.gloss === 'string' && text.toLowerCase().includes(k.term.toLowerCase()))
+        .filter((k: any) => k?.term?.trim?.() && k?.gloss?.trim?.() && text.toLowerCase().includes(k.term.toLowerCase()))
         .slice(0, 6)
         .map((k: any) => ({ term: k.term.slice(0, 80), gloss: k.gloss.slice(0, 200) }));
-      const suggestions = (Array.isArray(parsed.suggestions) ? parsed.suggestions : [])
+      const suggestions = [...new Set<string>((Array.isArray(parsed.suggestions) ? parsed.suggestions : [])
         .filter((s: any) => typeof s === 'string' && s.trim())
-        .slice(0, 3)
-        .map((s: string) => s.trim().slice(0, 80));
+        .map((s: string) => s.trim().slice(0, 80)))]
+        .slice(0, 3);
       const title = typeof parsed.title === 'string' ? parsed.title.trim().replace(/[.:;]+$/, '').slice(0, 60) : '';
       return c.json({ keyTerms, suggestions, title });
     } catch (err: any) {

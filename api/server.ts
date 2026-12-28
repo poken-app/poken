@@ -370,6 +370,10 @@ export function speaksLatin(heard: string): boolean {
 export function cleanupLooksBroken(input: string, output: string): boolean {
   if (!output) return true;
   if (/raw speech-to-text|prior conversation|transcription to correct|<<<|>>>|do not output/i.test(output)) return true;
+  // Opens with a refusal, a preamble, a code fence or quotes that the teacher never said ("um i cant" → "I can't" is a good tidy-up).
+  const plain = (s: string) => s.toLowerCase().replace(/['’]/g, '');
+  const opening = plain(output).match(/^(```|["“]|heres |here is |im sorry|i am sorry|i cannot |i cant )/)?.[0];
+  if (opening && !plain(input).includes(opening)) return true;
   return output.length > Math.max(input.length * 3, input.length + 80);
 }
 
@@ -492,7 +496,7 @@ async function classifyEmotion(ai: GoogleGenAI, transcript: string): Promise<str
         }]
       }],
     });
-    const emotion = result.text?.trim().toLowerCase() ?? '';
+    const emotion = result.text?.toLowerCase().replace(/[^a-z]/g, '') ?? ''; // "Curious." is curious
     return VALID_EMOTIONS.has(emotion) ? emotion : null;
   } catch {
     return null;
@@ -532,7 +536,10 @@ async function generateCoachingTip(
         }]
       }],
     });
-    return result.text?.trim() ?? null;
+    // One that stopped part-way says half a thing; one in quotes is the sentence inside them.
+    const stopped = result.candidates?.[0]?.finishReason;
+    if (stopped && stopped !== 'STOP') return null;
+    return result.text?.trim().replace(/^["“]([^"“”]*)["”]$/, '$1') ?? null;
   } catch {
     return null;
   }
@@ -681,7 +688,7 @@ function openQuestionList(v: unknown, language: string): OpenQuestion[] {
 }
 
 function stringList(v: unknown): string[] {
-  return Array.isArray(v) ? v.filter((s): s is string => typeof s === 'string') : [];
+  return Array.isArray(v) ? [...new Set(v.filter((s): s is string => typeof s === 'string' && !!s.trim()))] : [];
 }
 
 /** Shortens a gap sentence into something usable as a learning topic when the model's label is missing. */

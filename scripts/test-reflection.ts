@@ -257,3 +257,7 @@ assert.equal(
   coerceReflection({ openQuestions: [{ question: 'Is f*g the convolution of f and g*?', reason: 'wrong' }] }, []).openQuestions[0].question,
   'Is f*g the convolution of f and g*?',
 );
+
+// A model's answer: blank and repeated entries are not shown.
+assert.deepEqual(coerceReflection({ summary: 's', gaps: ['a', '', 'a'], keyVocabulary: [' ', 'x', 'x'], topicsCovered: [''] }, []).gaps, ['a']);
+assert.deepEqual(coerceReflection({ summary: 's', keyVocabulary: [' ', 'x', 'x'] }, []).keyVocabulary, ['x']);

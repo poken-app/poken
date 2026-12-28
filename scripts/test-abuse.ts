@@ -1041,6 +1041,10 @@ const checks: [string, () => Promise<void>][] = [
     const { processVideoMaterial } = await import('../server/materials-video.js');
     const fakeFiles = (text: string) => ({ files: { upload: async () => ({ uri: 'u', name: 'files/v' }), get: async () => ({ state: 'ACTIVE' }) }, models: { generateContent: async () => ({ text }) } }) as any;
     await assert.rejects(processVideoMaterial(fakeFiles(''), Buffer.from('v'), 'clip.mp4', 'video/mp4'), /no text/);
+    // Every chapter line is kept, however the model wrote it.
+    const odd = '## TRANSCRIPTION\nhello\n\n## KEY MOMENTS:\n* 1:02:03 - the end';
+    const { formatVideoForContext } = await import('../server/materials-video.js');
+    assert.ok(formatVideoForContext(await processVideoMaterial(fakeFiles(odd), Buffer.from('v'), 'clip.mp4', 'video/mp4')).endsWith(odd));
     fileReply = 'fine';
     c.ws.close();
   }],
