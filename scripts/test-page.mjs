@@ -350,7 +350,7 @@ const checks = {
     assert.match(fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8'), /id="chatInput" dir="auto"/);
   },
   'a long word cannot widen the Learn page': async () => {
-    assert.match(fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8'), /#learn-screen, #questions-screen \{ overflow-wrap: anywhere; \}/);
+    assert.match(fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8'), /#learn-screen, #questions-screen, #reflection-screen \{ overflow-wrap: anywhere; \}/);
   },
   'Change topic does not carry notes and files to the next topic': async () => {
     const b = browser(); b.load('app.js');
@@ -616,15 +616,17 @@ const checks = {
     assert.equal(explains, 2, 'Learn still works afterwards');
   },
   'open questions are saved again after a failure, and only for the same person': async () => {
-    for (const next of ['u', 'someone else']) {
+    for (const next of ['u', 'someone else', 'nobody, then u']) {
       const b = browser(), c = b.ctx, tried = []; let reset, down = true, id = 'u';
       const from = () => ({ upsert: async rows => { tried.push(...rows.map(r => r.user_id)); return { error: down ? new Error('offline') : null }; } });
-      c.pokenAuth = { client: async () => ({ auth: { getSession: async () => ({ data: { session: { user: { id } } } }) }, from }), onAuthReset: cb => { reset = cb; }, onAuthChange() {} };
-      c.setTimeout = (f, ms) => setTimeout(f, ms === 5_000 ? 30 : ms);
+      c.pokenAuth = { client: async () => ({ auth: { getSession: async () => ({ data: { session: id ? { user: { id } } : null } }) }, from }), onAuthReset: cb => { reset = cb; }, onAuthChange() {} };
+      c.setTimeout = (f, ms) => setTimeout(f, ms === 5_000 ? 30 : ms === 60_000 ? 60 : ms);
       b.load('learn-store.js');
       assert.equal(await c.pokenStore.saveOpenQuestions({ title: 'Cells' }, [{ id: 'q', question: 'Why?', reason: 'wrong' }]), 0);
-      down = false; id = next; reset(); await wait(80);
-      assert.deepEqual(tried, next === 'u' ? ['u', 'u'] : ['u']);
+      down = false; id = next === 'nobody, then u' ? null : next; reset(); await wait(60);
+      if (!id) { id = 'u'; reset(); }
+      await wait(100);
+      assert.deepEqual(tried, next === 'someone else' ? ['u'] : ['u', 'u'], next);
     }
   },
   'open questions that failed to load are not reported as none': async () => {

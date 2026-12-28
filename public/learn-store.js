@@ -311,6 +311,7 @@
     let ctx;
     try {
       ctx = await authed();
+      if (!ctx && onlyFor) throw new Error("no session yet");
       if (!ctx || (onlyFor && ctx.userId !== onlyFor)) return 0;
       const rows = (Array.isArray(questions) ? questions : [])
         .map(q => toOpenQuestionRow(q, topic || {}, ctx.userId))
@@ -326,7 +327,8 @@
       warn("saveOpenQuestions failed", err);
       // Nothing else holds them once the reflection is up. Same ids, so none is saved twice, and never
       // into the account of someone who signed in meanwhile.
-      if (ctx && retries.length) setTimeout(() => saveOpenQuestions(topic, questions, retries.slice(1), ctx.userId), retries[0]);
+      const who = onlyFor || ctx?.userId;
+      if (who && retries.length) setTimeout(() => saveOpenQuestions(topic, questions, retries.slice(1), who), retries[0]);
       return 0;
     }
   }
