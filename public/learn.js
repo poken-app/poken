@@ -168,8 +168,8 @@
       .replace(/\[([^\]\n]*)\]\(([^)\n]*)\)/g, (m, label, to, at, all) =>
         /\w$/.test(all.slice(0, at)) && !/[.\/:#]/.test(to) ? mask(m) : label)
       // x**2, 3 * 4, 2*3
-      .replace(/((?<![A-Za-z*])[A-Za-z]|[\d)\]])\*\*(?=\d+(?![\d*]))/g, (_, a) => `${a}\uE000\uE000`)
-      .replace(/(?<=\d)\*(?=\d)|(?<=\d )\*(?= \d)/g, "\uE000")
+      .replace(/((?:^|[^A-Za-z*])[A-Za-z]|[\d)\]])\*\*(?=\d+(?![\d*]))/g, (_, a) => `${a}\uE000\uE000`)
+      .replace(/\d\*(?=\d)|\d \*(?= \d)/g, (m) => m.slice(0, -1) + "\uE000")
       .replace(EMOJI, "")
       .replace(/^[\s\S]*$/, (line) => line.replace(SIGNS, "") ? line : "");
     let text = "";
@@ -301,7 +301,16 @@
   // a block of its own. The $…$ rule is pandoc's (no space just inside either delimiter, no digit
   // right after the closing one), so "costs $5 and $10" is left alone as prices.
   // Groups: 1–2 $$ body/closer, 3–4 \[ \], 5–6 \( \), 7 inline $. An empty closer means still open.
-  const MATH = /\$\$([\s\S]*?)(\$\$|$)|\\\[([\s\S]*?)(\\\]|$)|\\\(([\s\S]*?)(\\\)|$)|(?<![\\$\w])\$(?=[^\s$])([^$\n]*?[^\s$\\])\$(?![\d$])/g;
+  const MATH = /\$\$([\s\S]*?)(\$\$|$)|\\\[([\s\S]*?)(\\\]|$)|\\\(([\s\S]*?)(\\\)|$)|\$(?=[^\s$])([^$\n]*?[^\s$\\])\$(?![\d$])/g;
+  // The character before an inline $ is checked here: a lookbehind is, before Safari 16.4, a syntax error
+  // that takes the whole file with it.
+  function* mathIn(s) {
+    MATH.lastIndex = 0;
+    for (let m; (m = MATH.exec(s));) {
+      if (m[7] != null && /[\\$\w]/.test(s[m.index - 1] ?? "")) MATH.lastIndex = m.index + 1;
+      else yield m;
+    }
+  }
   const GREEK = Object.fromEntries(("alpha α beta β gamma γ delta δ epsilon ε theta θ lambda λ mu μ pi π rho ρ sigma σ tau τ " +
     "phi φ omega ω Gamma Γ Delta Δ Theta Θ Lambda Λ Pi Π Sigma Σ Phi Φ Omega Ω").match(/\S+ \S+/g).map(p => p.split(" ")));
   const SUP = "⁰¹²³⁴⁵⁶⁷⁸⁹", SUB = "₀₁₂₃₄₅₆₇₈₉";
@@ -319,7 +328,7 @@
     let carry = "", last = 0;
     // A dollar or a backslash inside `code` is code (shell, PHP, regex), not maths. Same length, so indexes hold.
     const masked = text.replace(/`[^`\n]*`/g, s => s.replace(/[$\\]/g, "_"));
-    for (const m of masked.matchAll(MATH)) {
+    for (const m of mathIn(masked)) {
       const inline = m[7] ?? (m[5] != null && m[6] ? m[5] : null);
       const symbol = inline != null ? inlineSymbol(inline) : null;
       const before = carry + text.slice(last, m.index);

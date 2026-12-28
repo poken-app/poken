@@ -337,7 +337,7 @@
       content: ""; flex: 1; height: 1px; background: var(--poken-border-solid);
     }
 
-    .persona-grid { display: grid; grid-template-columns: repeat(3,1fr); gap: 0.75rem; }
+    .persona-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(4.5rem, 1fr)); gap: 0.75rem; }   /* wraps with large text, instead of hiding one */
     .persona-card {
       border: 1px solid var(--poken-border-solid); border-radius: 1rem; padding: 1rem 0.5rem 0.875rem;
       text-align: center; cursor: pointer; user-select: none;

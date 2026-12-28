@@ -3245,6 +3245,8 @@ camToggleBtn.addEventListener("click", async () => {
 wbToggleBtn.addEventListener("click", () => {
   whiteboardEnabled = !whiteboardEnabled;
   if (whiteboardEnabled) {
+    // On a phone the side panels leave the board about 80px, with no tool in reach.
+    if (window.innerWidth <= 600) { transcriptCollapsed = coachingCollapsed = true; applyPanelWidths(); }
     if (!whiteboardInited) initWhiteboard();
   } else if (isWbFullscreenActive()) {
     setWbFullscreen(false);

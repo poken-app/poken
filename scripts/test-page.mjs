@@ -713,6 +713,15 @@ const checks = {
     const shown = b.el('questionsList').children.map(e => e.textContent).join(' ');
     assert.match(shown, /Couldn't load/);
   },
+  'on a phone, switching the board on closes the side panels': async () => {
+    const p = await lesson();
+    p.run('window.innerWidth = 360'); await p.el('wbToggleBtn').fire('click');
+    assert.equal(p.run('transcriptCollapsed && coachingCollapsed'), true);
+    p.run('disconnect(true)');
+  },
+  'large text does not push a student choice under the next column': async () => {
+    assert.match(fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8'), /\.persona-grid \{[^}]*auto-fit/);
+  },
   'repeated network drops never end a lesson': async () => {
     const p = await lesson();
     p.type('flaky wifi'); await until('token', () => p.run('!!resumeToken'));
