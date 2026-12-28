@@ -339,12 +339,18 @@ const checks = {
     replies[1]('The cat sat and left.'); await wait(10); replies[0]('The cat sat.'); await wait(10);
     assert.equal(b.run('e.textEl.textContent'), 'The cat sat and left.');
   },
+  'the Learn form can shrink to fit a phone': async () => {
+    assert.match(fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8'), /\.learn-form select \{[^}]*flex: 0 1 auto; min-width: 0/);
+  },
   'lesson text takes its direction from the words in it': async () => {
     const b = browser(); b.load('app.js');
     assert.equal(b.run('addTranscriptEntry("Student", "student").textEl.dir'), 'auto');
     b.run('addCoachingTip("x")');
     assert.equal(b.el('coachingBody').children.at(-1).dir, 'auto');
     assert.match(fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8'), /id="chatInput" dir="auto"/);
+  },
+  'a long word cannot widen the Learn page': async () => {
+    assert.match(fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8'), /#learn-screen \{ overflow-wrap: anywhere; \}/);
   },
   'a narrow window gets narrow side panels and a toolbar that wraps': async () => {
     for (const [innerWidth, left, right] of [[1366, '300px', '260px'], [768, '192px', '192px']]) {
@@ -495,6 +501,17 @@ const checks = {
     p.type('timed'); await until('token', () => p.run('!!resumeToken'));
     await p.el('stopBtn').click();
     assert.equal(p.run('timerInterval'), null);
+    p.run('disconnect(true)');
+  },
+  'a muted teacher is not told to speak': async () => {
+    const p = await lesson();
+    p.run('micProcessor = { disconnect() {} }'); // the stub has no mic of its own
+    await p.el('muteBtn').click();
+    p.type('hi'); await wait(200);
+    p.gem.say({ outputTranscription: { text: 'ok' } }); p.gem.say({ turnComplete: true });
+    await until('muted prompt', () => /^Mic off/.test(p.el('statusText').textContent));
+    await p.el('muteBtn').click();
+    assert.match(p.el('statusText').textContent, /^Your turn/);
     p.run('disconnect(true)');
   },
   'a reflection that failed does not claim mastery': async () => {

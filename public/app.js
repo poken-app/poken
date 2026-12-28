@@ -3122,8 +3122,7 @@ async function connect(opts = {}) {
         }
         audioChunksReceived = 0;
         setOrbState("listening");
-        setStatus(micProcessor || mediaStarting === mediaGeneration ? "Your turn \u2014 speak and pause when done."
-          : "Mic off \u2014 type your answer.", "connected");
+        setStatus(turnStatus(), "connected");
       }
 
       // Emotion
@@ -3183,6 +3182,9 @@ function sendMediaState(state) {
   if (wsOpen()) ws.send(JSON.stringify({ type: "media_state", ...state })); // a handover re-sends it when it ends
 }
 
+const turnStatus = () => !micMuted && (micProcessor || mediaStarting === mediaGeneration)
+  ? "Your turn \u2014 speak and pause when done." : "Mic off \u2014 type your answer.";
+
 muteBtn.addEventListener("click", () => {
   // In a lesson with no mic there is nothing to mute: the button tries to open one.
   const retry = sessionReady && !vadInSpeech && !micProcessor && (wsOpen() || handoverInProgress) && mediaStarting !== mediaGeneration;
@@ -3203,6 +3205,8 @@ muteBtn.addEventListener("click", () => {
   } else {
     setMicActive(!!micStream?.getAudioTracks?.().length);
   }
+  // Only the turn prompt follows the button: "Reconnecting\u2026" and errors stay.
+  if (!retry && /^(Your turn|Mic off)/.test(statusText.textContent)) setStatus(turnStatus(), "connected");
 });
 
 camToggleBtn.addEventListener("click", async () => {

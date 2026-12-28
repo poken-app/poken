@@ -1308,9 +1308,10 @@
       border-radius: 10px; background: #fff; color: var(--poken-text);
     }
     .learn-form input { flex: 1 1 10rem; min-width: 8rem; }
-    .learn-form select { flex: 0 0 auto; max-width: 11rem; }
+    .learn-form select { flex: 0 1 auto; min-width: 0; max-width: 11rem; }
     .learn-form input:focus, .learn-form select:focus { outline: none; border-color: #9CA3AF; }
     #learnGoBtn {
+      white-space: nowrap;   /* the wrapping rule below would stack its letters */
       font-family: inherit; font-size: 0.875rem; font-weight: 500; padding: 0.55rem 1rem; border: none;
       border-radius: 10px; background: var(--poken-accent); color: #fff; cursor: pointer;
     }
@@ -1381,6 +1382,8 @@
     .learn-node.child.collapsed > .learn-suggest { display: none; }
     .learn-node.child.collapsed > .learn-crumb-row > .learn-crumb::before { content: "… "; }
     .learn-crumb b { color: var(--poken-text); font-weight: 600; }
+    #learn-screen { overflow-wrap: anywhere; }   /* a URL or a long word must not widen the page */
+    #learn-screen table { overflow-wrap: normal; }
     .learn-block { font-size: 1rem; line-height: 1.65; color: var(--poken-text); margin: 0 0 0.9rem; }
     .learn-block::selection, .learn-block *::selection { background: rgba(255, 115, 85, 0.3); }
     .learn-block strong { font-weight: 600; }
