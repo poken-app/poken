@@ -18,6 +18,8 @@ import {
   readPdf,
   analyzeImageWithVision,
   formatForContext,
+  cutMark,
+  CUT_MARK,
 } from '../server/materials-vision.js';
 import {
   processVideoMaterial,
@@ -843,7 +845,7 @@ function buildServer(): http.Server {
         }],
       });
       const text = (gen.text || '').trim();
-      return text === '[no text]' ? '' : text;
+      return text === '[no text]' ? '' : text + cutMark(gen);
     } catch {
       return '';
     }
@@ -992,6 +994,9 @@ function buildServer(): http.Server {
         if (chosenModel === FAST_MODEL) throw e;
         result = await generate(FAST_MODEL);
       }
+      // A reply that stopped part-way would replace the teacher's words with the first of them.
+      const stopped = result.candidates?.[0]?.finishReason;
+      if (stopped && stopped !== 'STOP') return c.json({ cleaned: text });
       const cleanedRaw = (result.text?.trim() || text).replace(/^<<<\s*|\s*>>>$/g, '').replace(/\s+/g, ' ').trim();
       // Flash occasionally echoes the whole prompt back for very short inputs; never let that reach a bubble.
       if (cleanupLooksBroken(text, cleanedRaw)) {
@@ -1542,7 +1547,7 @@ function buildServer(): http.Server {
       sendJson({ type: 'material_processing', filename: name });
       try {
         let { content, error } = await takeTurn(buf.length, alive, () => extractMaterialTextWithFallback(name, buf, mimeType, alive));
-        const cut = content.length > 20_000;
+        const cut = content.length > 20_000 || content.includes(CUT_MARK);
         content = shorten(content, 20_000);
         if (content) {
           // A later Gemini session without a resumption handle learns of the file only from here.
@@ -1557,7 +1562,7 @@ function buildServer(): http.Server {
           sendJson({ type: 'session_context', materialsContext });
         }
         sendJson({ type: 'material_processed', filename: name, ...(content
-          ? cut && { reason: `"${name}" is long. Your student only has the first part of it.` }
+          ? cut && { reason: `"${name}" was not read in full. Your student only has the first part of it.` }
           : { failed: true, reason: `Couldn't read "${name}". Your student hasn't seen it.` }) });
         if (content) return `[The teacher has shared a study material: "${name}".]\n\nContent:\n${content}`;
         return `[The teacher has shared a file: "${name}".]${error ? ` (${error})` : ''}`;
@@ -1694,14 +1699,14 @@ function buildServer(): http.Server {
           if (r.status === 'fulfilled' && r.value.content) {
             const { name, content } = r.value;
             fullMaterials += '\n\n---\n[From file: ' + name + ']\n' + shorten(content, MAX_MATERIALS_CHARS);
-            if (content.length > MAX_MATERIALS_CHARS || fullMaterials.length > MAX_MATERIALS_CHARS * 2) cut.push(`"${name}"`);
+            if (content.includes(CUT_MARK) || content.length > MAX_MATERIALS_CHARS || fullMaterials.length > MAX_MATERIALS_CHARS * 2) cut.push(`"${name}"`);
           } else if (r.status === 'fulfilled') {
             notices.push(`Couldn't read "${r.value.name}". Your student hasn't seen it.`);
           }
         }
       }
       fullMaterials = shorten(fullMaterials, MAX_MATERIALS_CHARS * 2);
-      if (cut.length) notices.push(`Too long to read in full: ${cut.join(', ')}. Your student has only the first part, or none of it.`);
+      if (cut.length) notices.push(`Too long to read in full, or reading stopped early: ${cut.join(', ')}. Your student has only the first part, or none of it.`);
       materialsContext = fullMaterials;
       // The client holds this so a handover never re-runs vision analysis.
       sendJson({ type: 'session_context', materialsContext });

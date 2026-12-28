@@ -3,7 +3,7 @@
  * for a transcription, a visual summary and key moments.
  */
 import type { GoogleGenAI } from '@google/genai';
-import { waitForFileActive } from './materials-vision.js';
+import { cutMark, waitForFileActive } from './materials-vision.js';
 
 export interface KeyMoment {
   timestamp: string; // MM:SS
@@ -16,6 +16,7 @@ export interface VideoAnalysisResult {
   keyMoments: KeyMoment[];
   duration?: string;
   filename: string;
+  cut?: string;
 }
 
 const FAST_MODEL = 'gemini-2.5-flash';
@@ -109,7 +110,7 @@ export async function processVideoMaterial(
     if (!raw) throw new Error('no text came back');
     const result = parseVideoResponse(raw, filename);
     console.log(`[Video] Analysis complete: ${result.keyMoments.length} key moments found`);
-    return result;
+    return { ...result, cut: cutMark(gen).trim() };
   } catch (e: any) {
     throw new Error(`Video analysis failed: ${e.message}`);
   }
@@ -123,6 +124,7 @@ export function formatVideoForContext(result: VideoAnalysisResult): string {
   if (result.keyMoments.length) {
     parts.push('### Key Moments\n' + result.keyMoments.map(m => `- **${m.timestamp}** — ${m.description}`).join('\n'));
   }
+  if (result.cut) parts.push(result.cut);
   return parts.join('\n\n');
 }
 

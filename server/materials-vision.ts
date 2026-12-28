@@ -130,8 +130,14 @@ async function analyzePdfWithVision(ai: GoogleGenAI, buf: Buffer, filename: stri
   // Throw, never return an empty result: the callers would add a heading and report the file as read.
   if (!raw) throw new Error('No text came back for that PDF.');
   // Kept whole: picking it apart dropped table rows and any figure labelled a little differently.
-  const cut = gen.candidates?.[0]?.finishReason === 'MAX_TOKENS' ? '\n\n[This file was too long to read in full. The rest of it is missing here.]' : '';
-  return { text: raw + cut, visualElements: [], filename, type: 'pdf' };
+  return { text: raw + cutMark(gen), visualElements: [], filename, type: 'pdf' };
+}
+
+export const CUT_MARK = '[This file was too long to read in full, or reading it stopped early. The rest of it is missing here.]';
+/** Gemini can stop part-way (length, safety, recitation) without an error: what came is not the whole file. */
+export function cutMark(gen: { text?: string; candidates?: { finishReason?: string }[] }): string {
+  const why = gen.candidates?.[0]?.finishReason;
+  return gen.text?.trim() && why && why !== 'STOP' ? '\n\n' + CUT_MARK : '';
 }
 
 /** Full visual understanding of an image, not just OCR. */
@@ -165,7 +171,7 @@ export async function analyzeImageWithVision(
     ['equation', ['equation', 'formula']],
     ['photo', ['photo']],
   ], 'figure');
-  return { text: raw, visualElements: [{ label: filename, type, description: raw.slice(0, 500) }], filename, type: 'image' };
+  return { text: raw + cutMark(gen), visualElements: [{ label: filename, type, description: raw.slice(0, 500) }], filename, type: 'image' };
 }
 
 /** A VisionAnalysisResult as a markdown block for a Gemini system instruction. */

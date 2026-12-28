@@ -18,6 +18,7 @@ async function until(what: string, ok: () => unknown, ms = 5_000) {
 
 // ── Fake Gemini ──────────────────────────────────────────────────────────────
 let fileReply = 'fine';
+let httpReply: (() => string | null) | undefined; // a whole Gemini reply; null = quota full
 let opened = 0, closed = 0, refuseLive = false, streamed = 0;
 const live: { socket: WebSocket; got: any[] }[] = [];
 const prompts: string[] = [];
@@ -38,6 +39,7 @@ const gemini = http.createServer((req, res) => {
       return void res.on('close', () => clearInterval(t));
     }
     res.setHeader('content-type', 'application/json');
+    if (httpReply) { const r = httpReply(); if (r === null) res.statusCode = 429; return void res.end(r ?? '{"error":{"code":429,"message":"quota"}}'); }
     res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: fileReply }] } }] }));
   });
 });
@@ -365,6 +367,28 @@ const checks: [string, () => Promise<void>][] = [
     gem.socket.send(JSON.stringify({ serverContent: { inputTranscription: { text: 'LATEWORDS' } } }));
     await until('a token with them', () => JSON.stringify(c.of('session_state').at(-1) ?? '').includes('LATEWORDS'));
     c.ws.terminate();
+  }],
+  ['a reply that stops part-way is not passed off as the whole file or the whole sentence', async () => {
+    const was = fileReply, part = () => JSON.stringify({ candidates: [{ content: { parts: [{ text: 'the first half' }] }, finishReason: 'RECITATION' }] });
+    httpReply = part;
+    const to = (path: string, body: any, type: string) => fetch(H + path, { method: 'POST', body, headers: { origin: OK, 'x-forwarded-for': freshIp(), 'content-type': type, 'x-file-name': 'a.png', connection: 'close' } });
+    const file: any = await (await to('/api/learn/material', new Uint8Array([1, 2, 3]), 'image/png')).json();
+    assert.equal(file.truncated, true);
+    assert.match(file.text, /the first half[^]*missing here/);
+    const { c } = await lesson();
+    share(c, 'photo.png', Buffer.from('pixels'), 'image/png');
+    await until('the notice', () => c.of('material_processed').length);
+    assert.match(c.of('material_processed')[0].reason, /photo\.png.*first part/);
+    c.ws.terminate();
+    httpReply = () => part().replace('the first half', ''); // stopped before the first word: nothing was read
+    assert.equal((await to('/api/learn/material', new Uint8Array([1, 2, 3]), 'image/png')).status, 422);
+    httpReply = part;
+    const tidied: any = await (await to('/api/cleanup-transcript', JSON.stringify({ text: 'the first half and the second', topic: 'x' }), 'application/json')).json();
+    assert.equal(tidied.cleaned, 'the first half and the second');
+    httpReply = () => null;
+    const busy = await to('/api/learn/material', new Uint8Array([1, 2, 3]), 'image/png');
+    assert.equal(busy.status, 503);
+    httpReply = undefined; fileReply = was;
   }],
   ['the teacher is told when notes or a file are too long to read in full', async () => {
     const piece = (name: string) => ({ type: 'material_file', name, mimeType: 'text/plain', base64: Buffer.from('x'.repeat(40_000)).toString('base64') });

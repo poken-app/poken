@@ -15,7 +15,7 @@ import { Modality, Type } from '@google/genai';
 import type { GoogleGenAI } from '@google/genai';
 import { takeTurn } from './guard.js';
 import { extractFromBuffer } from './materials-extract.js';
-import { readPdf, analyzeImageWithVision, formatForContext } from './materials-vision.js';
+import { readPdf, analyzeImageWithVision, formatForContext, CUT_MARK } from './materials-vision.js';
 
 const LEARN_MODEL = 'gemini-2.5-flash';
 // Nano Banana 2. On the same Calvin-cycle prompt, 2.5-flash-image garbled labels ("ATP = + H+")
@@ -335,9 +335,11 @@ Style: clean flat-vector textbook illustration on a white background, simple sha
       const trimmed = text.slice(0, MAX_MATERIAL_CHARS);
       if (!trimmed) return c.json({ error: 'Nothing readable in that file' }, 422);
       console.log(`[Poken][Learn] material (${mimeType.slice(0, 40)}, ${(buf.length / 1024).toFixed(0)}KB) -> ${trimmed.length} chars in ${Date.now() - started}ms`);
-      return c.json({ name, chars: trimmed.length, truncated: text.length > MAX_MATERIAL_CHARS, text: trimmed });
+      return c.json({ name, chars: trimmed.length, truncated: text.length > MAX_MATERIAL_CHARS || text.includes(CUT_MARK), text: trimmed });
     } catch (e: any) {
       console.error('[Poken][Learn] material failed:', e?.message);
+      // A full quota or a fault at Gemini is not the file's fault.
+      if (e?.status === 429 || e?.status >= 500) return c.json({ error: 'Too busy to read that just now. Try again in a minute.' }, 503);
       return c.json({ error: 'Could not read that file' }, 422);
     }
   });
