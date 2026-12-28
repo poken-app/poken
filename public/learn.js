@@ -193,9 +193,14 @@
     // a position map rather than re-parsing.
     const keep = [];
     let cursor = 0;
-    for (const c of text.matchAll(/\s?\[\d+(?:\s*,\s*\d+)*\]/g)) {
-      // [0, 1] is an interval and x[1] an index; a source is never numbered 0.
-      if ((c.index && /[\[,]\s*0\s*[,\]]/.test(c[0])) || (c[0][0] === "[" && /(^|[\s(=+*\/,;-])[a-z]$/.test(text.slice(0, c.index)))) continue;
+    const whole = text.trim();
+    for (const c of text.matchAll(/\s?\[\d+(?:\s*,\s*\d+)*\](?:\s?\[\d+(?:\s*,\s*\d+)*\])*/g)) {
+      // nums[2] is an index, [1, 5] an interval and [3, 1, 2] a list, and losing one makes the sentence wrong;
+      // a citation left in is only untidy. So a marker goes when it is all there is or follows a full stop, and
+      // otherwise only a single number that is not joined to a word. A source is never numbered 0.
+      const before = text[c.index - 1] || "", afterStop = /[.!?。！？]/.test(before);
+      const joined = c[0][0] === "[" && /[\w)\]}'"]/.test(before);
+      if (c[0].trim() !== whole && (/[\[,]\s*0\s*[,\]]/.test(c[0]) || joined || (!afterStop && c[0].includes(",")))) continue;
       keep.push([cursor, c.index]); cursor = c.index + c[0].length;
     }
     keep.push([cursor, text.length]);
