@@ -653,6 +653,17 @@ const checks = {
       assert.deepEqual(tried, next === 'someone else' ? ['u'] : ['u', 'u'], next);
     }
   },
+  'open questions are saved even when the sign-in could not be read at first': async () => {
+    const b = browser(), c = b.ctx, saved = []; let auth, down = true;
+    const query = { select: () => query, order: () => query, limit: () => query, is: () => query, upsert: async rows => { saved.push(...rows.map(r => r.question)); return {}; }, then: ok => ok({ data: [] }) };
+    c.crypto = { randomUUID: () => 'q1' };
+    c.pokenAuth = { client: async () => ({ auth: { getSession: async () => (down ? { error: new Error('offline') } : { data: { session: { user: { id: 'u' } } } }) }, from: () => query }), onAuthReset() {}, onAuthChange: cb => { auth = cb; } };
+    c.setTimeout = (f, ms) => setTimeout(f, ms === 5_000 ? 30 : ms);
+    b.load('learn-store.js'); b.load('open-questions.js'); auth({ id: 'u' });
+    await c.pokenSaveOpenQuestions({ title: 'Cells' }, { openQuestions: [{ question: 'Why?', reason: 'wrong' }] });
+    down = false; await wait(80);
+    assert.deepEqual(saved, ['Why?']);
+  },
   'open questions that failed to load are not reported as none': async () => {
     const b = browser(), c = b.ctx; let auth;
     const query = { select: () => query, order: () => query, limit: () => query, is: () => query, then: (ok, no) => Promise.resolve({ error: new Error('offline') }).then(ok, no) };
