@@ -315,12 +315,14 @@ const checks = {
     assert.deepEqual([b.el('learnTopic').value, b.el('learnLanguage').value], ['Cells', 'French']);
    }
   },
-  'Learn: a picture still being drawn is given up with its tree': async () => {
+  'Learn: a picture still being drawn is given up with its tree, or after two minutes': async () => {
+   for (const byTime of [false, true]) {
     const b = browser(), c = b.ctx, made = []; let signal;
     const make = c.document.createElement; c.document.createElement = t => { const e = make(t); made.push(e); return e; };
     c.pokenStore = { onAuthChange: cb => { c.auth = cb; }, listTopics: async () => [], createTopic: async t => t.id, saveNode: async () => true };
     c.fetch = async (url, o) => url.includes('visual') ? new Promise((_, no) => { signal = o.signal; o.signal.addEventListener('abort', () => no(o.signal.reason)); })
       : new Response('data: {"text":"Cells are small."}\n\ndata: {"done":true}\n\n');
+    if (byTime) c.setTimeout = (f, ms) => setTimeout(f, ms === 120_000 ? 40 : ms);
     b.load('learn.js'); c.auth({ id: 'u' });
     b.el('learnTopic').value = 'Cells'; await b.el('learnForm').fire('submit'); await wait(30);
     const root = made.find(e => e.dataset.nodeId && e.dataset.mastery);
@@ -329,8 +331,10 @@ const checks = {
     c.document.getSelection = () => ({ rangeCount: 1, removeAllRanges() {}, getRangeAt: () => ({ startContainer: block, endContainer: block, intersectsNode: () => true, getBoundingClientRect: () => ({ left: 0, top: 0, width: 1 }) }) });
     b.el('learn-screen').style.display = 'block'; await c.document.fire('selectionchange', {});
     b.el('learnVisualBtn').click(); await wait(10);
-    c.auth(null); await wait(10);
-    assert.equal(signal.aborted, true);
+    if (!byTime) c.auth(null);
+    await wait(byTime ? 100 : 10);
+    assert.equal(signal.aborted, true, byTime ? 'it was never given up on' : 'it went on without its tree');
+   }
   },
   'a microphone question left unanswered is not called "speak"': async () => {
     const p = await lesson(p => { p.ctx.navigator.mediaDevices.getUserMedia = () => new Promise(() => {}); });
@@ -532,8 +536,9 @@ const checks = {
     await until('new socket', () => p.sockets[1]?.readyState === 1); p.sockets[1].terminate();
     await until('giving up', () => p.run('ws === null'));
     assert.equal(p.run('window.pokenSeedQuestion'), null); // not carried into some other lesson
-    p.run('clearTimeout(setupTimer)');
+    p.run('clearTimeout(setupTimer); sessionScreen.style.display = "none"; var started = 0; window.pokenLessonStarts = () => started++');
     await p.el('resumeSessionBtn').click();
+    assert.equal(p.run('started'), 1); // as after a reload, where nothing else says whose questions these are
     assert.equal(p.run('window.pokenSeedQuestion?.id'), 'q1');
     assert.equal(p.run('materialsEl.value'), '');
     await until('the lesson back', () => p.run('sessionReady && !handoverInProgress')); // or the next test gets this session
@@ -810,6 +815,11 @@ const checks = {
       p.sockets[0].terminate();
       await until('the lesson back', () => p.sockets[1]?.got.some(m => m.type === 'session_ready'));
       assert.equal(/missed what you just said/.test(p.el('sessionToast').textContent), unheard);
+      if (!spoke && unheard) {   // said once: the next drop has no new line to report
+        p.run('hideSessionToast()'); p.el('sessionToast').textContent = ''; await wait(50); p.sockets[1].terminate();
+        await until('the lesson back again', () => p.sockets[2]?.got.some(m => m.type === 'session_ready'));
+        assert.doesNotMatch(p.el('sessionToast').textContent, /missed what you just said/);
+      }
       p.run('disconnect(true)');
     }
   },
@@ -820,7 +830,18 @@ const checks = {
     p.sockets[0].terminate();
     await until('the lesson back', () => p.sockets[1]?.got.some(m => m.type === 'session_ready'));
     assert.doesNotMatch(p.el('sessionToast').textContent, /missed what you just said/);
+    p.run('typedUnanswered = Date.now(); disconnect(true); connect()');
+    assert.equal(p.run('typedUnanswered'), 0); // the next lesson does not owe the last one's line
+    await until('the next lesson', () => p.run('sessionReady'));
     p.run('disconnect(true)');
+  },
+  'a lesson stored by a guest belongs to whoever then signs in, and to nobody else': async () => {
+    let auth;
+    const b = browser({ pokenAuth: { onAuthChange: cb => { auth = cb; } }, addEventListener: (t, f) => { if (t === 'DOMContentLoaded') f(); } });
+    b.load('app.js');
+    auth(null); b.run('resumeToken = { v: 1 }; storeSessionForResume()');
+    auth({ id: 'a' });
+    assert.equal(JSON.parse(b.run('sessionStorage.getItem(STORED_SESSION_KEY)')).owner, 'a');
   },
   'a file the student had not read when the connection dropped is reported': async () => {
     const p = await lesson();
