@@ -1134,11 +1134,15 @@ function buildServer(): http.Server {
     let session: LiveSession | null = null;
     const sessionOpenedAt = new Map<string, number>();
     let studentTranscriptBuf = '';
+    let sent = 0, arrived = 0; // characters: each ping carries `sent`, and its pong brings it back
 
     function sendJson(data: object) {
       try {
         if (socket.bufferedAmount > MAX_UNSENT_BYTES) return socket.terminate();
-        if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(data));
+        if (socket.readyState !== WebSocket.OPEN) return;
+        const text = JSON.stringify(data);
+        sent += text.length;
+        socket.send(text);
       } catch (e) {
         console.error('[Poken] sendJson failed (socket may be closing):', e);
       }
@@ -1180,10 +1184,19 @@ function buildServer(): http.Server {
       sendToSession({ audio: { data: base64, mimeType: 'audio/pcm;rate=16000' } });
     }
 
-    // Keep the connection alive through HTTP/1.1 proxies that drop idle sockets.
-    const pingTimer = setInterval(() => {
-      try { if (socket.readyState === WebSocket.OPEN) socket.ping(); } catch (_) {}
-    }, 25_000);
+    // Keep the connection alive through HTTP/1.1 proxies that drop idle sockets, and end one whose other side
+    // has vanished: it would keep its place and its Gemini session. Any bytes count, so a 1 MB message still
+    // arriving over a slow link (its pong queued behind it) is a sign of life.
+    // So is a long answer that a slow link (16 KB/s, 400,000 characters between pings) may still be receiving.
+    let heard = true, quiet = 0;
+    request.socket.on('data', () => { heard = true; });
+    socket.on('pong', d => { arrived = Math.max(arrived, Number(d) || 0); });
+    const pingTimer = setInterval(() => setImmediate(() => { // setImmediate: a pong already waiting is read first
+      if (heard) quiet = 0;
+      else if (++quiet > (sent - arrived) / 400_000) return socket.terminate();
+      heard = false;
+      try { if (socket.readyState === WebSocket.OPEN) socket.ping(String(sent)); } catch (_) {}
+    }), 25_000);
 
     // ── Handover ───────────────────────────────────────────────────────────
     function buildDigest(): string {

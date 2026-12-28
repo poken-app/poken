@@ -371,6 +371,8 @@ future model swap goes quiet:
   100 to 146 MB; it stops at 250 MB and the file goes to Gemini vision instead.
 - `server/office-math.ts` writes Word and PowerPoint equations as text and answers `[equation]` for anything it is not
   sure of, because a wrong formula gets taught. Test changes with a file saved by real Word, not only made-up XML.
+- A socket whose other side has vanished is ended after two silent pings (about 50 s). A muted student on a slow link is
+  silent too while a long answer arrives, so each ping carries how much was sent and the pong confirms it.
 - Files fail quietly: the student gets most of the text, and nobody hears about the rest. So a cut file, a PDF page
   without text and a link that can't be opened are each named on screen or in the text the student gets.
 - `officeText` checks its text limit first in the loop. At the bottom, a `continue` for table cells skipped it, and a

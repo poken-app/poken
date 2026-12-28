@@ -384,6 +384,26 @@ const checks: [string, () => Promise<void>][] = [
     assert.ok(kept.length <= 60_000);
     c.ws.terminate();
   }],
+  ['a connection that went silent gives up its place and its Gemini session', async () => {
+    const real = globalThis.setInterval;
+    // The server pings every 25 s; only those timers are shortened.
+    globalThis.setInterval = ((f: () => void, ms: number) => real(f, ms === 25_000 ? 150 : ms)) as typeof setInterval;
+    try {
+      const gone = (await lesson()).c, quiet = (await lesson()).c, slow = (await lesson()).c, idle = (await lesson()).c;
+      const was = closed;
+      (gone.ws as any)._socket.pause(); // reads nothing and says nothing: no pong, no close
+      for (const c of [quiet, slow]) (c.ws as any).pong = () => {}; // alive, but its pongs never arrive
+      const talk = real(() => quiet.send({ type: 'media_state' }), 50);
+      // A message still arriving: the header of a 1,000-byte text frame, then a byte at a time.
+      (slow.ws as any)._socket.write(Buffer.from([0x81, 0xfe, 0x03, 0xe8, 0, 0, 0, 0]));
+      const drip = real(() => (slow.ws as any)._socket.write('a'), 50);
+      await wait(700);
+      clearInterval(talk); clearInterval(drip);
+      assert.equal(closed - was, 1, 'only the silent one lost its Gemini session');
+      assert.deepEqual([quiet, slow, idle].map(c => c.code), [undefined, undefined, undefined]);
+      for (const c of [gone, quiet, slow, idle]) c.ws.terminate();
+    } finally { globalThis.setInterval = real; }
+  }],
   ['oversized audio is ignored; normal messages pass', async () => {
     const { c, gem } = await lesson();
     c.ws.send(Buffer.alloc(0.9 * MB));
