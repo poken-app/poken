@@ -1203,6 +1203,8 @@
     show();
     topicEl.value = t;
     if (hasUnsavedWork()) { topicEl.focus(); return; }
+    const lesson = document.getElementById("sessionLanguage")?.value;   // not the language of a tree left open
+    if (lesson) langEl.value = lesson;
     form.requestSubmit();
   };
 

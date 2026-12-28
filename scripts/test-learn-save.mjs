@@ -289,6 +289,14 @@ const checks = {
     await back.learn('Mitosis');
     assert.equal(back.bodies.at(-1).material, 'SLIDES');
   },
+  'a concept from a lesson is explained in the lesson language, not that of a tree left open': async () => {
+    const { p } = await signedIn(); await p.learn('Volcanoes'); await wait();
+    p.el('sessionLanguage').value = 'French';
+    p.ctx.disconnect = () => {};
+    p.el('learnForm').requestSubmit = () => p.el('learnForm').fire('submit');
+    p.ctx.pokenLearnRevisit('Les marees', null); await wait();
+    assert.equal(p.bodies.at(-1).language, 'French');
+  },
   'work that will not save is not dropped without asking': async () => {
     for (const leave of [p => p.learn('Other'), p => p.el('learnTopicsBtn').click(), p => p.ctx.pokenLearnFromQuestion({ topicId: 'saved', question: 'why?' })]) {
       const { d, p } = await signedIn(); d.t.learn_topics.push({ id: 'saved', user_id: 'A', title: 'Old', language: 'English' });
