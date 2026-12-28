@@ -615,6 +615,18 @@ const checks = {
     await b.el('learnForm').fire('submit'); await wait(20);
     assert.equal(explains, 2, 'Learn still works afterwards');
   },
+  'open questions are saved again after a failure, and only for the same person': async () => {
+    for (const next of ['u', 'someone else']) {
+      const b = browser(), c = b.ctx, tried = []; let reset, down = true, id = 'u';
+      const from = () => ({ upsert: async rows => { tried.push(...rows.map(r => r.user_id)); return { error: down ? new Error('offline') : null }; } });
+      c.pokenAuth = { client: async () => ({ auth: { getSession: async () => ({ data: { session: { user: { id } } } }) }, from }), onAuthReset: cb => { reset = cb; }, onAuthChange() {} };
+      c.setTimeout = (f, ms) => setTimeout(f, ms === 5_000 ? 30 : ms);
+      b.load('learn-store.js');
+      assert.equal(await c.pokenStore.saveOpenQuestions({ title: 'Cells' }, [{ id: 'q', question: 'Why?', reason: 'wrong' }]), 0);
+      down = false; id = next; reset(); await wait(80);
+      assert.deepEqual(tried, next === 'u' ? ['u', 'u'] : ['u']);
+    }
+  },
   'open questions that failed to load are not reported as none': async () => {
     const b = browser(), c = b.ctx; let auth;
     const query = { select: () => query, order: () => query, limit: () => query, is: () => query, then: (ok, no) => Promise.resolve({ error: new Error('offline') }).then(ok, no) };

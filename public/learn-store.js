@@ -307,10 +307,11 @@
     }
   }
 
-  async function saveOpenQuestions(topic, questions) {
+  async function saveOpenQuestions(topic, questions, retries = [5_000, 60_000], onlyFor = null) {
+    let ctx;
     try {
-      const ctx = await authed();
-      if (!ctx) return 0;
+      ctx = await authed();
+      if (!ctx || (onlyFor && ctx.userId !== onlyFor)) return 0;
       const rows = (Array.isArray(questions) ? questions : [])
         .map(q => toOpenQuestionRow(q, topic || {}, ctx.userId))
         .filter(Boolean);
@@ -323,6 +324,9 @@
       return rows.length;
     } catch (err) {
       warn("saveOpenQuestions failed", err);
+      // Nothing else holds them once the reflection is up. Same ids, so none is saved twice, and never
+      // into the account of someone who signed in meanwhile.
+      if (ctx && retries.length) setTimeout(() => saveOpenQuestions(topic, questions, retries.slice(1), ctx.userId), retries[0]);
       return 0;
     }
   }
