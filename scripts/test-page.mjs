@@ -919,6 +919,15 @@ const checks = {
     assert.equal(p.run('sessionToast.textContent'), 'Could not start.');
     p.run('clearTimeout(setupTimer); clearInterval(proTipInterval)');
   },
+  'tablet: the board gets the width when upright, and a lesson is never covered by the desktop-only screen': async () => {
+    const p = page(port);
+    p.ctx.innerWidth = 820; p.ctx.window.innerWidth = 820;
+    await p.el('wbToggleBtn').click();
+    assert.deepEqual(p.run('[transcriptCollapsed, coachingCollapsed]').join(), 'true,true');
+    const css = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+    const gate = css.slice(css.indexOf('@media (pointer: coarse) and (max-width: 37.5rem)')).split('#mobile-block .pk-blob')[0];
+    assert.equal(gate.match(/body:not\(:has\(> #session-screen/g)?.length, 2);
+  },
 };
 
 let failed = 0;

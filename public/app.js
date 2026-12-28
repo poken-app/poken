@@ -3273,7 +3273,7 @@ wbToggleBtn.addEventListener("click", () => {
   whiteboardEnabled = !whiteboardEnabled;
   if (whiteboardEnabled) {
     // In a narrow window the side panels leave the board about 80px, with no tool in reach.
-    if (window.innerWidth <= 600) {
+    if (window.innerWidth <= 900) {   // portrait tablets too
       panelsBeforeBoard = [transcriptCollapsed, coachingCollapsed];
       transcriptCollapsed = coachingCollapsed = true; applyPanelWidths();
     }
