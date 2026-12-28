@@ -106,6 +106,7 @@ function page(d, { explain } = {}) {
   vm.createContext(ctx);
   const load = f => vm.runInContext(fs.readFileSync(new URL('../public/' + f, import.meta.url), 'utf8'), ctx, { filename: f });
   load('learn-store.js'); load('learn.js');
+  doc.getElementById('learn-screen').style.display = 'block';   // the learner is on Learn
   const el = id => doc.getElementById(id);
   const learn = async (topic) => { el('learnTopic').value = topic; el('learnLanguage').value = 'English'; await el('learnForm').fire('submit'); await wait(); };
   const followup = async q => { el('learnFollowupInput').value = q; await el('learnFollowup').fire('submit'); await wait(); };
@@ -192,6 +193,40 @@ const checks = {
     const open = p.el('learnTopics').children.at(-1).children[0]; d.net.fail = () => true;
     await open.click(); await wait();
     assert.match(open.children[1].textContent, /Couldn't open/);
+  },
+  'work that will not save is not dropped without asking': async () => {
+    for (const leave of [p => p.learn('Other'), p => p.el('learnTopicsBtn').click(), p => p.ctx.pokenLearnFromQuestion({ topicId: 'saved', question: 'why?' })]) {
+      const { d, p } = await signedIn(); d.t.learn_topics.push({ id: 'saved', user_id: 'A', title: 'Old', language: 'English' });
+      d.net.fail = (t, o) => o === 'insert';
+      let asked = 0, answer = false; p.ctx.pokenConfirm = async () => (asked++, answer);
+      await p.learn('Vaccines'); await leave(p); await wait();
+      assert.deepEqual([asked, p.ctx.pokenLearnIndex('Vaccines').length], [1, 1]);
+      answer = true; await leave(p); await wait();
+      assert.equal(p.ctx.pokenLearnIndex('Vaccines').length, 0);
+    }
+  },
+  'once the save works again, moving on asks nothing': async () => {
+    const { d, p } = await signedIn(); once(d, 'learn_topics', 'insert');
+    let asked = 0; p.ctx.pokenConfirm = async () => (asked++, false);
+    await p.learn('Vaccines'); await p.learn('Other'); await wait();
+    assert.deepEqual([asked, d.t.learn_topics.map(t => t.title)], [0, ['Vaccines', 'Other']]);
+  },
+  'a save that hangs does not swallow the click, and nothing happens once the learner has gone': async () => {
+    const { d, p } = await signedIn(); d.net.delay = (t, o) => (o === 'insert' ? 60_000 : 0);
+    let asked = 0; p.ctx.pokenConfirm = async () => (asked++, false);
+    await p.learn('Vaccines'); await p.learn('Other'); await p.learn('Third'); await wait(3300);
+    assert.equal(asked, 1);
+    await p.learn('Other'); p.el('learn-screen').style.display = 'none'; await wait(3300);
+    assert.deepEqual([asked, p.ctx.pokenLearnIndex('Vaccines').length], [1, 1]);
+  },
+  'staying, asked from an open question, is asked once': async () => {
+    const { d, p } = await signedIn();
+    d.t.learn_topics.push({ id: 'saved', user_id: 'A', title: 'Old', language: 'English' });
+    d.t.learn_nodes.push({ id: 'n', user_id: 'A', topic_id: 'saved', body: 'Chlorophyll leaves absorb light.' });
+    d.net.fail = (t, o) => o === 'insert';
+    let asked = 0; p.ctx.pokenConfirm = async () => (asked++, false);
+    await p.learn('Vaccines'); await p.ctx.pokenLearnFromQuestion({ topicId: 'saved', question: 'Why do chlorophyll leaves absorb light?' }); await wait();
+    assert.equal(asked, 1);
   },
 };
 

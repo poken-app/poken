@@ -460,6 +460,22 @@
     for (const node of [...nodes]) if (!node.saved && !node.streaming) await persist(node);
   }
 
+  // Signed in, leaving a tree loses whatever never saved: try once more, then ask.
+  const atRisk = () => !!user && !streamingCount && hasUnsavedWork();
+  let dropQuestion = null;   // one at a time: whatever else is clicked meanwhile gets the same answer
+  function mayDrop() {
+    return (dropQuestion ||= (async () => {
+      // A request that never answers must not leave the click doing nothing.
+      await Promise.race([saveAll(), new Promise(r => setTimeout(r, 3000))]);
+      if (screen.style.display !== "block") return false;   // they have gone elsewhere meanwhile
+      return !hasUnsavedWork() || ask({
+        title: "Leave without saving?",
+        body: "This topic couldn't be saved. Check your connection. If you leave now, the unsaved part is lost.",
+        confirmLabel: "Leave anyway",
+      });
+    })().finally(() => { dropQuestion = null; }));
+  }
+
   async function persist(node) {
     const s = store();
     if (!s || !user || !byId(node.id) || !worthSaving(node)) return;
@@ -1136,7 +1152,7 @@
     let ownTopicOpen = false;
     if (tid) {
       // Already open? Don't reload and lose scroll position or unsaved branches.
-      if (tid !== topicId) await openTopic(tid);
+      if (tid !== topicId && await openTopic(tid) === "stayed") return true;
       ownTopicOpen = tid === topicId;
       if (ownTopicOpen) {
         const hit = bestBlockFor(null, q);
@@ -1200,7 +1216,7 @@
       }
     }
     if (!best || bestScore < 10 || !best.topicId) return false;   // a weak match is worse than none
-    if (best.topicId !== topicId) await openTopic(best.topicId);
+    if (best.topicId !== topicId && await openTopic(best.topicId) === "stayed") return true;
     if (best.topicId !== topicId) return false;                   // the topic was deleted meanwhile
     const target = bestBlockFor(byId(best.id) || null, question);
     if (target) highlight(target);                                // else: right topic open, no one paragraph stood out
@@ -1346,6 +1362,9 @@
     // An explanation started, or another topic was picked, while this one loaded.
     if (streamingCount || asked !== topicAsked) return;
     if (!data) return false;   // it could not be loaded
+    // Ask only now that there is something to put in its place.
+    if (atRisk() && !(await mayDrop())) return "stayed";
+    if (streamingCount || asked !== topicAsked) return;
     rebuild(data.topic.title, data.topic.language, data.nodes, { saved: true });
     topicId = id;
     topicReady = Promise.resolve(id);
@@ -1463,12 +1482,16 @@
     e.preventDefault();
     const t = topicEl.value.trim().slice(0, 200);   // the database's limit; a filename or concept can be longer
     if (!t || streamingCount) return;
+    if (atRisk()) mayDrop().then(ok => { if (ok && !streamingCount) startTopic(t); });
+    else startTopic(t);
+  });
+  function startTopic(t) {
     topic = t;
     reset();
     topicsEl.replaceChildren();
     hintEl.style.display = "";
     explain(createNode(null, "", 0), { topic, language: langEl.value });
-  });
+  }
 
   function show() {
     landing.style.display = "none";
@@ -1494,6 +1517,10 @@
   // Leave the current tree (it's saved) and pick another.
   function toTopicsList() {
     if (streamingCount) return;
+    if (atRisk()) mayDrop().then(ok => { if (ok && !streamingCount) clearToList(); });
+    else clearToList();
+  }
+  function clearToList() {
     reset();
     topic = "";
     topicEl.value = "";
