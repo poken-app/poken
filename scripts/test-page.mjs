@@ -770,6 +770,22 @@ const checks = {
     held[1](rows); await wait(5);
     assert.equal(items().length, 1);
   },
+  'closing the file viewer or a question by keyboard leaves the focus somewhere': async () => {
+    const b = browser(), c = b.ctx;
+    let focused = '';
+    b.load('app.js');
+    b.el('docViewer').contains = () => true; b.el('viewMaterialBtn').focus = () => { focused = 'materials'; };
+    b.run('closeDocViewer()'); assert.equal(focused, 'materials');
+    c.pokenAuth = { onAuthChange: cb => { c.auth = cb; } };
+    c.pokenStore = { listOpenQuestions: async () => [{ id: 'q1', topicTitle: 'Cells', question: 'only?' }], closeOpenQuestion: async () => true };
+    b.load('open-questions.js'); c.auth({ id: 'u' });
+    b.el('openQuestionsLink').fire('click'); await wait(5);
+    const x = b.el('questionsList').children[0].children[1].children[1].children[2];
+    let was = true;
+    b.el('questionsList').querySelectorAll = () => (was ? (was = false, [x]) : []);
+    c.document.activeElement = x; b.el('questionsBackBtn').focus = () => { focused = 'back'; };
+    await x.click(); assert.equal(focused, 'back');
+  },
   'setup tips keep rotating after a lesson': async () => {
     const b = browser(); b.load('app.js'); b.el('ambientCanvas').parentElement = b.el('p');
     b.run('showSetup()');

@@ -1671,6 +1671,7 @@ window.addEventListener("resize", keepDocViewerOnScreen);
 
 function closeDocViewer() {
   if (!docViewer) return;
+  if (docViewer.contains(document.activeElement)) viewMaterialBtn?.focus();   // or the keyboard is left nowhere
   docViewer.hidden = true;
   docViewerBody.innerHTML = "";
 }

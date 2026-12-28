@@ -136,8 +136,10 @@
   async function closeIt(q) {
     const s = store();
     dismissed.add(q.id);
+    const at = [...listEl.querySelectorAll(".q-x")].indexOf(document.activeElement);
     rows = rows.filter(r => r.id !== q.id);   // at once, before the network answers
     render();
+    if (at >= 0) { const left = listEl.querySelectorAll(".q-x"); (left[at] || left[at - 1] || backBtn)?.focus(); }   // the keyboard stays put
     if (s && !(await s.closeOpenQuestion(q.id))) { dismissed.delete(q.id); load(); }   // it is still open: show it again
   }
 
