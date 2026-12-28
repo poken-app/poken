@@ -290,7 +290,7 @@ const checks = {
     p.run('disconnect(true); done()'); await shared;
     assert.equal(p.run('sessionDocs.length'), 0);
   },
-  'a handover waits for the sentence to end': async () => {
+  'a handover waits for the sentence to end, and for its answer': async () => {
     const p = await lesson();
     p.type('pausetest');
     p.run('beginTeacherTurn(); wsSend(new Int16Array(2048).buffer)');
@@ -298,8 +298,11 @@ const checks = {
     assert.equal(got(p, 'session_handover').length, 0); // still talking
     p.gem.say({ inputTranscription: { text: 'LASTSENTENCE' } });
     p.run('endTeacherTurn()');
+    p.gem.say({ outputTranscription: { text: 'LAST' } }); await wait(1_500);
+    assert.equal(got(p, 'session_handover').length, 0); // still answering
+    p.gem.say({ outputTranscription: { text: 'ANSWER' } }); p.gem.say({ turnComplete: true });
     await until('handover', () => got(p, 'session_handover').length);
-    assert.match(JSON.stringify(got(p, 'session_handover')[0].resumeToken.logTail), /LASTSENTENCE/);
+    assert.match(JSON.stringify(got(p, 'session_handover')[0].resumeToken.logTail), /LASTSENTENCE.*LASTANSWER/);
     p.run('disconnect(true)');
   },
   'the last piece of a sentence is sent before its end': async () => {
@@ -1183,6 +1186,18 @@ const checks = {
     assert.deepEqual(body.children.slice(0, 3).map(e => e.children[0].textContent), ['You (typed)', 'You (typed)', 'You (typed, not sent)']);
     p.run('disconnect(true)');
     assert.equal(fs.readFileSync(new URL('../api/server.ts', import.meta.url), 'utf8').match(/was not sent\.[^\n]*refused: clip\((parsed|msg)\.text/g).length, 2);
+  },
+  async 'pieces of a sentence that trail after the next speaker starts stay on one line'() {
+    const p = await lesson();
+    const hear = text => p.gem.say({ inputTranscription: { text } });
+    const answer = text => p.gem.say({ outputTranscription: { text } });
+    const lines = who => p.el('transcriptBody').children.filter(e => e.children[0].textContent === who).map(e => e.children[1].textContent);
+    p.run('ws.send(new Uint8Array(640))'); await wait(100);
+    hear('What is'); await wait(150); answer(' Well'); await wait(400); hear(' pho'); await wait(400); hear('tosynthesis'); await wait(100);
+    assert.deepEqual(lines('You'), ['What is photosynthesis'], JSON.stringify([got(p, 'teacher_transcript'), p.el('transcriptBody').children.map(e => e.children.map(c => c.textContent))]));
+    await wait(700); hear(' And'); await wait(400); answer(' chloro'); await wait(400); answer('phyll'); await wait(100);
+    assert.match(lines('Student')[0], /chlorophyll/);
+    p.run('disconnect()');
   },
 };
 

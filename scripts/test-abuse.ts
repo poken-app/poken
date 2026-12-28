@@ -440,6 +440,59 @@ const checks: [string, () => Promise<void>][] = [
     await until('the new session', () => live[n]?.got.length);
     c.ws.terminate();
   }],
+  ['a goAway before the words have settled still lets the student answer', async () => {
+    const { c, gem } = await lesson(), n = live.length;
+    await until('the greeting', () => gem.got.some(m => m.realtimeInput?.text));
+    c.send({ type: 'speech_start' });
+    c.send({ type: 'speech_end' });
+    await until('the end of the turn', () => gem.got.some(m => m.realtimeInput?.audioStreamEnd));
+    gem.socket.send(JSON.stringify({ goAway: { timeLeft: '50s' } }));
+    await wait(100);
+    gem.socket.send(JSON.stringify({ serverContent: { outputTranscription: { text: 'The answer.' } } }));
+    gem.socket.send(JSON.stringify({ serverContent: { turnComplete: true } }));
+    await until('the answer', () => c.of('transcript').some(t => /answer/.test(t.text)));
+    await until('the new session', () => live[n]?.got.length);
+    c.ws.terminate();
+  }],
+  ['a transcript slower than the pause is logged as one line', async () => {
+    const { c, gem } = await lesson();
+    const hear = (text: string) => gem.socket.send(JSON.stringify({ serverContent: { inputTranscription: { text } } }));
+    await wait(1600); // past the opening, when audio is held back
+    c.send({ type: 'speech_start' });
+    c.send({ type: 'speech_end' });
+    await wait(900); hear('What is pho');
+    await wait(600); hear('tosynthesis');
+    await wait(1500);
+    assert.match(JSON.stringify(c.of('session_state').at(-1)?.resumeToken), /What is photosynthesis/);
+    c.ws.terminate();
+  }],
+  ['a goAway while the teacher is still talking, or cuts in, waits for the answer', async () => {
+    const { c, gem } = await lesson(), n = live.length;
+    const fromGemini = (m: object) => gem.socket.send(JSON.stringify(m));
+    await until('the greeting', () => gem.got.some(m => m.realtimeInput?.text));
+    c.send({ type: 'speech_start' });
+    await wait(100);
+    fromGemini({ goAway: { timeLeft: '50s' } });
+    fromGemini({ serverContent: { interrupted: true } }); // the teacher cut in
+    fromGemini({ serverContent: { turnComplete: true } });
+    await wait(400); // a new Gemini session takes 150 ms here
+    assert.equal(live.length, n, 'swapped in the middle of a sentence');
+    c.send({ type: 'speech_end' });
+    await wait(100);
+    fromGemini({ goAway: { timeLeft: '50s' } }); // before the last words are in
+    await wait(400); // a new Gemini session takes 150 ms here
+    assert.equal(live.length, n, 'swapped before the sentence was in');
+    c.send({ type: 'text_input', text: 'OWEDLINE' });
+    await until('the line', () => gem.got.some(m => m.realtimeInput?.text === 'OWEDLINE'));
+    await wait(1300); // the settle timer is over
+    fromGemini({ serverContent: { interrupted: true } });
+    fromGemini({ serverContent: { turnComplete: true } }); // the end of the reply that was cut off
+    await wait(400); // a new Gemini session takes 150 ms here
+    assert.equal(live.length, n, 'swapped before the owed reply');
+    fromGemini({ serverContent: { turnComplete: true } });
+    await until('the new session', () => live[n]?.got.length);
+    c.ws.terminate();
+  }],
   ['a screenshot dropped during a Gemini swap is not announced', async () => {
     const { c, gem } = await lesson(), n = live.length;
     gem.socket.send(JSON.stringify({ goAway: { timeLeft: '10s' } }));
@@ -678,6 +731,20 @@ const checks: [string, () => Promise<void>][] = [
     c.send({ type: 'text_input', text: 'ok' });
     await until('the log', () => c.of('session_state').at(-1)?.resumeToken.logTail.some((e: any) => e.text === 'ok'));
     assert.deepEqual(c.of('session_state').at(-1).resumeToken.logTail.map((e: any) => e.text), ['cut off mid', 'next reply', 'ok']);
+    c.ws.terminate();
+  }],
+  ['a reply being spoken when goAway comes is finished first', async () => {
+    const { c, gem } = await lesson(), n = live.length;
+    const say = (serverContent: object) => gem.socket.send(JSON.stringify({ serverContent }));
+    say({ outputTranscription: { text: 'half a' } });
+    await until('the words', () => c.of('transcript').length);
+    gem.socket.send(JSON.stringify({ goAway: { timeLeft: '10s' } }));
+    await wait(300);
+    assert.equal(live.length, n);
+    say({ outputTranscription: { text: ' sentence' } });
+    say({ turnComplete: true });
+    await until('the new session', () => live[n]?.got.length);
+    assert.deepEqual(c.of('transcript').map((m: any) => m.text), ['half a', ' sentence']);
     c.ws.terminate();
   }],
   ['a replaced Gemini session cannot add to the next reply', async () => {

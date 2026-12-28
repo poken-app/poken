@@ -3194,6 +3194,7 @@ async function connect(opts = {}) {
           if (lastEntryOf.teacher && Date.now() - lastTeacherFinalizedAt < STALE_CHUNK_WINDOW_MS) {
             // The end of what was just closed (it lands after the pause is noticed): it goes on that line.
             appendToEntry(lastEntryOf.teacher, spaced(lastEntryOf.teacher, msg.text), { live: true });
+            lastTeacherFinalizedAt = Date.now(); // the rest follows this piece, not the moment the line was closed
           } else {
             // Close student entry if AI was still mid-response when teacher started speaking
             if (currentStudentEntry) {
@@ -3224,6 +3225,7 @@ async function connect(opts = {}) {
             // The end of a closed reply, or a new one right behind it: either way the words are kept, on
             // that line. While nothing has come after it, the line is open again.
             last.rawText += spaced(last, "");
+            lastStudentFinalizedAt = Date.now(); // the rest follows this piece, as above
             if (transcriptBody.lastElementChild === last.el) currentStudentEntry = last;
             else appendToEntry(last, msg.text, { live: true });
           } else {

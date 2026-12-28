@@ -1208,7 +1208,8 @@ function buildServer(): http.Server {
     let studentTranscriptBuf = '';
     // The teacher has said something the student has not finished answering; a swap now would lose the answer.
     let replyOwed = false;
-    let goAwaySwap: (() => void) | null = null;
+    let interrupted = false; // the turnComplete after it ends the reply that was cut off, not the one owed
+    const midExchange = () => teacherSpeaking || speechEndSettleTimer || teacherTranscriptBuf || replyOwed || studentTranscriptBuf;
     let sent = 0, arrived = 0; // characters: each ping carries `sent`, and its pong brings it back
 
     function sendJson(data: object) {
@@ -1342,9 +1343,9 @@ function buildServer(): http.Server {
       if (student) logTurn('student', 'Student', student);
     }
 
-    /** Hands over in a pause, so no sentence is split between two connections. After 20 s of speech it stops waiting. */
+    /** Hands over in a pause, so no sentence or reply is split between two connections. After 20 s it stops waiting. */
     async function handoverInPause() {
-      for (const end = Date.now() + 20_000; (teacherSpeaking || speechEndSettleTimer) && Date.now() < end;) {
+      for (const end = Date.now() + 20_000; midExchange() && Date.now() < end;) {
         if (tearingDown) return;
         await new Promise(r => setTimeout(r, 100));
       }
@@ -1459,10 +1460,15 @@ function buildServer(): http.Server {
       }
       if (msg.goAway) {
         const why = `Gemini goAway${msg.goAway.timeLeft ? ' (' + msg.goAway.timeLeft + ' left)' : ''}`, due = session;
-        // goAway comes well ahead of the close, so let a reply on its way finish first.
-        goAwaySwap = () => { goAwaySwap = null; if (session === due) reopenGemini(why); };
-        if (replyOwed || studentTranscriptBuf) setTimeout(() => goAwaySwap?.(), 8_000);
-        else goAwaySwap();
+        // goAway comes well ahead of the close, so let an exchange in progress finish first, for up to 8 s. The
+        // reply is not on its way until a moment after the teacher stops, so their turn counts too.
+        const by = Date.now() + 8_000;
+        const swapWhenQuiet = () => {
+          if (session !== due || tearingDown) return;
+          if (midExchange() && Date.now() < by) setTimeout(swapWhenQuiet, 200);
+          else reopenGemini(why);
+        };
+        swapWhenQuiet();
       }
     }
 
@@ -1532,8 +1538,10 @@ function buildServer(): http.Server {
       teacherTranscriptBuf = joinChunk(teacherTranscriptBuf, chunk);
       sendJson({ type: 'teacher_transcript', text: chunk });
       // Words held back by a new session are transcribed after speech_end has already settled: settle again.
-      if (!teacherSpeaking && !speechEndSettleTimer && !reflectionRequested) {
-        speechEndSettleTimer = setTimeout(() => { speechEndSettleTimer = null; onTeacherSpeechEnd(); }, SPEECH_END_SETTLE_MS);
+      // Every word restarts the wait, or a slow transcript is logged in two pieces, with a word cut in half.
+      if (!teacherSpeaking && !reflectionRequested) {
+        if (speechEndSettleTimer) speechEndSettleTimer.refresh();
+        else speechEndSettleTimer = setTimeout(() => { speechEndSettleTimer = null; onTeacherSpeechEnd(); }, SPEECH_END_SETTLE_MS);
       }
     }
 
@@ -1593,6 +1601,7 @@ function buildServer(): http.Server {
     /** Sends the silence and end marker that make Gemini finish transcribing the teacher's turn. */
     function closeTeacherTurn() {
       teacherSpeaking = false;
+      replyOwed = true; // here, not when the words have settled: a quick reply can finish before that
       // Goes through onTeacherAudio so a session still in its blackout queues the silence like any audio.
       onTeacherAudio(Buffer.from(silencePcmBase64(AUDIO_TAIL_SILENCE_MS), 'base64'));
       // gemini-3.1-flash-live-preview only closes the teacher's turn on an explicit stream end; 2.5 tolerates it.
@@ -1601,7 +1610,6 @@ function buildServer(): http.Server {
     }
 
     async function onTeacherSpeechEnd(media?: { camera?: boolean; whiteboard?: boolean; screen?: boolean }) {
-      replyOwed = true;
       // "Please speak English" in a Chinese lesson is filtered out of the transcript, so read what was held back.
       const asked = droppedRaw && detectLanguageSwitchRequest(droppedRaw);
       if (asked) switchLanguage(asked, 'request'); // puts the held words back
@@ -1847,13 +1855,14 @@ function buildServer(): http.Server {
                 if (part.inlineData?.data) sendJson({ type: 'audio', base64: part.inlineData.data });
               }
             }
+            if (message.serverContent?.interrupted) interrupted = true;
             if (message.serverContent?.turnComplete) {
               sendJson({ type: 'turn_complete' });
               const full = studentTranscriptBuf.trim();
               studentTranscriptBuf = '';
               if (full) onStudentSpeech('Student', full);
-              replyOwed = false;
-              goAwaySwap?.();
+              if (!interrupted) replyOwed = false;
+              interrupted = false;
             }
           },
           onerror: (e: any) => {
