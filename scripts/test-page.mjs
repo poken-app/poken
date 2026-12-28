@@ -591,6 +591,10 @@ const checks = {
       assert.equal(b.el('learnUploadText').textContent, 'Upload');
     }
   },
+  'Learn opens in a browser that cannot split Chinese into words': async () => {
+    const b = browser(); b.ctx.Intl = {}; b.load('learn.js');
+    assert.deepEqual(b.run('pokenLearnIndex("x")'), []);
+  },
   'setup tips keep rotating after a lesson': async () => {
     const b = browser(); b.load('app.js'); b.el('ambientCanvas').parentElement = b.el('p');
     b.run('showSetup()');

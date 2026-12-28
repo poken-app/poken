@@ -231,7 +231,7 @@
       // is belt and braces.
       const safe = (Array.isArray(words) ? words : [])
         .map(w => String(w).replace(/[^\p{L}\p{M}\p{N}]/gu, ""))
-        .filter(w => w.length > 2)
+        .filter(w => w.length > 2 || /\p{Script=Han}{2}/u.test(w))
         .slice(0, 6);
       if (!ctx || !safe.length) return [];
       const { data, error } = await ctx.sb

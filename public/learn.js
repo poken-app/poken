@@ -917,7 +917,7 @@
     if (!sel || sel.isCollapsed || sel.rangeCount === 0) { hideToolbar(); return; }
     const range = sel.getRangeAt(0);
     const info = selectionInfo(range);
-    if (!info || info.node.streaming || info.text.length < 2) { hideToolbar(); return; }
+    if (!info || info.node.streaming || (info.text.length < 2 && !han.test(info.text))) { hideToolbar(); return; }   // 熵 is a word
     showToolbarFor(range, info);
   });
 
@@ -1127,17 +1127,29 @@
   // ── "Learn this" → the paragraph it is actually about ───────────────────
   const STOPWORDS = new Set(("the a an and or but of in on at to for from with as is are was were be been being " +
     "it its this that these those they them their there here how why what when which who whom whose not no " +
-    "can could should would will shall may might do does did done have has had you your we our i").split(" "));
+    "can could should would will shall may might do does did done have has had you your we our i " +
+    // The other lesson languages, or their "why is it not" words alone pass for a match.
+    "que qué por los las una unos unas del como cómo para porque cuando cuándo donde dónde son está están esto esta este pero más muy " +
+    "der das und ist sind nicht warum wie wer wann wenn ein eine einen einem einer den dem des sich auch oder aber mit von für auf " +
+    "les des une est sont pas pourquoi comment quand qui quoi dans avec pour sur que mais ou ces cette elle ils " +
+    "uma umas dos das não são como porquê quando onde com mas mais isso isto essa esse " +
+    "क्या क्यों कैसे कहाँ कौन होता होती होते हैं और नहीं लिए यह वह इस उस करता करती करते " +
+    "لماذا كيف ماذا متى أين هذا هذه ذلك التي الذي على إلى عند تكون يكون ليس " +
+    "为什么 什么 如何 怎么 怎样 我们 你们 他们 它们 这个 那个 这些 那些 一个 可以 需要 因为 所以 但是 不是 就是").split(" "));
 
+  // Chinese is written without spaces, and most of its words are two characters long.
+  const han = /\p{Script=Han}/u;
+  const chinese = Intl.Segmenter && new Intl.Segmenter("zh", { granularity: "word" });   // Firefox before 125 has none
   const wordsOf = (s) => String(s || "").toLowerCase().replace(/\*+/g, " ")
-    .split(/[^\p{L}\p{M}\p{N}]+/u).filter(w => w.length > 2 && !STOPWORDS.has(w));
+    .replace(/\p{Script=Han}+/gu, run => (chinese ? ` ${Array.from(chinese.segment(run), x => x.segment).join(" ")} ` : run))
+    .split(/[^\p{L}\p{M}\p{N}]+/u).filter(w => w.length > (han.test(w) ? 1 : 2) && !STOPWORDS.has(w));
 
   // How many of the wanted (distinct) words the text contains, longer words weighing more —
   // "photolysis" identifies a paragraph, "process" does not.
   function matchScore(want, text) {
     const have = new Set(wordsOf(text));
     let score = 0;
-    for (const w of want) if (have.has(w)) score += Math.min(w.length, 12);
+    for (const w of want) if (have.has(w)) score += Math.min(han.test(w) ? w.length * 2 : w.length, 12);
     return score;
   }
 

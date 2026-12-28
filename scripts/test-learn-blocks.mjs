@@ -82,3 +82,14 @@ for (const [a, b] of [['What is C++?', 'What is C?'], ['Is x > 0?', 'Is x < 0?']
 assert.equal(key('Why is the "sky" blue?'), key('why is the sky blue'));
 assert.deepEqual(blocksOf('|x| + |y|').map(b => [b.kind, b.text]), [['paragraph', '|x| + |y|']]);
 assert.equal(blocksOf('| a | b |\n|---|---|\n| 1 | 2 |')[0].kind, 'table');
+// "Learn about it" matches in every lesson language: question words alone are no match, and Chinese has words.
+{
+  const a = src.indexOf('  const STOPWORDS'), b = src.indexOf('  // Which paragraph is the gap about?');
+  const { wordsOf, matchScore } = new Function(`${src.slice(a, b)}; return { wordsOf, matchScore };`)();
+  const score = (q, text) => matchScore(new Set(wordsOf(q)), text);
+  assert.ok(score('Warum ist der Himmel blau und nicht rot?', 'Das Herz und die Lunge sind nicht klein, und der Magen ist groß.') < 6);
+  assert.ok(score('¿Por qué las plantas son verdes?', 'Las ventas son muy altas, por eso las empresas crecen.') < 6);
+  assert.ok(score('पौधे हरे क्यों होते हैं?', 'बादल क्यों होते हैं और बारिश कैसे होती है।') < 6);
+  assert.ok(score('为什么细胞需要线粒体？', '线粒体为细胞提供能量。') >= 6);
+  assert.ok(score('为什么细胞需要线粒体？', '我们可以看到，因为水会蒸发。') < 6);
+}
