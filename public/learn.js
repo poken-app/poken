@@ -1427,7 +1427,7 @@
       del.addEventListener("click", async () => {
         const ok = await ask({ title: "Delete this topic?", body: `Delete "${t.title}" and everything you explored in it?` });
         if (!ok) return;
-        if (await s.deleteTopic(t.id)) row.remove();
+        if (await s.deleteTopic(t.id)) showTopics();   // counts again, and the 51st topic moves up
         if (!topicsEl.querySelector(".learn-topic")) topicsEl.replaceChildren();
       });
       row.append(open, del);

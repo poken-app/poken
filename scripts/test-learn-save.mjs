@@ -272,6 +272,17 @@ const checks = {
       assert.deepEqual(d.t.learn_topics.map(t => t.id), [...Array.from({ length: Math.max(count - 50, 0) }, (_, i) => 'a' + (i + 50)), 'new', 'b']);
     }
   },
+  'deleting one topic leaves a list that counts right': async () => {
+    const { d, p } = await signedIn(); p.ctx.pokenConfirm = async () => true;
+    for (let i = 0; i < 51; i++) d.t.learn_topics.push({ id: 'a' + i, user_id: 'A', title: 'T' + i });
+    await p.el('learnTopicsBtn').click(); await wait(50);
+    const all = e => [e, ...(e.children || []).flatMap(all)], rows = () => all(p.el('learnTopics')).filter(e => e.className === 'learn-topic-delete');
+    assert.equal(rows().length, 50);
+    await rows()[0].fire('click'); await wait(50);
+    assert.deepEqual([rows().length, rows().at(-1).title], [50, 'Delete "T50"']);
+    d.t.learn_topics.length = 1; await rows()[0].fire('click'); await wait(50);
+    assert.equal(p.el('learnTopics').children.length, 0); // no heading over nothing
+  },
   'the question about unsaved work does not put the focus on leaving': async () => {
     const { d, p } = await signedIn(); d.net.fail = (t, o) => o === 'insert';
     let opts; p.ctx.pokenConfirm = async (o) => (opts = o, false);
