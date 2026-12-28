@@ -203,7 +203,9 @@
           const inline = parseInline(quote.join(" "));
           if (inline.text) blocks.push({ kind: "quote", ...inline });
         }
-        if (table?.rows.length) {
+        // One row and no |---| line is a sentence such as |x| + |y|, not a table.
+      if (table && table.rows.length === 1 && !table.headerDone) blocks.push({ kind: "paragraph", ...parseInline(table.first) });
+      else if (table?.rows.length) {
           blocks.push({ ...table, text: table.rows.map(r => r.map(c => c.text).join(" · ")).join("\n") });
         }
         para = []; list = null; quote = []; table = null;
@@ -232,7 +234,7 @@
           quote.push(line.replace(LINE.quote, ""));
         } else if (LINE.tableRow.test(line)) {
           if (para.length || list || quote.length) flush();
-          table ??= { kind: "table", rows: [], headerDone: false };
+          table ??= { kind: "table", rows: [], headerDone: false, first: line };
           // Rows before the |---| rule are the header; without a rule the first row is.
           const cells = cellsOf(line);
           if (cells.length) { table.rows.push(cells); if (!table.headerDone) table.header = table.rows.length; }

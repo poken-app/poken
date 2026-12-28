@@ -77,3 +77,5 @@ const oq = fs.readFileSync(new URL('../public/open-questions.js', import.meta.ur
 const key = new Function('return ' + oq.match(/const key = (.*toLowerCase.*);/)[1])();
 for (const [a, b] of [['What is C++?', 'What is C?'], ['Is x > 0?', 'Is x < 0?'], ['What is 2+2?', 'What is 2-2?'], ['Why 1.5?', 'Why 15?']]) assert.notEqual(key(a), key(b));
 assert.equal(key('Why is the "sky" blue?'), key('why is the sky blue'));
+assert.deepEqual(blocksOf('|x| + |y|').map(b => [b.kind, b.text]), [['paragraph', '|x| + |y|']]);
+assert.equal(blocksOf('| a | b |\n|---|---|\n| 1 | 2 |')[0].kind, 'table');
