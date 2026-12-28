@@ -1660,7 +1660,7 @@ function setupDocViewer() {
   makeDraggable(docViewer, docViewerBar);
   docViewerClose?.addEventListener("click", closeDocViewer);
   // An open confirm question takes Escape first (it stops the event before it gets here).
-  document.addEventListener("keydown", e => { if (e.key === "Escape" && !docViewer.hidden) closeDocViewer(); });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && !e.isComposing && e.keyCode !== 229 && !docViewer.hidden) closeDocViewer(); });
   viewMaterialBtn?.addEventListener("click", () => {
     if (!sessionDocs.length) return;
     if (!docViewer.hidden) closeDocViewer();
@@ -2536,7 +2536,7 @@ window.pokenConfirm = function pokenConfirm({ title = "Are you sure?", body = ""
     const onCancel = () => finish(false);
     const onBackdrop = (e) => { if (e.target === root) finish(false); };
     const onKey = (e) => {
-      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); finish(false); }
+      if (e.key === "Escape" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); e.stopPropagation(); finish(false); }
     };
     okBtn.addEventListener("click", onOk);
     cancelBtn.addEventListener("click", onCancel);
@@ -2868,7 +2868,7 @@ async function connect(opts = {}) {
 
   if (freshScreen) {
     lastError = null;
-    if (!resuming) debugEvents.length = 0;
+    if (!resuming) { debugEvents.length = 0; chatInput.value = ""; }   // a draft belongs to the lesson it was typed in
     awaitingReflection = false;
     // Learn Mode and Open Questions call connect() directly, skipping showSetup(), so re-enable End here.
     stopBtn.disabled = false;

@@ -324,6 +324,10 @@ const checks = {
     const paste = n => el.fire('paste', { clipboardData: { getData: () => 'x'.repeat(n) } });
     paste(198); await wait(20); assert.equal(said.length, 0);
     paste(199); await wait(20); assert.deepEqual(said, ['Only the first 200 characters fit. Check the end.', 'shown']);
+    said.length = 0; el.fire('paste', { clipboardData: { getData: () => ' '.repeat(40) + 'x'.repeat(190) } }); await wait(20);
+    assert.equal(said.length, 2, 'spaces in front take room');
+    said.length = 0; el.fire('drop', { dataTransfer: { getData: () => 'x'.repeat(300) } }); await wait(20);
+    assert.equal(said.length, 2, 'dragged in');
     const html = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
     assert.ok(html.match(/<form [^>]*>/g).every(f => f.includes('novalidate')), 'the button still works');
   },

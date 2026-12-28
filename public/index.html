@@ -565,7 +565,7 @@
 
     /* Uploaded-document viewer: a draggable sibling of the floating camera */
     .doc-viewer {
-      position: fixed; width: 420px; height: 520px; z-index: 1215;
+      position: fixed; width: 420px; height: min(520px, calc(100vh - 180px)); z-index: 1215;   /* above the lesson's buttons on a laptop */
       display: flex; flex-direction: column;
       background: #fff; border: 1px solid var(--poken-border-solid); border-radius: 12px;
       box-shadow: 0 14px 28px rgba(0,0,0,0.18); overflow: hidden;
@@ -901,7 +901,7 @@
       position: fixed; bottom: 100px; left: 50%; transform: translateX(-50%);
       padding: 0.6rem 1rem; background: #111827; color: #fff;
       border-radius: 10px; font-size: 0.8125rem; font-weight: 500;
-      z-index: 1001; opacity: 0; pointer-events: none;
+      z-index: 1216; opacity: 0; pointer-events: none;   /* over the file viewer */
       transition: opacity 0.25s ease;
       box-shadow: 0 4px 12px rgba(0,0,0,0.2);
     }

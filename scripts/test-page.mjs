@@ -993,6 +993,30 @@ const checks = {
     const css = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8').match(/^    #debugPanel \{[^}]*\}/m)[0];
     assert.doesNotMatch(css, /position: (fixed|absolute)/);
   },
+  'a chat draft stays in the lesson it was typed in': async () => {
+    const p = await lesson();
+    p.el('chatInput').value = 'never sent';
+    p.run('disconnect(true); connect()'); await wait(50);
+    assert.equal(p.el('chatInput').value, '');
+    p.run('disconnect(true)');
+  },
+  'an Escape that only cancels an input method closes neither the file viewer nor a question': async () => {
+    const p = await lesson(); p.run('_startupPlayed = true');   // the first key press plays a sound
+    const esc = extra => p.ctx.document.fire('keydown', { key: 'Escape', target: { tagName: 'INPUT' }, ...extra });
+    p.el('docViewer').hidden = false;
+    const answer = p.ctx.pokenConfirm(); let answered = false; answer.then(() => { answered = true; });
+    await esc({ isComposing: true }); await esc({ keyCode: 229 }); await wait(20);
+    assert.deepEqual([p.el('docViewer').hidden, answered], [false, false]);
+    await esc({}); await wait(20);
+    assert.equal(answered, true);
+    p.run('disconnect(true)');
+  },
+  'the file viewer stops above the lesson buttons on a laptop, and a notice is drawn over it': async () => {
+    const html = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+    const rule = sel => html.match(new RegExp('^    \\.' + sel + ' \\{[^}]*\\}', 'm'))[0];
+    assert.match(rule('doc-viewer'), /height: min\(520px, calc\(100vh - 180px\)\)/);
+    assert.ok(+rule('session-toast').match(/z-index: (\d+)/)[1] > +rule('doc-viewer').match(/z-index: (\d+)/)[1]);
+  },
 };
 
 let failed = 0;

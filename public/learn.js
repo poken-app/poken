@@ -371,15 +371,17 @@
   // maxlength drops the end of a long paste without a word, and a pasted question's end is the question.
   // The forms are novalidate: this only tells, it must not stop the submit button.
   for (const el of [topicEl, askInput, followInput, document.getElementById("customTopic")]) {
-    el?.addEventListener("paste", (e) => {
-      const text = (e.clipboardData?.getData("text") || "").trim();
+    const tell = (e) => {   // pasted or dragged in; spaces in front take room too
+      const text = ((e.clipboardData || e.dataTransfer)?.getData("text") || "").replace(/\r\n/g, "\n").trimEnd();
       if (el.value.length - (el.selectionEnd - el.selectionStart) + text.length <= el.maxLength) return;
       setTimeout(() => {   // after the paste has landed
         el.setCustomValidity(`Only the first ${el.maxLength} characters fit. Check the end.`);
         el.reportValidity();
         setTimeout(() => el.setCustomValidity(""), 4000);
       });
-    });
+    };
+    el?.addEventListener("paste", tell);
+    el?.addEventListener("drop", tell);
   }
 
   // For an error page with no sentence of its own. 40 characters at most: the Upload label cuts there.
@@ -1108,7 +1110,7 @@
   });
   // Escape anywhere in the toolbar goes back to the paragraph it was opened from.
   toolbar.addEventListener("keydown", (e) => {
-    if (e.key !== "Escape") return;
+    if (e.key !== "Escape" || e.isComposing || e.keyCode === 229) return;
     const from = pending && byId(pending.nodeId)?.el.querySelector(`:scope > .learn-block[data-block-idx="${pending.blockIdx}"]`);
     document.getSelection().removeAllRanges();
     hideToolbar();
