@@ -1288,7 +1288,9 @@
       const meta = document.createElement("small");
       meta.textContent = `${t.language} · ${ago(t.updated_at)}`;
       open.append(title, meta);
-      open.addEventListener("click", () => openTopic(t.id));
+      open.addEventListener("click", async () => {
+        if ((await openTopic(t.id)) === false) meta.textContent = "Couldn't open this. Check your connection and try again.";
+      });
       const del = document.createElement("button");
       del.type = "button";
       del.className = "learn-topic-delete";
@@ -1342,7 +1344,8 @@
     const s = store(), asked = ++topicAsked;
     const data = s && await s.loadTree(id);
     // An explanation started, or another topic was picked, while this one loaded.
-    if (!data || streamingCount || asked !== topicAsked) return;
+    if (streamingCount || asked !== topicAsked) return;
+    if (!data) return false;   // it could not be loaded
     rebuild(data.topic.title, data.topic.language, data.nodes, { saved: true });
     topicId = id;
     topicReady = Promise.resolve(id);

@@ -92,9 +92,11 @@
     try {
       const ctx = await authed();
       if (!ctx) return false;
-      await removeTopicDiagrams(ctx, id);
+      // The paths go with the topic's rows, so read them first; remove the files only once it is gone.
+      const paths = await topicDiagramPaths(ctx, id);
       const { error } = await ctx.sb.from("learn_topics").delete().eq("id", id);
       if (error) throw error;
+      await removeDiagrams(ctx, id, paths);
       return true;
     } catch (err) {
       warn("deleteTopic failed", err);
@@ -103,7 +105,7 @@
   }
 
   // Best effort: a failure here must not stop the topic itself from being deleted.
-  async function removeTopicDiagrams({ sb, userId }, topicId) {
+  async function topicDiagramPaths({ sb, userId }, topicId) {
     try {
       const { data, error } = await sb
         .from("learn_nodes")
@@ -111,10 +113,18 @@
         .eq("topic_id", topicId)
         .not("image_path", "is", null);
       if (error) throw error;
-      const paths = (data || []).map((n) => n.image_path).filter(Boolean);
-      if (!paths.length) return;
-      const { error: rmErr } = await sb.storage.from(DIAGRAM_BUCKET).remove(paths);
-      if (rmErr) throw rmErr;
+      return (data || []).map((n) => n.image_path).filter(Boolean);
+    } catch (err) {
+      warn(`listing diagrams for topic ${topicId} failed (${userId})`, err);
+      return [];
+    }
+  }
+
+  async function removeDiagrams({ sb, userId }, topicId, paths) {
+    if (!paths.length) return;
+    try {
+      const { error } = await sb.storage.from(DIAGRAM_BUCKET).remove(paths);
+      if (error) throw error;
     } catch (err) {
       warn(`removing diagrams for topic ${topicId} failed (${userId})`, err);
     }

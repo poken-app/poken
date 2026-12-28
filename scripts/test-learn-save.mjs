@@ -179,6 +179,20 @@ const checks = {
     const block = p.el('learnTree').children[0].children.find(c => c.className === 'learn-block');
     assert.equal(block.dir, 'auto');
   },
+  'a topic delete that fails keeps its pictures, one that works removes them': async () => {
+    const { d, p } = await signedIn(); await p.learn('Vaccines'); const { id } = d.t.learn_topics[0];
+    d.t.learn_nodes[0].image_path = 'A/x.png'; d.images.set('A/x.png', 1); once(d, 'learn_topics', 'delete');
+    assert.equal(await p.ctx.pokenStore.deleteTopic(id), false);
+    assert.equal(d.images.has('A/x.png'), true);
+    assert.equal(await p.ctx.pokenStore.deleteTopic(id), true);
+    assert.equal(d.images.has('A/x.png'), false);
+  },
+  'a saved topic that cannot be loaded says so': async () => {
+    const { d, p } = await signedIn(); await p.learn('Vaccines'); await p.el('learnTopicsBtn').click(); await wait();
+    const open = p.el('learnTopics').children.at(-1).children[0]; d.net.fail = () => true;
+    await open.click(); await wait();
+    assert.match(open.children[1].textContent, /Couldn't open/);
+  },
 };
 
 for (const [name, check] of Object.entries(checks)) { await check(); console.log('ok -', name); }
