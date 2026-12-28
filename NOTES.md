@@ -391,6 +391,13 @@ future model swap goes quiet:
 - The resume token carries the recent lines (`logTail`) and the summary (`digest`) apart. Never put lines in the
   digest: the student was told them once more after every reconnect.
 - Nothing else on the Learn page can start while an answer is on its way, so every request there needs a time limit.
+- A Learn topic with unsaved work stays on screen after signing out, and is saved only if the same person signs in
+  again. It used to land in the next person's account, uploaded file included. `owner` in learn.js keeps track, also
+  across the Google page.
+- Importing `api/server.ts` in a test installs its handler for uncaught errors, which logs and carries on: a failed
+  assertion then exits 0. Remove those listeners after the import, as `test-language.ts` does.
+- Rules about text are easily written for one language only. Chinese has no spaces, so a word count is always 1, and
+  rules for Chinese punctuation glued English words together. Try each one in every lesson language.
 - Signing out clears a saved Learn topic from the page. Saving it again on the next sign-in reused the same row ids
   and emptied the first copy.
 - The content policy is report-only. Before enforcing it, check sign-in, math, voice detection, file previews and
