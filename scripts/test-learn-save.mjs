@@ -297,6 +297,10 @@ const checks = {
       const row = all(p.el('learnTopics')).find(e => e.className === 'learn-topic-open'); assert.ok(row);
       const opening = row.fire('click'); await wait(20); d.auth(next); await opening; await wait(20);
       assert.doesNotMatch(text(p.el('learnTree')), /PRIVATE/);
+      // the lists already on screen
+      d.auth('A'); await wait(200); p.el('learnTopicsBtn').click(); p.el('openQuestionsLink').fire('click'); await wait(200);
+      assert.match(text(p.el('learnTopics')) + text(p.el('questionsList')), /Diary.*PRIVATE/);
+      d.auth(next); assert.doesNotMatch(text(p.el('learnTopics')) + text(p.el('questionsList')), /Diary|PRIVATE/); await wait(200);
       // the open questions
       d.auth('A'); await wait(200); p.el('openQuestionsLink').fire('click'); await wait(20); d.auth(next); await wait(200);
       assert.doesNotMatch(text(p.el('questionsList')), /PRIVATE/);
