@@ -1049,9 +1049,9 @@ const checks = {
     body.scrollTop = 600; body.fire('scroll');
     body.clientHeight = 200;   // the board opens: no scroll, and the end is further away
     say(); assert.equal(body.scrollTop, 1000);
-    // Turned round, the panel is another size and the browser scrolls by itself: following goes on.
-    p.run("transcriptSize = '300x900'"); body.scrollTop = 100; body.fire('scroll');
-    say(); assert.equal(body.scrollTop, 1000);
+    // Only the teacher scrolls it: not the browser, when the panel changes size.
+    const css = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8').match(/^    \.transcript-body \{[^}]*\}/m)[0];
+    assert.match(css, /overflow-anchor: none/); assert.doesNotMatch(css, /scroll-behavior/);
   },
   'a refusal outlives a dropped connection, not its lesson, and a long name wraps': async () => {
     const p = await lesson();

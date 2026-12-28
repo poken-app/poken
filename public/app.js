@@ -961,17 +961,10 @@ function stopPlayback() {
 // ── Transcript management ────────────────────────────────────────────────────
 // New lines are followed until the teacher scrolls back to reread. Only a scroll changes that: a panel that
 // shrinks (the board opens) moves the end away too.
-let followTranscript = true, transcriptSize = "";
-const sizeOfTranscript = () => transcriptBody.clientWidth + "x" + transcriptBody.clientHeight;
+let followTranscript = true;
 transcriptBody.addEventListener("scroll", () => {
-  // A tablet turned round rewraps the lines, and the browser scrolls by itself: that is not the teacher.
-  if (transcriptSize && sizeOfTranscript() !== transcriptSize) return;
   followTranscript = transcriptBody.scrollHeight - transcriptBody.scrollTop - transcriptBody.clientHeight < 60;
 });
-if (window.ResizeObserver) new ResizeObserver(() => {
-  transcriptSize = sizeOfTranscript();
-  if (followTranscript) transcriptBody.scrollTop = transcriptBody.scrollHeight;
-}).observe(transcriptBody);
 
 function addTranscriptEntry(speaker, type) {
   const id = ++transcriptEntryId;
