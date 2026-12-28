@@ -269,7 +269,7 @@ export async function extractFromBuffer(
       if (!text) return { text: '', error: `No text found in ${isSlides ? 'slides' : 'the document'} (may be image-only).` };
       return { text: truncate(text) };
     } catch (e) {
-      // The zip library's own words mean nothing to a person. Learn shows the first 40 characters.
+      // The zip library's own words mean nothing to a person. Learn shows the whole sentence.
       const tooBig = e instanceof Error && /too much data/.test(e.message);
       return { text: '', error: tooBig ? (e as Error).message : 'Locked, damaged or old-format file.' };
     }

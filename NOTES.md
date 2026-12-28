@@ -118,7 +118,7 @@ close. Exercise it on demand with the `debug_reopen` WebSocket message (ignored 
 The `[RESUME]` digest block is sent on **every** resume/reopen, handle or not — a handle issued seconds after an exchange can lag Gemini's state and resume a model missing that exchange (the smoke test's secret word was forgotten twice); the redundant reminder costs nothing. The resume token carries the handle, a digest of the lesson, the last 60,000 characters of the log (at most 600 entries), settings
 and elapsed time; `session_state` (a fresh token) is pushed after every teacher turn and whenever
 Gemini issues a new handle, and mirrored to `sessionStorage` — so unexpected socket closes
-reconnect with backoff (1s→30s, 3 attempts) and a reloaded tab gets **Resume last session**.
+reconnect after 1, 2 and 4 s, then give up, and a reloaded tab gets **Resume last session**.
 Two counters in `public/app.js` decide when to give up: `resumeFailures` (attempts in one outage, back to 0 once a
 session is ready) and `shortSessions` (sessions the server gave up on within a minute). With one shared counter, either
 Gemini closing every session reconnected forever, or two short Wi-Fi drops ended a lesson.
@@ -372,7 +372,7 @@ future model swap goes quiet:
   100 to 146 MB; it stops at 250 MB and the file goes to Gemini vision instead.
 - `server/office-math.ts` writes Word and PowerPoint equations as text and answers `[equation]` for anything it is not
   sure of, because a wrong formula gets taught. Test changes with a file saved by real Word, not only made-up XML.
-- A socket whose other side has vanished is ended after two silent pings (about 50 s). A muted student on a slow link is
+- A socket whose other side has vanished is ended when a ping goes unanswered (25 to 50 s; longer while much is still on its way). A muted student on a slow link is
   silent too while a long answer arrives, so each ping carries how much was sent and the pong confirms it.
 - Files fail quietly: the student gets most of the text, and nobody hears about the rest. So a cut file, a PDF page
   without text and a link that can't be opened are each named on screen or in the text the student gets.
@@ -407,6 +407,17 @@ future model swap goes quiet:
   and emptied the first copy.
 - The content policy is report-only. Before enforcing it, check sign-in, math, voice detection, file previews and
   generated images in Chrome with no violations in the console.
+
+### What a teacher can rely on (2026-12-28)
+
+- 150 files a minute from one address: a class of 30, five files each.
+- A linked page may redirect up to 8 times, and a compressed page is read.
+- A problem message stays on screen at least 8 s.
+- A slow upload may take up to 30 minutes, as long as pieces keep arriving.
+- Start waits for a file that is still being read (up to 2 minutes; iCloud fetches it then).
+- On `goAway`, a reply on its way gets up to 8 s to finish before Gemini is swapped.
+- Words that arrive just after a line closed go on that line.
+- A resumed lesson keeps the open question it was started to answer.
 
 ### Links, files and the keyboard (2026-12-28)
 - `fetchPublicText` returns finished text: HTML cleaned, `text/plain` only tidied. Never pass its result through the

@@ -89,7 +89,7 @@ const MB = 1024 * 1024;
 const MAX_SOCKETS          = 60;       // per instance; keep below Cloud Run's 80 requests per instance
 const MAX_SOCKETS_PER_IP   = 40;       // a classroom can share one address, and a reconnect briefly holds two
 const START_DEADLINE_MS    = 5 * 60_000; // connect → ready_to_start; and again after each full-sized file piece
-const START_LIMIT_MS       = 30 * 60_000; // however slowly the files arrive; 30 MB takes 13 minutes at 400 kbit/s
+const START_LIMIT_MS       = 30 * 60_000; // however slowly the files arrive; 30 MB takes 14 minutes at 400 kbit/s
 // Bigger closes the connection (1009). ws holds an unfinished message in memory, and JSON.parse can need
 // 20x the size of hostile input, so this stays small and files arrive in pieces (public/app.js, sendFile).
 const MAX_FRAME_BYTES      = 1 * MB;
@@ -1882,7 +1882,7 @@ function buildServer(): http.Server {
     // ── Message handler ────────────────────────────────────────────────────
     socket.on('message', (data: Buffer, isBinary: boolean) => { try {
       if (isBinary) {
-        // Small chunks count as 2 KB, so the limit also bounds how many there are.
+        // Small chunks count as 1 KB, so the limit also bounds how many there are.
         if (sessionReady && data.length <= MAX_AUDIO_BYTES && allow(`audio:${id}`, AUDIO_BYTES_PER_MIN, 60_000, Math.max(data.length, 1024))) {
           teacherSpeaking = true; // after a reconnect the speech_start went to the old connection
           onTeacherAudio(data);
