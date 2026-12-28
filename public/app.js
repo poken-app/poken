@@ -3028,7 +3028,15 @@ async function connect(opts = {}) {
         }
       }
       if (msg.type === "session_state" && msg.resumeToken) { resumeToken = msg.resumeToken; storeSessionForResume(); }
-      if (msg.type === "session_handover") { beginClientHandover(msg.resumeToken, msg.reason); }
+      if (msg.type === "session_handover") {
+        // Gemini could not be reopened soon after the session was ready. That is a refusal, not an ordinary
+        // handover: close, so onclose counts it and backs off like any other.
+        if (stableTimer && !awaitingReflection && msg.reason?.startsWith("Gemini reopen failed")) {
+          resumeToken = msg.resumeToken;
+          sock.refused = true;
+          sock.close();
+        } else beginClientHandover(msg.resumeToken, msg.reason);
+      }
 
       // Status
       if (msg.type === "info") { debugLog('info', msg.message || ''); setStatus(msg.message || "", "connected"); }

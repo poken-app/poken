@@ -23,7 +23,7 @@ async function startServer() {
       res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: body.includes('topicsCovered') ? '{"summary":"ok"}' : 'fine' }] } }] }));
     });
   });
-  new WebSocketServer({ server: gemini, verifyClient: (_i, cb) => setTimeout(() => cb(true), cfg.openDelay) })
+  new WebSocketServer({ server: gemini, verifyClient: (_i, cb) => setTimeout(() => cb(!cfg.refuse?.()), cfg.openDelay) })
     .on('connection', socket => {
       const e = { socket, got: [] }; live.push(e);
       e.say = (serverContent) => socket.send(JSON.stringify({ serverContent }));
@@ -552,6 +552,20 @@ const checks = {
       await wait(50);
     }
     p.run('disconnect(true)');
+  },
+  'a Gemini that closes a session and then refuses the reopen, over and over, is given up on': async () => {
+    const p = await lesson();
+    p.type('outage lesson'); await until('token', () => p.run('!!resumeToken'));
+    const from = live.length;
+    let done = false, refuse = false;
+    cfg.refuse = () => { const r = refuse; refuse = false; return r; };
+    const killer = setInterval(() => { for (const e of live.slice(from - 1)) if (e.got.length && e.socket.readyState === 1) { refuse = true; e.socket.close(1011, 'outage'); } }, 30);
+    try {
+      await until('the page to stop', () => p.run('ws') === null, 20_000);
+      done = true;
+    } finally { clearInterval(killer); delete cfg.refuse; if (!done) p.run('disconnect(true)'); }
+    assert.ok(live.length - from < 5, `${live.length - from} more Gemini sessions`);
+    p.run('clearTimeout(setupTimer)');
   },
   'a Gemini that accepts and then closes every session is given up on': async () => {
     const p = await lesson();
