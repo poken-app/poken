@@ -48,6 +48,7 @@
     commitSpeechFrames: 19,    // student talking: ~600 ms of speech in total makes it a real interruption,
     commitVoicedFrames: 6,     // or 192 ms of loud voiced speech (a short, clear "wait!")
     endQuietFrames: 72,        // 2.3 s of silence ends the teacher's turn (same as before)
+    endGreyFrames: 220,        // ...and so does 7 s without one speech frame, silent or not
   };
 
   function rmsDbfs(frame) {
@@ -191,12 +192,13 @@
         this.speechFrames = 0;
         this.voicedLoudFrames = 0;
         this.quiet = 0;
+        this.unspoken = 0;
         this.pendingEcho = studentAudible ? [dbfs] : [];
         events.push("maybe");
       } else {
-        // Only a speech frame resets the silence count: frames in the 0.35-0.5 grey zone (a hum,
-        // a fan) must not keep a turn, or a paused student, open forever.
-        if (isSpeech) this.quiet = 0; else if (isQuiet) this.quiet++;
+        // Only a speech frame resets the counts. Frames in the 0.35-0.5 grey zone (a hum, a fan) are not
+        // silence, so `quiet` alone would leave a turn open for ever over nothing but those: `unspoken` ends it.
+        if (isSpeech) this.quiet = this.unspoken = 0; else { this.unspoken++; if (isQuiet) this.quiet++; }
         if (this.state === "speech") this.verdictFrames++;
         if (this.state === "speech" && this.committed) send.push(frame);
         else this.held.push(frame);
@@ -240,7 +242,7 @@
         }
         return { events, send };
       }
-      if (this.quiet >= o.endQuietFrames) {
+      if (this.quiet >= o.endQuietFrames || this.unspoken >= o.endGreyFrames) {
         this._toIdle();
         events.push("end");
       }

@@ -63,6 +63,13 @@ test('student silent: a short burst of speech opens a turn and forwards the pre-
   assert.ok(g.inTurn);
 });
 
+test('a hum in the grey zone does not keep a turn open for ever', () => {
+  const g = new SpeechGate();
+  const r = run(g, [...rep(8, () => voiced(-25), 0.9), ...rep(240, () => noise(-45), 0.4)], false);
+  assert.ok(r.events.includes('end'));
+  assert.ok(!g.inTurn);
+});
+
 test('student silent: a whisper can still open a turn', () => {
   const g = new SpeechGate();
   const r = run(g, rep(8, () => noise(-45), 0.8), false);
