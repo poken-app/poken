@@ -1628,7 +1628,17 @@ function openDocViewer(doc) {
     docViewer.style.left = Math.max(16, window.innerWidth - docViewer.offsetWidth - 24) + "px";
     docViewer.style.top = "72px";
   }
+  keepDocViewerOnScreen();
 }
+
+// It stays where it was dragged, so a tablet turned upright could leave it, close button and all, off the screen.
+function keepDocViewerOnScreen() {
+  if (!docViewer || docViewer.hidden || !docViewer.style.left) return;
+  const fit = (at, max) => Math.max(0, Math.min(parseFloat(at), max)) + "px";
+  docViewer.style.left = fit(docViewer.style.left, window.innerWidth - docViewer.offsetWidth - 16);
+  docViewer.style.top = fit(docViewer.style.top, window.innerHeight - docViewer.offsetHeight);
+}
+window.addEventListener("resize", keepDocViewerOnScreen);
 
 function closeDocViewer() {
   if (!docViewer) return;

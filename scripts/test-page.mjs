@@ -964,6 +964,15 @@ const checks = {
     p.run('hideTimeoutModal(); transcriptCollapsed = coachingCollapsed = true; wbCssFullscreen = true; syncWbFullscreenUi(); wbCssFullscreen = false; syncWbFullscreenUi()');
     assert.equal(p.run('[transcriptCollapsed, coachingCollapsed]').join(), 'true,true');
   },
+  'the file viewer comes back on screen when the window gets narrower': async () => {
+    const p = page(port);
+    const v = p.el('docViewer');
+    Object.assign(v, { hidden: false, offsetWidth: 420, offsetHeight: 520 });
+    Object.assign(v.style, { left: '736px', top: '72px' });
+    p.ctx.innerWidth = 820; p.ctx.innerHeight = 1180;
+    p.run('keepDocViewerOnScreen()');
+    assert.equal(v.style.left + ' ' + v.style.top, '384px 72px');
+  },
 };
 
 let failed = 0;
