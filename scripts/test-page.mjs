@@ -942,10 +942,28 @@ const checks = {
     c.file = file;
     b.run('renderAccountControls(null); uploadedFiles = [file]; selectedPersona = "skeptic"');
     await made[0].fire('click'); await wait(5);
-    b.run('customTopic.value = materialsEl.value = sessionLanguageEl.value = ""; uploadedFiles = []; selectedPersona = "eager"; restoreScreenAfterSignIn()');
+    b.run('customTopic.value = materialsEl.value = sessionLanguageEl.value = ""; uploadedFiles = []; selectedPersona = "eager"; startBtn.disabled = true; restoreScreenAfterSignIn()');
+    assert.equal(b.run('startBtn.disabled'), false);
     assert.deepEqual(JSON.parse(b.run('JSON.stringify([customTopic.value, materialsEl.value, sessionLanguageEl.value, selectedPersona, uploadedFiles])')),
       ['Tides', 'MY NOTES', 'French', 'skeptic', [file]]);
     assert.equal(c.sessionStorage.getItem('poken_setup_stash'), null);
+    c.pokenAuth.signIn = async () => false; // did not leave after all: nothing is kept for later
+    await made[0].fire('click'); await wait(5);
+    assert.equal(c.sessionStorage.getItem('poken_setup_stash'), null);
+  },
+  'files too big to keep through sign-in are left out, and said so': async () => {
+    const made = [], said = [], b = browser(), c = b.ctx;
+    b.load('app.js');
+    const set = c.sessionStorage.setItem.bind(c.sessionStorage);
+    c.sessionStorage.setItem = (k, v) => { if (v.length > 500) throw new Error('quota'); set(k, v); };
+    c.pokenAuth = { signIn: async () => true, takeReturn: () => 'setup' };
+    c.document.querySelectorAll = () => [{ getAttribute: () => 'setup', replaceChildren() {}, append: e => made.push(e) }];
+    b.el('materials').value = 'MY NOTES'; b.el('fileDropZone').prepend = n => said.push(n.textContent);
+    b.run('renderAccountControls(null); uploadedFiles = [{ name: "a.pdf", base64: "A".repeat(999) }]');
+    await made[0].fire('click'); await wait(5);
+    b.run('materialsEl.value = ""; uploadedFiles = []; restoreScreenAfterSignIn()');
+    assert.deepEqual([b.el('materials').value, b.run('uploadedFiles.length')], ['MY NOTES', 0]);
+    assert.match(said.join(), /too big to keep/);
   },
   'a CSV that Windows calls an Excel file is accepted': async () => {
     const p = await lesson(), csv = { name: 'Class.CSV', type: 'application/vnd.ms-excel', size: 9 };
@@ -967,7 +985,9 @@ const checks = {
     let auth;
     const b = browser({ pokenAuth: { onAuthChange: cb => { auth = cb; } }, addEventListener: (t, f) => { if (t === 'DOMContentLoaded') f(); } });
     b.load('app.js');
+    b.el('materials').value = 'typed while signed out';
     auth({ id: 'a' });
+    assert.equal(b.el('materials').value, 'typed while signed out', 'signing in clears nothing');
     b.run('customTopic.value = "Cells"; materialsEl.value = "my notes"; uploadedFiles.push({ name: "mine.txt", base64: "YQ==", size: 1 }); sessionStorage.setItem(STORED_SESSION_KEY, "{}"); window.pokenSeedQuestion = { question: "why?" }');
     auth({ id: 'a' }); // a token refresh is the same person
     assert.equal(b.run('materialsEl.value'), 'my notes');

@@ -280,14 +280,23 @@ const checks = {
   },
   'the attached file is still attached after sign-in': async () => {
     const away = page(db()); await wait();
+    away.ctx.URL = { createObjectURL: () => 'blob:x', revokeObjectURL() {} };   // the made-up file is not a real Blob
     away.el('learnFile').files = [{ name: 'a.png', size: 1, type: 'image/png' }];
     await away.el('learnFile').fire('change'); await wait();
     await away.learn('Cells');
     away.ctx.pokenStashForSignIn();
     const d = db(), back = page(d, { stash: away.ctx.sessionStorage.getItem('poken_learn_stash') });
     d.auth('A'); await wait();
+    assert.match(away.el('learnUploadText').textContent, /a\.png/);
+    for (const at of [['learnUploadText', 'textContent'], ['learnUploadLabel', 'title']]) assert.equal(back.el(at[0])[at[1]], away.el(at[0])[at[1]]);
     await back.learn('Mitosis');
     assert.equal(back.bodies.at(-1).material, 'SLIDES');
+    // No room for the file's text: the tree still goes, without it.
+    const set = away.ctx.sessionStorage.setItem;
+    away.ctx.sessionStorage.setItem = (k, v) => { if (v.includes('SLIDES')) throw new Error('quota'); set(k, v); };
+    away.ctx.sessionStorage.removeItem('poken_learn_stash');
+    away.ctx.pokenStashForSignIn();
+    assert.equal(JSON.parse(away.ctx.sessionStorage.getItem('poken_learn_stash')).rows.length, 1);
   },
   'a concept from a lesson is explained in the lesson language, not that of a tree left open': async () => {
     const { p } = await signedIn(); await p.learn('Volcanoes'); await wait();
