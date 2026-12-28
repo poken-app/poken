@@ -257,6 +257,18 @@ const checks = {
     await typed; await wait(400);
     assert.ok(!d.t.learn_topics.some(t => t.title === 'Typed by A'));
   },
+  '"Delete all" also takes the topics beyond the fifty listed, and never another person\'s': async () => {
+    for (const change of [false, true]) {
+      const { d, p } = await signedIn(); p.ctx.pokenConfirm = async () => true;
+      for (let i = 0; i < 70; i++) d.t.learn_topics.push({ id: 'a' + i, user_id: 'A', title: 'T' + i });
+      await p.el('learnTopicsBtn').click(); await wait(50);
+      const all = e => [e, ...(e.children || []).flatMap(all)], clear = all(p.el('learnTopics')).find(e => e.className === 'learn-topics-clear');
+      let deletes = 0;   // the account changes with the last delete of the first fifty
+      if (change) d.net.fail = (t, o) => { if (o === 'delete' && t === 'learn_topics' && ++deletes === 50) { d.t.learn_topics = [{ id: 'b', user_id: 'B', title: 'Mine' }]; d.auth('B'); } return false; };
+      await clear.fire('click'); await wait(400);
+      assert.deepEqual(d.t.learn_topics.map(t => t.id), change ? ['b'] : []);
+    }
+  },
   'the question about unsaved work does not put the focus on leaving': async () => {
     const { d, p } = await signedIn(); d.net.fail = (t, o) => o === 'insert';
     let opts; p.ctx.pokenConfirm = async (o) => (opts = o, false);
