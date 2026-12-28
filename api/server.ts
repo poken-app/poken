@@ -344,8 +344,11 @@ export function dominantScript(text: string): Script | null {
 /** A term or two inside a CJK, Arabic or Hindi lesson is not a switch to English, however long ("photosynthesis"),
  * nor is a phrase inside such a sentence. A sentence with four Latin words in a row and no other script is. */
 export function speaksLatin(heard: string): boolean {
-  const text = heard.split(/[.!?。！？؟।\n]/).filter(s => /\p{L}/u.test(s)).pop() ?? '';
-  if (/[^\P{L}\p{Script=Latin}\p{Script=Greek}]/u.test(text)) return false;
+  // The run of sentences at the end with no other script: "That is right. Plants need light." counts as one.
+  const parts = heard.split(/[.!?。！？؟।\n]/).filter(s => /\p{L}/u.test(s));
+  let from = parts.length;
+  while (from && !/[^\P{L}\p{Script=Latin}\p{Script=Greek}]/u.test(parts[from - 1])) from--;
+  const text = parts.slice(from).join(' ');
   return (text.match(/\p{Script=Latin}/gu) || []).length >= 12
     && /(?:\p{Script=Latin}[\p{Script=Latin}'’]*(?:[^\p{L}'’]+|$)){4}/u.test(text);
 }
@@ -1551,6 +1554,9 @@ function buildServer(): http.Server {
     }
 
     async function onTeacherSpeechEnd(media?: { camera?: boolean; whiteboard?: boolean; screen?: boolean }) {
+      // "Please speak English" in a Chinese lesson is filtered out of the transcript, so read what was held back.
+      const asked = droppedRaw && detectLanguageSwitchRequest(droppedRaw);
+      if (asked) switchLanguage(asked, 'request'); // puts the held words back
       const text = teacherTranscriptBuf.trim();
       teacherTranscriptBuf = '';
       droppedRaw = '';

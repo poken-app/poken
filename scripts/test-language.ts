@@ -50,7 +50,7 @@ assert.equal(dominantScript('ok'), null);
 assert.equal(dominantScript('光合作用是 water cycle'), null); // mixed, no 70% majority
 // one English term, however long, is not a switch; a sentence is
 for (const text of ['我们今天讲 photosynthesis', '这个叫做 mitochondria', 'نشرح photosynthesis', 'DNA replication 是', '我们今天讲 the law of supply and demand', 'the law of supply and demand 是什么？', 'نشرح the law of supply and demand']) assert.equal(speaksLatin(text), false, text);
-for (const text of ['So the light reaction happens', "Newton's second law says force", 'ok, now we switch over', '好的。Now we do this in English', 'So the light reaction happens. ']) assert.equal(speaksLatin(text), true, text);
+for (const text of ['OK. That is right. Plants need light. ', '我们开始。 That is right. Plants need light.', 'So the light reaction happens', "Newton's second law says force", 'ok, now we switch over', '好的。Now we do this in English', 'So the light reaction happens. ']) assert.equal(speaksLatin(text), true, text);
 // cleanup guard
 const prompt = 'Raw speech-to-text (may have missing spaces). Task: produce a transcript … Transcription: Change language.';
 assert.equal(cleanupLooksBroken('Change language.', prompt), true);

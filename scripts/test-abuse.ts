@@ -545,6 +545,16 @@ const checks: [string, () => Promise<void>][] = [
     assert.equal(c.of('language_changed')[0].language, 'Simplified Chinese');
     c.ws.close();
   }],
+  ['a short spoken request for English is heard word by word in a Chinese lesson', async () => {
+    const { c, gem } = await lesson({ query: 'topic=x&language=Simplified%20Chinese' });
+    c.send({ type: 'speech_start' });
+    for (const text of ['Please', ' speak', ' English.']) gem.socket.send(JSON.stringify({ serverContent: { inputTranscription: { text } } }));
+    await wait(50);
+    c.send({ type: 'speech_end' });
+    await until('the switch', () => c.of('language_changed').length);
+    assert.equal(c.of('language_changed')[0].language, 'English');
+    c.ws.close();
+  }],
   ['oversized audio is ignored; normal messages pass', async () => {
     const { c, gem } = await lesson();
     c.ws.send(Buffer.alloc(0.9 * MB));

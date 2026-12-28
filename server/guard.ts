@@ -166,7 +166,7 @@ export const isSignIn = (u: URL) => /^(accounts|login|signin|sso|auth)\.[^.]+\./
 // Some pages answer 200 with their own menus and none of what the teacher meant, which would be passed off as
 // read. A Google document has a plain-text export; a video, slides and sheets are reported as not opened.
 export function readableAddress(u: URL): URL {
-  if (/(^|\.)youtube\.com$/i.test(u.hostname) || u.hostname === 'drive.google.com') throw new Error('not a text page');
+  if (/(^|\.)youtube(-nocookie)?\.com\.?$/i.test(u.hostname) || u.hostname === 'drive.google.com') throw new Error('not a text page');
   if (u.hostname !== 'docs.google.com') return u;
   if (/^\/(?:a\/[^/]+\/)?(presentation|spreadsheets)\/(u\/\d+\/)?d\/(?!e\/)/.test(u.pathname)) throw new Error('not a text page');
   const id = /^\/(?:a\/[^/]+\/)?document\/(?:u\/\d+\/)?d\/(?!e\/)([\w-]+)/.exec(u.pathname)?.[1];

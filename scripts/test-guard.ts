@@ -363,7 +363,7 @@ for (const c of ["https://a.com/'", "https://a.com/)", 'http://', "'"]) {
   assert.ok(Date.now() - t < 3_000, JSON.stringify(c));
 }
 // A video or a Google file's own menus must not be passed off as read.
-for (const u of ['https://www.youtube.com/watch?v=x', 'https://youtube.com/shorts/x', 'https://www.youtube.com/@channel', 'https://m.youtube.com/playlist?list=x', 'https://drive.google.com/file/d/AB/view', 'https://docs.google.com/a/school.edu/presentation/d/AB/edit', 'https://docs.google.com/presentation/d/AB/edit', 'https://docs.google.com/spreadsheets/u/0/d/AB/edit'])
+for (const u of ['https://www.youtube.com/watch?v=x', 'https://youtube.com/shorts/x', 'https://www.youtube.com/@channel', 'https://m.youtube.com/playlist?list=x', 'https://www.youtube-nocookie.com/embed/x', 'https://youtube.com./watch?v=x', 'https://drive.google.com/file/d/AB/view', 'https://docs.google.com/a/school.edu/presentation/d/AB/edit', 'https://docs.google.com/presentation/d/AB/edit', 'https://docs.google.com/spreadsheets/u/0/d/AB/edit'])
   assert.throws(() => readableAddress(new URL(u)), u);
 assert.equal(readableAddress(new URL('https://docs.google.com/document/d/A-b_1/edit?usp=sharing')).href, 'https://docs.google.com/document/d/A-b_1/export?format=txt');
 assert.equal(readableAddress(new URL('https://docs.google.com/a/school.edu/document/u/1/d/AB/edit')).href, 'https://docs.google.com/document/d/AB/export?format=txt');
