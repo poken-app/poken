@@ -1398,7 +1398,8 @@
     : Promise.resolve(confirm(opts.body || opts.title));
 
   let topicsRun = 0;
-  async function showTopics() {
+  const NOT_DELETED = "Couldn't delete this. Check your connection and try again.";
+  async function showTopics(notDeleted = []) {
     const run = ++topicsRun;
     const s = store();
     if (!s || !user) { topicsEl.replaceChildren(); return; }
@@ -1432,8 +1433,9 @@
       if (!ok) return;
       moves++;
       clearAll.disabled = true;
-      for (const t of list) await s.deleteTopic(t.id);   // failures stay in the list; re-render shows survivors
-      showTopics();
+      const kept = [];
+      for (const t of list) if (!await s.deleteTopic(t.id)) kept.push(t.id);
+      showTopics(kept);
     });
     h.append(hText, clearAll);
     topicsEl.append(h);
@@ -1452,7 +1454,7 @@
       title.dir = "auto";
       title.textContent = t.title;
       const meta = document.createElement("small");
-      meta.textContent = `${t.language} · ${ago(t.updated_at)}`;
+      meta.textContent = notDeleted.includes(t.id) ? NOT_DELETED : `${t.language} · ${ago(t.updated_at)}`;
       open.append(title, meta);
       open.addEventListener("click", async () => {
         if ((await openTopic(t.id)) === false) meta.textContent = "Couldn't open this. Check your connection and try again.";
@@ -1468,7 +1470,8 @@
         if (!ok) return;
         moves++;
         if (await s.deleteTopic(t.id)) showTopics();   // counts again, and the 51st topic moves up
-        else meta.textContent = "Couldn't delete this. Check your connection and try again.";
+        else if (run === topicsRun) meta.textContent = NOT_DELETED;
+        else showTopics([t.id]);                       // the list was drawn again meanwhile
       });
       row.append(open, del);
       topicsEl.append(row);

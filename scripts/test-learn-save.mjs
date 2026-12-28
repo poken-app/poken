@@ -437,6 +437,19 @@ const checks = {
     assert.equal(p.el('questionsList').children.length, 0);
     await wait(100); assert.match(p.el('questionsList').children[0].textContent, /Nothing open/);
   },
+  'a topic that could not be deleted says so, after "Delete all" and in a list drawn again meanwhile too': async () => {
+    const all = e => [e, ...(e.children || []).flatMap(all)], text = e => all(e).map(c => c.textContent).join(' ');
+    for (const [button, again] of [['learn-topics-clear', false], ['learn-topic-delete', true]]) {
+      const { d, p } = await signedIn(); p.ctx.pokenConfirm = async () => true;
+      d.t.learn_topics.push({ id: 'a', user_id: 'A', title: 'Diary', language: 'English' });
+      await p.el('learnTopicsBtn').click(); await wait(20);
+      d.net.fail = (t, o) => o === 'delete'; d.net.delay = (t, o) => o === 'delete' ? 60 : 0;
+      const pressed = all(p.el('learnTopics')).find(e => e.className === button).fire('click'); await wait(10);
+      if (again) await p.el('learnTopicsBtn').click();
+      await pressed; await wait(150);
+      assert.match(text(p.el('learnTopics')), /Diary.*Couldn't delete this/, button);
+    }
+  },
   'a list that fails to load says so, and what could not be deleted or closed stays': async () => {
     const all = e => [e, ...(e.children || []).flatMap(all)], text = e => all(e).map(c => c.textContent).join(' ');
     const { d, p } = await signedIn(); p.load('open-questions.js'); d.auth('A'); await wait(); p.ctx.pokenConfirm = async () => true;
