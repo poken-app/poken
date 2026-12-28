@@ -1591,7 +1591,7 @@ function renderDocInto(container, doc) {
     el = document.createElement("img");
     el.alt = doc.name;
   } else if (doc.mimeType.includes("officedocument")) {
-    container.textContent = "No preview for this file type."   // whether the student read it, the notice says;
+    container.textContent = "No preview for this file type."; // whether the student read it, the notice says
     return;
   } else {
     el = document.createElement("iframe");
