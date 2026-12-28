@@ -146,15 +146,32 @@
     tableRule: /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/,
     tableRow: /^\s*\|.*\|\s*$/,
   };
-  const EMOJI = / ?(?:[\u{1F1E6}-\u{1F1FF}\u{1F3FB}-\u{1F3FF}\u{FE0F}\u{200D}\u{20E3}]|(?![©®])\p{Extended_Pictographic})+/gu;
+  // Only what shows as emoji goes: ↔ ♂ ✔ are chemistry, genetics and ticks, and Hindi and Persian need the
+  // zero-width joiner. A skin tone, a variation selector or a joined sequence makes the whole thing an emoji.
+  const PICTURE = "\\p{Extended_Pictographic}[\\u{FE0F}\\u{1F3FB}-\\u{1F3FF}]*";
+  const EMOJI = new RegExp(" ?(?:[\\u{1F1E6}-\\u{1F1FF}\\u{1F3FB}-\\u{1F3FF}]|(?![©®])(?:" +
+    PICTURE + "(?:\\u{200D}" + PICTURE + ")+|(?=\\p{Emoji_Presentation}|\\p{Extended_Pictographic}[\\u{FE0F}\\u{1F3FB}-\\u{1F3FF}])" + PICTURE + "))+", "gu");
+  // A line of nothing but signs stays empty, as before: saved branches hang on block numbers.
+  const SIGNS = /[\s\u{1F1E6}-\u{1F1FF}\u{1F3FB}-\u{1F3FF}\u{FE0F}\u{200D}\u{20E3}\p{Extended_Pictographic}]+/gu;
 
   // Inline pass: plain text plus the ranges of it that were **bold**. Bold is the only inline
   // markup kept; the rest is flattened to its visible text before the bold scan.
+  // Stars and brackets that are code or maths, not markup, ride through the clean-up as one private
+  // character each, so no offset moves. Only clear shapes: a missed one is cleaned up like prose.
+  const mask = (s) => s.replace(/\*/g, "\uE000").replace(/\[/g, "\uE001").replace(/\]/g, "\uE002");
+  const unmask = (s) => s.replace(/\uE000/g, "*").replace(/\uE001/g, "[").replace(/\uE002/g, "]");
+
   function parseInline(raw) {
     const flat = raw
-      .replace(/\[([^\]\n]*)\]\([^)\n]*\)/g, "$1")   // [label](url) → label
-      .replace(/`([^`\n]*)`/g, "$1")
-      .replace(EMOJI, "");
+      .replace(/`([^`\n]*)`/g, (_, code) => mask(code))
+      // [label](url) → label. handlers[i](event) is a call: glued to a name, and the target is no address.
+      .replace(/\[([^\]\n]*)\]\(([^)\n]*)\)/g, (m, label, to, at, all) =>
+        /\w$/.test(all.slice(0, at)) && !/[.\/:#]/.test(to) ? mask(m) : label)
+      // x**2, 3 * 4, 2*3
+      .replace(/((?<![A-Za-z*])[A-Za-z]|[\d)\]])\*\*(?=\d+(?![\d*]))/g, (_, a) => `${a}\uE000\uE000`)
+      .replace(/(?<=\d)\*(?=\d)|(?<=\d )\*(?= \d)/g, "\uE000")
+      .replace(EMOJI, "")
+      .replace(/^[\s\S]*$/, (line) => line.replace(SIGNS, "") ? line : "");
     let text = "";
     const bold = [], italic = [];
     // Longest delimiter first: *** is both, ** bold, * italic. Underscores are deliberately not
@@ -176,7 +193,11 @@
     // a position map rather than re-parsing.
     const keep = [];
     let cursor = 0;
-    for (const c of text.matchAll(/\s?\[\d+(?:\s*,\s*\d+)*\]/g)) { keep.push([cursor, c.index]); cursor = c.index + c[0].length; }
+    for (const c of text.matchAll(/\s?\[\d+(?:\s*,\s*\d+)*\]/g)) {
+      // [0, 1] is an interval and x[1] an index; a source is never numbered 0.
+      if ((c.index && /[\[,]\s*0\s*[,\]]/.test(c[0])) || (c[0][0] === "[" && /(^|[\s(=+*\/,;-])[a-z]$/.test(text.slice(0, c.index)))) continue;
+      keep.push([cursor, c.index]); cursor = c.index + c[0].length;
+    }
     keep.push([cursor, text.length]);
     const removedBefore = (i) => { let r = 0, end = 0; for (const [s, e] of keep) { if (i <= s) break; r += s - end; end = e; if (i <= e) break; } return r; };
     const stripped = keep.map(([s, e]) => text.slice(s, e)).join("");
@@ -186,7 +207,7 @@
       .map(([s, e]) => [s - removedBefore(s) - lead, e - removedBefore(e) - lead])
       .map(([s, e]) => [Math.max(0, s), Math.min(out.length, e)])
       .filter(([s, e]) => e > s);
-    return { text: out, bold: remap(bold), italic: remap(italic) };
+    return { text: unmask(out), bold: remap(bold), italic: remap(italic) };
   }
 
   function proseBlocksOf(text) {

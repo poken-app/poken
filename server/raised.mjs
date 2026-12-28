@@ -13,7 +13,8 @@ const BASE = [
 export function raisedMark(before, run, after) {
   // Only text that would otherwise run into what follows it needs a space.
   if (!/[\p{L}\p{N}.,;:!?)\]%"”’'*]$/u.test(before)) return '';
-  if (!/\d/.test(run)) return run.startsWith('[') || /^(?!lle$|ère$|ème$|ier$|eme$)\p{L}{3,}$/iu.test(run) ? ' ' : ''; // 5th, 180oC
+  // e^-x, 2^n and e^(n+1) must not close up: "e-x" is a subtraction and "2n" a product.
+  if (!/\d/.test(run)) return /^(?:[[(&]|[+\-−–=].|[nxkijt]$|i(?:π|&pi;|[a-z])$)/.test(run) || /^(?!lle$|ère$|ème$|ier$|eme$)\p{L}{3,}$/iu.test(run) ? ' ' : ''; // 5th, 180oC
   if (!/^(?:[+\-−–]?\d+|\d+[+\-−–])$/.test(run) || /^(?:[\/⁄]|&frasl;|&#8260;)/.test(after)) return ' ';
   if (/^0\d/.test(run) || /^\s?[$€£¥₹]/.test(after)) return ' '; // 9⁰⁰ o'clock, 12⁵⁰ €
   const charge = /[+\-−–]$/.test(run) && /[A-Z][a-z]?\d*$/.test(before); // Ca^2+, SO4^2-

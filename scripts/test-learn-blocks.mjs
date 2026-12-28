@@ -94,3 +94,23 @@ assert.equal(blocksOf('| a | b |\n|---|---|\n| 1 | 2 |')[0].kind, 'table');
   assert.ok(score('为什么细胞需要线粒体？', '线粒体为细胞提供能量。') >= 6);
   assert.ok(score('为什么细胞需要线粒体？', '我们可以看到，因为水会蒸发。') < 6);
 }
+
+// Code and maths keep their stars and brackets; prose is cleaned as before.
+{
+  const read = (t) => blocksOf(t).map(b => b.text ?? (b.items || []).map(i => i.text).join('|')).join('/');
+  for (const t of ['3 * 4 * 5 = 60', 'x**2 + y**2', 'Call handlers[i](event) now.', 'arr[0] and x[1] = 5.', 'lies in [0, 1].'])
+    assert.equal(read(t), t);
+  assert.equal(read('Use `*args` and `**kwargs`, then `a[1]`.'), 'Use *args and **kwargs, then a[1].');
+  for (const [t, want] of [['**A**denosine **T**ri**P**hosphate', 'Adenosine TriPhosphate'], ['de**oxy**ribo**nucleic** acid', 'deoxyribonucleic acid'], ['H**2**O', 'H2O'],
+    ['Calvin [1] and later [2, 3].', 'Calvin and later.'], ['well known[1].', 'well known.'], ['result holds [1][2].', 'result holds.'], ['叶绿体进行光合作用[1]。', '叶绿体进行光合作用。'],
+    ['[the guide](www.example.com/g) [me](mailto:a@b.c) [n](notes.html)', 'the guide me n']]) assert.equal(read(t), want, t);
+  for (const t of ['* * *', '[1]']) assert.equal(blocksOf(`Above.\n\n${t}\n\nBelow.`).length, 2, t);
+}
+
+// Only emoji are stripped, a skin tone takes its hand with it, and a line of signs is still no block.
+{
+  const read = (t) => blocksOf(t).map(b => b.text).join('/');
+  for (const t of ['H+ + OH- ↔ H2O', 'Cross ♂ × ♀ flies', 'क्‍ष', '© 2026 ®']) assert.equal(read(t), t);
+  for (const e of ['😀', '☝🏽', '✌🏻', '✍🏿', '⛹🏽‍♀️', '🕵🏾', '🏃‍♀', '🧑‍⚕', '🇫🇷', '✔️', '👨‍👩‍👧']) assert.equal(read(`a ${e} b`), 'a b', e);
+  for (const t of ['✔', '↔', '♀', '☀', '✔ ♂']) assert.equal(blocksOf(`Above.\n\n${t}\n\nBelow.`).length, 2, t);
+}

@@ -411,6 +411,15 @@ const checks: [string, () => Promise<void>][] = [
     assert.ok(kept.length <= 60_000);
     c.ws.terminate();
   }],
+  ['linked pages make room for a new file before the notes do', async () => {
+    const page = (n: number) => `\n\n---\n[The teacher shared a link: https://x.y/${n}]\nPage context:\n${'p'.repeat(6_000)}`;
+    const { c } = await lesson({}, d => d.send({ type: 'resume', token: { v: 1 }, materialsContext: 'NOTESTART ' + 'n'.repeat(40_000) + page(1) + page(2) + page(3) }));
+    share(c, 'late.txt', Buffer.from('LATEFILE ' + 'f'.repeat(15_000)));
+    await until('it to be read', () => c.of('material_processed').length);
+    const kept = c.of('session_context').at(-1).materialsContext;
+    assert.ok(kept.startsWith('NOTESTART') && kept.includes('LATEFILE'), 'notes and file are both there');
+    c.ws.terminate();
+  }],
   ['a connection that went silent gives up its place and its Gemini session', async () => {
     const real = globalThis.setInterval;
     // The server pings every 25 s; only those timers are shortened.

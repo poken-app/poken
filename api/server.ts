@@ -1512,7 +1512,13 @@ function buildServer(): http.Server {
         if (content) {
           // A later Gemini session without a resumption handle learns of the file only from here.
           // When it is full the oldest text goes: the files just shared are the ones being talked about.
-          materialsContext = (materialsContext + '\n\n---\n[From file: ' + name + ']\n' + content).slice(-MAX_MATERIALS_CHARS * 2);
+          let all = materialsContext + '\n\n---\n[From file: ' + name + ']\n' + content;
+          // Linked pages make room first: a link must not cost the teacher's notes or files.
+          for (let less = ''; all.length > MAX_MATERIALS_CHARS * 2 && less !== all; ) {
+            less = all;
+            all = all.replace(/\n\n---\n\[The teacher shared a link:(?:(?!\n\n---\n)[\s\S])*/, '');
+          }
+          materialsContext = all.slice(-MAX_MATERIALS_CHARS * 2);
           sendJson({ type: 'session_context', materialsContext });
         }
         sendJson({ type: 'material_processed', filename: name, ...(content
