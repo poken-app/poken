@@ -1303,6 +1303,18 @@ const checks = {
       assert.deepEqual(tried, next === 'someone else' ? ['u'] : ['u', 'u'], next);
     }
   },
+  'Learn: an upload cut off by the server after two minutes is not called no connection': async () => {
+    for (const [took, said] of [[121_000, /try a smaller file/], [500, /No connection/]]) {
+      const b = browser(), c = b.ctx; let t = 1e12;
+      c.Date = class extends Date { static now() { return t; } };
+      c.pokenStore = { onAuthChange() {} };
+      c.fetch = async () => { t += took; throw new TypeError('Failed to fetch'); };
+      b.load('learn.js');
+      b.el('learnFile').files = [{ name: 'deck.pdf', type: 'application/pdf', size: 1000 }];
+      await b.el('learnFile').fire('change'); await wait(10);
+      assert.match(b.el('learnUploadText').textContent, said);
+    }
+  },
   'a retried save does not repeat a question saved meanwhile': async () => {
     const b = browser(), c = b.ctx, stored = []; let down = true;
     const query = { select: () => query, eq: () => query, is: async () => ({ data: stored.map(question => ({ question })) }),

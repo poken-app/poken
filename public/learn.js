@@ -474,7 +474,7 @@
       return;
     }
     setUpload("busy", "Reading…");
-    const mine = ++uploads;
+    const mine = ++uploads, began = Date.now();
     try {
       const res = await fetch("/api/learn/material", {
         method: "POST",
@@ -500,7 +500,8 @@
       console.warn("[Poken][Learn] upload failed:", err);
       if (mine !== uploads) return;
       // The server's whole sentence: cut at 40 letters it lost "Try again in a minute".
-      failUpload(err.name === "TimeoutError" ? "Took too long, try again" : err.name === "TypeError" ? "No connection, try again" : err.message || "Couldn't read that", 8000);
+      // The server hangs up on an upload after two minutes: on a slow line that is not "no connection", and the same file fails again.
+      failUpload(err.name === "TimeoutError" || (err.name === "TypeError" && Date.now() - began > 100_000) ? "Took too long, try a smaller file" : err.name === "TypeError" ? "No connection, try again" : err.message || "Couldn't read that", 8000);
     }
   }
 
