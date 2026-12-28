@@ -365,6 +365,9 @@ future model swap goes quiet:
 - Text kept for a whole lesson goes through `clip()`: a plain `slice` keeps the entire original message in memory.
 - Anything sent during a lesson goes through `wsSend()`. A new socket is open before the server can use it, so
   `ws.send` there loses the message. `session_ready` marks the moment it can.
+- The server answers every `text_input` with `typed_ok`, except once a handover has begun, and the page sends
+  unanswered lines again on the next connection. Any new early return in that message must still answer, or a line
+  is sent twice.
 - Reading files takes turns (`takeTurn()`): 30 people sharing a 3 MB photo at once peaked at 350 MB locally.
 - The timed handover waits until nobody is speaking and no answer is owed (at most 20 s), then puts words still being processed in the token. The
   token is all the next connection knows.
