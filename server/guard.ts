@@ -159,7 +159,6 @@ const publicLookup = (host: string, opts: any, cb: any) => {
   });
 };
 
-/** GET a public http(s) page as text. Throws on anything private, non-text or non-200. */
 // By the address only. The path counts at its start, so a guide at /docs/auth is still a page, and the
 // host needs a name in front of its domain, so login.gov is still a site.
 export const isSignIn = (u: URL) => /^(accounts|login|signin|sso|auth)\.[^.]+\./i.test(u.hostname)
@@ -175,6 +174,7 @@ export function readableAddress(u: URL): URL {
   return id ? new URL(`https://docs.google.com/document/d/${id}/export?format=txt`) : u;
 }
 
+/** GET a public http(s) page as text. Throws on anything private, non-text or non-200. */
 export async function fetchPublicText(raw: string, { maxBytes = 2_000_000, timeoutMs = 8_000, maxHops = 8 } = {}): Promise<string> {
   const signal = AbortSignal.timeout(timeoutMs); // one deadline for every hop and the body
   let url = new URL(raw);
@@ -224,8 +224,6 @@ export async function fetchPublicText(raw: string, { maxBytes = 2_000_000, timeo
   throw new Error('too many redirects');
 }
 
-/** Page HTML to plain text. Every pattern stops at the next `<` or runs to the end once, so hostile
- *  input ("<<<<…", "<script<script…") costs linear time instead of blocking the event loop. */
 /** What of a linked page goes to the student, saying so when that is not all of it. */
 export function linkText(all: string, max = 6000) {
   return all.length > max ? { text: `${clip(all, max)}\n\n[The page goes on. You only have this first part of it.]`, cut: true } : { text: all, cut: false };
@@ -264,6 +262,8 @@ function markRaised(html: string): string {
   }).join('');
 }
 
+/** Page HTML to plain text. Every pattern stops at the next `<` or runs to the end once, so hostile
+ *  input ("<<<<…", "<script<script…") costs linear time instead of blocking the event loop. */
 export function htmlToReadableText(html: string): string {
   return markRaised(html)
     // Whichever opens first: a tag inside a comment is no tag, and a comment sign inside a script no comment.

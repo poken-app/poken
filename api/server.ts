@@ -1632,7 +1632,7 @@ function buildServer(): http.Server {
     function maybeCoach(text: string, media?: MediaFlags) {
       const now = Date.now();
       if (now <= coachingCooldown) return;
-      if ((text.match(/\p{Script=Han}|[^\s\p{Script=Han}]+/gu)?.length ?? 0) < 12) return; // Chinese has no spaces   // too short to coach — and must not consume the cooldown
+      if ((text.match(/\p{Script=Han}|[^\s\p{Script=Han}]+/gu)?.length ?? 0) < 12) return; // too short to coach, and must not consume the cooldown (Chinese has no spaces)
       coachingCooldown = now + COACHING_COOLDOWN_MS;
       generateCoachingTip(ai, topic, text, media ?? mediaState).then(tip => {
         if (tip) sendJson({ type: 'coaching_tip', tip });

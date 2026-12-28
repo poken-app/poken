@@ -20,7 +20,6 @@ export interface VideoAnalysisResult {
 }
 
 const FAST_MODEL = 'gemini-2.5-flash';
-const MAX_VIDEO_BYTES = 100 * 1024 * 1024;
 
 const SUPPORTED_VIDEO_MIMES = new Set([
   'video/mp4',
@@ -61,14 +60,9 @@ export async function processVideoMaterial(
   buf: Buffer,
   filename: string,
   mime: string,
-  onProgress?: (stage: string, detail?: string) => void,
 ): Promise<VideoAnalysisResult> {
   const sizeMB = Math.round(buf.length / 1024 / 1024);
-  if (buf.length > MAX_VIDEO_BYTES) {
-    throw new Error(`Video too large (${sizeMB}MB). Maximum is ${MAX_VIDEO_BYTES / 1024 / 1024}MB.`);
-  }
 
-  onProgress?.('uploading', 'Uploading video to AI...');
   console.log(`[Video] Uploading (${sizeMB}MB)...`);
   let fileUri: string;
   let fileName: string;
@@ -84,15 +78,12 @@ export async function processVideoMaterial(
     throw new Error(`Failed to upload video: ${e.message}`);
   }
 
-  onProgress?.('processing', 'Processing video...');
   console.log(`[Video] Waiting for File API processing...`);
   await waitForFileActive(ai, fileName, (elapsed, state) => {
     console.log(`[Video] Still processing... (${elapsed}s elapsed, state: ${state})`);
-    onProgress?.('processing', `Processing video... (${elapsed}s)`);
   });
   console.log(`[Video] File is ACTIVE and ready`);
 
-  onProgress?.('analyzing', 'Analyzing video content...');
   console.log(`[Video] Running analysis...`);
   try {
     const gen = await ai.models.generateContent({

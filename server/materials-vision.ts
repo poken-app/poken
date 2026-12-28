@@ -6,7 +6,6 @@ import type { GoogleGenAI } from '@google/genai';
 import { pdfTextLayer } from './materials-extract.js';
 
 export interface VisualElement {
-  page?: number;
   label: string;
   type: 'figure' | 'chart' | 'table' | 'equation' | 'diagram' | 'photo' | 'other';
   description: string;
@@ -17,7 +16,7 @@ export interface VisionAnalysisResult {
   visualElements: VisualElement[];
   pageCount?: number;
   filename: string;
-  type: 'pdf' | 'image' | 'text' | 'pptx';
+  type: 'pdf' | 'image';
 }
 
 type VisualType = VisualElement['type'];
@@ -29,8 +28,6 @@ const FAST_MODEL = 'gemini-2.5-flash';
 const NO_THINKING = { thinkingConfig: { thinkingBudget: 0 } };
 // Below this much embedded text per page a PDF is treated as scanned and sent to vision.
 const MIN_TEXT_CHARS_PER_PAGE = 100;
-const MAX_INLINE_PDF_BYTES = 20 * 1024 * 1024;
-const MAX_IMAGE_BYTES = 50 * 1024 * 1024;
 const FILE_POLL_INTERVAL_MS = 3_000;
 const FILE_TIMEOUT_MS = 5 * 60 * 1000;
 
@@ -102,28 +99,9 @@ export async function readPdf(ai: GoogleGenAI, buf: Buffer, filename: string, al
 }
 
 async function analyzePdfWithVision(ai: GoogleGenAI, buf: Buffer, filename: string): Promise<VisionAnalysisResult> {
-  let fileUri: string | undefined;
-  // Past the inline request limit, go through the File API (falling back to inline if that fails).
-  if (buf.length > MAX_INLINE_PDF_BYTES) {
-    try {
-      const uploaded = await ai.files.upload({
-        file: new Blob([new Uint8Array(buf)], { type: 'application/pdf' }),
-        config: { displayName: filename },
-      });
-      fileUri = uploaded.uri;
-      await waitForFileActive(ai, uploaded.name!);
-    } catch (e) {
-      console.error('[Vision] File API upload failed, falling back to inline:', e);
-    }
-  }
-
-  const filePart = fileUri
-    ? { fileData: { fileUri, mimeType: 'application/pdf' } }
-    : { inlineData: { mimeType: 'application/pdf', data: buf.toString('base64') } };
-
   const gen = await ai.models.generateContent({
     model: FAST_MODEL,
-    contents: [{ role: 'user', parts: [filePart, { text: PDF_ANALYSIS_PROMPT }] }],
+    contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'application/pdf', data: buf.toString('base64') } }, { text: PDF_ANALYSIS_PROMPT }] }],
     config: NO_THINKING,
   });
   const raw = (gen.text || '').trim();
@@ -150,8 +128,6 @@ export async function analyzeImageWithVision(
   mimeType: string,
   filename: string,
 ): Promise<VisionAnalysisResult> {
-  if (buf.length > MAX_IMAGE_BYTES) throw new Error('That image is too large.');
-
   const gen = await ai.models.generateContent({
     model: FAST_MODEL,
     contents: [{
@@ -183,7 +159,7 @@ export function formatForContext(result: VisionAnalysisResult): string {
   if (result.text.trim()) parts.push('### Content\n' + result.text.trim());
   if (result.visualElements.length) {
     const lines = result.visualElements.map(v =>
-      `- **[${v.type.toUpperCase()}] ${v.label}${v.page ? ` (page ${v.page})` : ''}:** ${v.description}`);
+      `- **[${v.type.toUpperCase()}] ${v.label}:** ${v.description}`);
     parts.push('### Visual Elements\n' + lines.join('\n'));
   }
   return parts.join('\n\n');
