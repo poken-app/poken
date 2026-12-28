@@ -407,6 +407,7 @@ let currentTeacherEntry = null;
 let currentStudentEntry = null;
 let lastTeacherFinalizedAt = 0;
 let lastStudentFinalizedAt = 0;
+const lastEntryOf = {};   // by type: the line that words arriving just after it closed belong to
 const STALE_CHUNK_WINDOW_MS = 600;
 const liveCleanupTimers = new Map();
 const liveCleanupInFlight = new Map();
@@ -960,10 +961,17 @@ function stopPlayback() {
 // ── Transcript management ────────────────────────────────────────────────────
 // New lines are followed until the teacher scrolls back to reread. Only a scroll changes that: a panel that
 // shrinks (the board opens) moves the end away too.
-let followTranscript = true;
+let followTranscript = true, transcriptSize = "";
+const sizeOfTranscript = () => transcriptBody.clientWidth + "x" + transcriptBody.clientHeight;
 transcriptBody.addEventListener("scroll", () => {
+  // A tablet turned round rewraps the lines, and the browser scrolls by itself: that is not the teacher.
+  if (transcriptSize && sizeOfTranscript() !== transcriptSize) return;
   followTranscript = transcriptBody.scrollHeight - transcriptBody.scrollTop - transcriptBody.clientHeight < 60;
 });
+if (window.ResizeObserver) new ResizeObserver(() => {
+  transcriptSize = sizeOfTranscript();
+  if (followTranscript) transcriptBody.scrollTop = transcriptBody.scrollHeight;
+}).observe(transcriptBody);
 
 function addTranscriptEntry(speaker, type) {
   const id = ++transcriptEntryId;
@@ -983,7 +991,7 @@ function addTranscriptEntry(speaker, type) {
   transcriptBody.appendChild(div);
   if (followTranscript) transcriptBody.scrollTop = transcriptBody.scrollHeight;
 
-  return { id, el: div, textEl: txt, rawText: "", speaker, type };
+  return (lastEntryOf[type] = { id, el: div, textEl: txt, rawText: "", speaker, type });
 }
 
 function rememberTranscriptContext(speaker, text) {
@@ -1013,6 +1021,9 @@ function appendToEntry(entry, chunk, options) {
   if (predict && live) scheduleLiveCleanup(entry);
   if (followTranscript) transcriptBody.scrollTop = transcriptBody.scrollHeight;
 }
+
+// Tidying trims a closed line, so a sentence added afterwards would run into it.
+const spaced = (entry, more) => (/[.?!]$/.test(entry.rawText) && !/^\s/.test(more) ? " " : "") + more;
 
 function scheduleLiveCleanup(entry) {
   if (!entry || !entry.rawText.trim()) return;
@@ -1081,11 +1092,13 @@ async function cleanupEntry(entry, showCleaningState = true) {
   }
   entry.final = true;
   if (showCleaningState) entry.textEl.classList.add("cleaning");
+  const sent = entry.rawText;
   try {
     const cleaned = await requestTranscriptCleanup(entry, entry.rawText, "final", {
       context: buildTranscriptContext(entry),
       materials: (sessionMaterials || "").substring(0, 2000),
     });
+    if (entry.rawText !== sent) return;   // more words arrived meanwhile: a tidier old text must not replace them
     const text = isSaneCleanup(cleaned, entry.rawText) ? cleaned : entry.rawText;
     entry.rawText = text;
     entry.textEl.textContent = text;
@@ -3166,8 +3179,9 @@ async function connect(opts = {}) {
       if (msg.type === "teacher_transcript" && msg.text) {
         resetIdleTimer();
         if (!currentTeacherEntry) {
-          if (Date.now() - lastTeacherFinalizedAt < STALE_CHUNK_WINDOW_MS) {
-            // Stale chunk arriving after teacher turn was finalized — drop it
+          if (lastEntryOf.teacher && Date.now() - lastTeacherFinalizedAt < STALE_CHUNK_WINDOW_MS) {
+            // The end of what was just closed (it lands after the pause is noticed): it goes on that line.
+            appendToEntry(lastEntryOf.teacher, spaced(lastEntryOf.teacher, msg.text), { live: true });
           } else {
             // Close student entry if AI was still mid-response when teacher started speaking
             if (currentStudentEntry) {
@@ -3193,8 +3207,13 @@ async function connect(opts = {}) {
         const expectedSpeaker = "Student";
 
         if (!currentStudentEntry) {
-          if (Date.now() - lastStudentFinalizedAt < STALE_CHUNK_WINDOW_MS) {
-            // Stale chunk arriving after student turn was finalized — drop it
+          const last = lastEntryOf.student;
+          if (last && Date.now() - lastStudentFinalizedAt < STALE_CHUNK_WINDOW_MS) {
+            // The end of a closed reply, or a new one right behind it: either way the words are kept, on
+            // that line. While nothing has come after it, the line is open again.
+            last.rawText += spaced(last, "");
+            if (transcriptBody.lastElementChild === last.el) currentStudentEntry = last;
+            else appendToEntry(last, msg.text, { live: true });
           } else {
             // Close teacher entry if it was left open
             if (currentTeacherEntry) {
@@ -3212,8 +3231,8 @@ async function connect(opts = {}) {
       // Solo turn complete
       if (msg.type === "turn_complete") {
         suppressAudio = false;
-        lastStudentFinalizedAt = Date.now();
         const studentEntry = currentStudentEntry;
+        if (studentEntry) lastStudentFinalizedAt = Date.now();
         currentStudentEntry = null;
         if (studentEntry && studentEntry.rawText.trim()) {
           cleanupEntry(studentEntry, false).catch(() => {});

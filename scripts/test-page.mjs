@@ -1049,6 +1049,9 @@ const checks = {
     body.scrollTop = 600; body.fire('scroll');
     body.clientHeight = 200;   // the board opens: no scroll, and the end is further away
     say(); assert.equal(body.scrollTop, 1000);
+    // Turned round, the panel is another size and the browser scrolls by itself: following goes on.
+    p.run("transcriptSize = '300x900'"); body.scrollTop = 100; body.fire('scroll');
+    say(); assert.equal(body.scrollTop, 1000);
   },
   'a refusal outlives a dropped connection, not its lesson, and a long name wraps': async () => {
     const p = await lesson();
@@ -1059,6 +1062,24 @@ const checks = {
     assert.equal(p.run("sessionToast.classList.contains('visible')"), false);
     const css = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8').match(/^    \.session-toast \{[^}]*\}/m)[0];
     assert.match(css, /overflow-wrap: anywhere/);
+  },
+  'words that arrive just after a line closed are kept on it, and tidying does not undo them': async () => {
+    const p = await lesson(), body = p.el('transcriptBody');
+    body.children.length = 0;
+    Object.defineProperty(body, 'lastElementChild', { get: () => body.children.at(-1) });
+    const feed = m => p.run(`ws.onmessage({ data: ${JSON.stringify(JSON.stringify(m))} })`);
+    const lines = () => body.children.map(e => e.children[1].textContent);
+    let answer; p.run('requestTranscriptCleanup = () => new Promise(r => { globalThis.tidy = r; })');
+    await feed({ type: 'transcript', text: 'Is it green?' }); await feed({ type: 'turn_complete' });
+    await feed({ type: 'transcript', text: 'WAIT, why?' });
+    p.run("tidy('Is it green?')"); await wait(10);
+    assert.deepEqual(lines(), ['Is it green? WAIT, why?']);
+    await feed({ type: 'turn_complete' }); await wait(700);
+    await feed({ type: 'teacher_transcript', text: 'Leaves use light ' });
+    p.run('lastTeacherFinalizedAt = Date.now(); currentTeacherEntry = null');   // the pause was noticed
+    await feed({ type: 'teacher_transcript', text: 'and water.' });
+    assert.equal(lines()[1], 'Leaves use light and water.');
+    p.run('disconnect(true)');
   },
 };
 
