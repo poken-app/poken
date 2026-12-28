@@ -250,7 +250,8 @@ function markRaised(html: string): string {
 
 export function htmlToReadableText(html: string): string {
   return markRaised(html)
-    .replace(/<(script|style)\b[\s\S]*?(?:<\/\1\s*>|$)/gi, ' ')
+    // Whichever opens first: a tag inside a comment is no tag, and a comment sign inside a script no comment.
+    .replace(/<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<(script|style)\b[\s\S]*?(?:<\/\1\s*>|$)/gi, ' ')
     // A long menu used to be all that fit. Only a closed <nav> goes: from its last opening tag to its end.
     .split(/<\/nav\s*>/i).map((part, i, parts) => {
       const open = i < parts.length - 1 ? Math.max(part.lastIndexOf('<nav'), part.lastIndexOf('<NAV')) : -1;
