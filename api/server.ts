@@ -1425,6 +1425,10 @@ function buildServer(): http.Server {
       if (!chunk) { if (rawChunk.trim()) droppedRaw += rawChunk; return; }
       teacherTranscriptBuf = joinChunk(teacherTranscriptBuf, chunk);
       sendJson({ type: 'teacher_transcript', text: chunk });
+      // Words held back by a new session are transcribed after speech_end has already settled: settle again.
+      if (!teacherSpeaking && !speechEndSettleTimer && !reflectionRequested) {
+        speechEndSettleTimer = setTimeout(() => { speechEndSettleTimer = null; onTeacherSpeechEnd(); }, SPEECH_END_SETTLE_MS);
+      }
     }
 
     function flushBlackout() {

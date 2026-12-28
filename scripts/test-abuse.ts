@@ -302,6 +302,16 @@ const checks: [string, () => Promise<void>][] = [
     assert.match(prompts.findLast(p => p.includes('topicsCovered'))!, /memory cells last for decades.*oh I see/s);
     c.ws.close();
   }],
+  ['words transcribed after the settle wait still reach the lesson log', async () => {
+    const { c, gem } = await lesson();
+    c.send({ type: 'speech_start' });
+    c.ws.send(Buffer.alloc(4096, 1));
+    c.send({ type: 'speech_end' });
+    await wait(1500);
+    gem.socket.send(JSON.stringify({ serverContent: { inputTranscription: { text: 'LATEWORDS' } } }));
+    await until('a token with them', () => JSON.stringify(c.of('session_state').at(-1) ?? '').includes('LATEWORDS'));
+    c.ws.terminate();
+  }],
   ['7. a message over 1 MB closes that connection only', async () => {
     const { c } = await lesson();
     const other = await connect();
