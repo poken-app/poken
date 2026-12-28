@@ -197,7 +197,7 @@
     const have = new Set(open.filter(q => q.topicTitle === topic.title.trim()).map(q => key(q.question)));
     const withIds = list.filter(q => !have.has(key(q.question)) && have.add(key(q.question)))
       .map(q => ({ id: crypto.randomUUID(), question: q.question, reason: q.reason }));
-    return s.saveOpenQuestions(topic, withIds);
+    return s.saveOpenQuestions(topic, withIds, undefined, user.id);
   };
 
   linkEl.addEventListener("click", show);
