@@ -504,6 +504,12 @@ const checks = {
     assert.equal(p.run('left'), 0, 'a reflection that came meanwhile stays');
     p.run('disconnect(true)'); p.run('clearTimeout(setupTimer)');
   },
+  'a message cut by the box is said to be cut': async () => {
+    const p = await lesson();
+    p.el('chatInput').value = 'x'.repeat(8000); await p.el('chatInput').fire('input', {});
+    assert.match(p.el('sessionToast').textContent, /first 8,000/);
+    p.run('disconnect(true)');
+  },
   'line breaks kept in the chat box are sent as line breaks': async () => {
     const p = await lesson();
     p.el('chatInput').value = 'a\u2028  b'; p.run('sendChatMessage()'); await wait(50);
