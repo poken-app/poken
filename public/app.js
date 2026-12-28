@@ -848,7 +848,7 @@ function setStatus(msg, type) {
   statusText.title = msg; // the line is clipped to one row in CSS; hover shows the full text
   statusDot.className = "status-dot" + (type === "connected" ? " connected" : type === "error" ? " error" : "");
   // The full-screen board covers the status line; the toast is above it.
-  if (type === "error" && isWbFullscreenActive()) { showSessionToast(msg, "error"); hideSessionToastIn(8000); }
+  if (type === "error" && isWbFullscreenActive()) showProblem(msg);
 }
 
 // ── PCM helpers ──────────────────────────────────────────────────────────────
@@ -1750,9 +1750,17 @@ if (toggleCoachingBtn) {
 }
 
 // ── In-session file drop and upload ─────────────────────────────────────────
-let toastShown = 0;
+let toastShown = 0, problemUntil = 0;
 function showSessionToast(message, style, withProgress = false) {
   if (!sessionToast) return;
+  // A problem stays until it can be read: "Analyzing…" or "Switched to…" would replace it at once, and a second problem joins it.
+  const problemShowing = Date.now() < problemUntil;
+  if (style !== "error") { if (problemShowing) return; }
+  else {
+    const shown = sessionToast.textContent;
+    if (problemShowing) message = shown.includes(message) ? shown : `${shown} ${message}`;
+    problemUntil = Date.now() + 8000;
+  }
   toastShown++;
   sessionToast.textContent = message;
   if (withProgress) {
@@ -1764,12 +1772,19 @@ function showSessionToast(message, style, withProgress = false) {
   sessionToast.className = "session-toast visible" + (style ? " toast-" + style : "");
 }
 function hideSessionToast() {
+  problemUntil = 0;
   sessionToast?.classList.remove("visible");
 }
 /** Hides the toast on screen now, and never a newer one that took its place. */
 function hideSessionToastIn(ms) {
+  if (Date.now() + ms < problemUntil) return;   // the toast this was for was not shown
   const mine = toastShown;
   setTimeout(() => { if (mine === toastShown) hideSessionToast(); }, ms);
+}
+
+function showProblem(message) {
+  showSessionToast(message, "error");
+  hideSessionToastIn(8000);
 }
 
 // In-session material analyses still awaiting the server's material_processed ack.
@@ -1785,8 +1800,7 @@ function resetMaterialAnalyses(lessonGoesOn = false) {
   const lost = sessionDocs.filter(d => d.reading);
   for (const d of lost) { URL.revokeObjectURL(d.url); sessionDocs.splice(sessionDocs.indexOf(d), 1); }
   if (viewMaterialBtn) viewMaterialBtn.hidden = !sessionDocs.length;
-  showSessionToast(`The connection dropped before your student read ${lost.map(d => `"${d.name}"`).join(", ")}. Share it again.`, "error");
-  hideSessionToastIn(8000);
+  showProblem(`The connection dropped before your student read ${lost.map(d => `"${d.name}"`).join(", ")}. Share it again.`);
 }
 
 // In-session uploads only infer document types from the extension; other untyped files are refused.
@@ -1802,15 +1816,13 @@ async function sendSessionMaterialFile(file) {
   const problem = fileProblem(file, mimeType);
   const base64 = problem ? "" : await readFileBase64(file);
   if (!base64) {
-    showSessionToast(problem || `Couldn't read "${file.name}".`, "error");
-    hideSessionToastIn(5000);
+    showProblem(problem || `Couldn't read "${file.name}".`);
     return;
   }
 
   // Not queued: the queue is for speech, and the server is not ready for a file until the lesson is back.
   if (handoverInProgress || !wsOpen()) {
-    showSessionToast(`"${file.name}" was not shared. Try again once you're reconnected.`, "error");
-    hideSessionToastIn(5000);
+    showProblem(`"${file.name}" was not shared. Try again once you're reconnected.`);
   } else {
     try {
       sendFile(ws, { name: file.name, mimeType, base64 });
@@ -3085,16 +3097,17 @@ async function connect(opts = {}) {
       // Handover / resume bookkeeping
       if (msg.type === "session_context") { materialsContext = msg.materialsContext || ""; }
       if (msg.type === "notice" && msg.message) {
-        showSessionToast(msg.message, "error");
-        hideSessionToastIn(8000);
+        showProblem(msg.message);
       }
       if (msg.type === "material_processed" && materialAnalysesInFlight > 0) {
         materialAnalysesInFlight--;
         const read = sessionDocs.find(d => d.reading && d.name.slice(0, 200) === msg.filename);
         if (read) read.reading = false;
-        if (materialAnalysesInFlight === 0 || msg.reason) {
-          showSessionToast(msg.reason || (msg.failed ? `Couldn't read "${msg.filename}"` : `Shared "${msg.filename}" with class`), msg.failed || msg.reason ? "error" : "success");
-          hideSessionToastIn(msg.reason ? 5000 : 2800);
+        if (msg.failed || msg.reason) {
+          showProblem(msg.reason || `Couldn't read "${msg.filename}".`);
+        } else if (materialAnalysesInFlight === 0) {
+          showSessionToast(`Shared "${msg.filename}" with class`, "success");
+          hideSessionToastIn(2800);
         }
         if (!msg.failed) {
           const doc = sessionDocs.find((d) => d.name === msg.filename) || sessionDocs[sessionDocs.length - 1];
@@ -3370,7 +3383,7 @@ chatInput.addEventListener("keydown", e => { if (e.key === "Enter" && !e.isCompo
 // A one-line box drops the line breaks of pasted code and table rows. It keeps U+2028, which is sent as one.
 chatInput.addEventListener("paste", e => { const t = e.clipboardData?.getData("text/plain"); if (/[\r\n]/.test(t) && document.execCommand("insertText", false, t.replace(/\r\n?|\n/g, "\u2028"))) e.preventDefault(); });
 // The box cuts a long paste at its maxlength without saying so.
-chatInput.addEventListener("input", () => { if (chatInput.value.length >= 7999) { showSessionToast("Only the first 8,000 characters fit in a message. Upload longer notes as a file.", "error"); hideSessionToastIn(8000); } });
+chatInput.addEventListener("input", () => { if (chatInput.value.length >= 7999) { showProblem("Only the first 8,000 characters fit in a message. Upload longer notes as a file."); } });
 
 // Keyboard shortcuts (when not typing)
 document.addEventListener("keydown", e => {

@@ -384,7 +384,7 @@
     el?.addEventListener("drop", tell);
   }
 
-  // For an error page with no sentence of its own. 40 characters at most: the Upload label cuts there.
+  // For an error page with no sentence of its own.
   const httpSaid = (status) => status >= 400 && status < 500 ? `That didn't work (error ${status}). Try again.` : "The server had a problem. Try again.";
 
   const MAX_UPLOAD_MB = 8;
@@ -493,7 +493,8 @@
     } catch (err) {
       console.warn("[Poken][Learn] upload failed:", err);
       if (mine !== uploads) return;
-      failUpload(err.name === "TimeoutError" ? "Took too long, try again" : err.message?.slice(0, 40) || "Couldn't read that", 5000);
+      // The server's whole sentence: cut at 40 letters it lost "Try again in a minute".
+      failUpload(err.name === "TimeoutError" ? "Took too long, try again" : err.name === "TypeError" ? "No connection, try again" : err.message || "Couldn't read that", 8000);
     }
   }
 

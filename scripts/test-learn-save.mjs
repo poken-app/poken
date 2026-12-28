@@ -353,6 +353,13 @@ const checks = {
     await p.el('learnTopicsBtn').click(); await wait(20);
     assert.match(text(p.el('learnTopics')), /Couldn't load your topics/);
   },
+  'why an upload was refused is shown whole': async () => {
+    const { p } = await signedIn(), said = 'Too busy to read that just now. Try again in a minute.';
+    p.ctx.fetch = async () => ({ ok: false, status: 503, json: async () => ({ error: said }) });
+    p.el('learnFile').files = [{ name: 'a.png', size: 1, type: 'image/png' }];
+    await p.el('learnFile').fire('change'); await wait();
+    assert.equal(p.el('learnUploadText').textContent, said);
+  },
   'the question about unsaved work does not put the focus on leaving': async () => {
     const { d, p } = await signedIn(); d.net.fail = (t, o) => o === 'insert';
     let opts; p.ctx.pokenConfirm = async (o) => (opts = o, false);

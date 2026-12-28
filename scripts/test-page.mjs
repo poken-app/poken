@@ -409,6 +409,25 @@ const checks = {
     await until('the notice', () => got(p, 'notice').some(m => /your notes/.test(m.message)));
     p.run('disconnect(true)');
   },
+  'a refused file stays on screen while the next one is read': async () => {
+    const p = await lesson();
+    p.ctx.Blob = Blob;
+    p.run('readFileBase64 = async () => "aGk="');
+    const file = (name, type) => Object.assign(new Blob(['hi'], { type }), { name });
+    p.ctx.a = file('budget.xlsx', 'application/vnd.ms-excel'); p.ctx.b = file('notes.txt', 'text/plain');
+    p.run('sendSessionMaterialFile(a); sendSessionMaterialFile(b)');
+    await until('the answer', () => got(p, 'material_processed').length);
+    await wait(50);
+    assert.match(p.el('sessionToast').textContent, /can't read "budget\.xlsx"/);
+    // Every other problem too: a second one joins it, good news waits, and does not hide it early.
+    p.run('showProblem("Not sent."); showProblem("Not sent."); showSessionToast("Switched to Hindi", "success"); hideSessionToastIn(20)');
+    await wait(60);
+    assert.match(p.el('sessionToast').textContent, /budget\.xlsx.*[^.]\. Not sent\.$/);
+    assert.ok(p.el('sessionToast').className.includes('visible'));
+    p.run('hideSessionToast(); showSessionToast("Switched to Hindi", "success")');
+    assert.equal(p.el('sessionToast').textContent, 'Switched to Hindi');
+    p.run('disconnect(true)');
+  },
   'a file the student had not read when the connection dropped is reported': async () => {
     const p = await lesson();
     p.type('hi'); await until('token', () => p.run('!!resumeToken'));
@@ -417,7 +436,7 @@ const checks = {
     await until('the message', () => /slides\.txt/.test(p.el('sessionToast').textContent));
     assert.equal(p.run('sessionDocs.map(d => d.name).join()'), 'read.txt');
     // The timer of an older message must not hide the newer one.
-    p.run('var hid = 0; hideSessionToast = () => { hid++; }; showSessionToast("a"); hideSessionToastIn(5); showSessionToast("b")'); await wait(30);
+    p.run('problemUntil = 0; var hid = 0; hideSessionToast = () => { hid++; }; showSessionToast("a"); hideSessionToastIn(5); showSessionToast("b")'); await wait(30);
     assert.equal(p.run('hid'), 0);
     p.run('hideSessionToastIn(5)'); await wait(30);
     assert.equal(p.run('hid'), 1);
