@@ -324,6 +324,13 @@ const checks = {
     b.run('var v = new AmbientVisualizer("ambientCanvas"); v.start(); v.start(); v.stop()');
     assert.equal(frames.size, 0);
   },
+  'the floating camera first appears bottom right, clear of the board tools': async () => {
+    const b = browser(); b.load('app.js');
+    b.el('.session-center').getBoundingClientRect = () => ({ width: 800, height: 500 });
+    Object.assign(b.el('cameraContainer'), { offsetWidth: 260, offsetHeight: 146 });
+    b.run('enableCameraFloating()');
+    assert.deepEqual([b.el('cameraContainer').style.left, b.el('cameraContainer').style.top], ['530px', '344px']);
+  },
   'a late live cleanup does not replace the final one': async () => {
     const b = browser(), replies = [];
     b.load('app.js');
@@ -338,6 +345,13 @@ const checks = {
     b.run('addCoachingTip("x")');
     assert.equal(b.el('coachingBody').children.at(-1).dir, 'auto');
     assert.match(fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8'), /id="chatInput" dir="auto"/);
+  },
+  'a narrow window gets narrow side panels and a toolbar that wraps': async () => {
+    for (const [innerWidth, left, right] of [[1366, '300px', '260px'], [768, '192px', '192px']]) {
+      const b = browser({ innerWidth }); b.load('app.js'); b.run('showSession("x")');
+      assert.deepEqual([b.el('transcriptPanel').style.width, b.el('coachingPanel').style.width], [left, right]);
+    }
+    assert.match(fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8'), /\.wb-toolbar \{[^}]*flex-wrap: wrap/);
   },
   'Learn: broken explanations are not kept, other topics are not marked, and signing out mid-answer does not freeze it': async () => {
     const b = browser(), c = b.ctx, streams = [], saved = [], made = [];
@@ -389,6 +403,12 @@ const checks = {
     await wait(20);
     assert.equal(mics[0].stopped, true);
   },
+  'Share is offered only where the screen can be shared': async () => {
+    for (const [mediaDevices, shown] of [[{}, false], [{ getDisplayMedia() {} }, true]]) {
+      const b = browser({ navigator: { mediaDevices } }); b.load('app.js');
+      assert.equal(b.el('screenToggleBtn').style.display !== 'none', shown);
+    }
+  },
   'files: pieces arrive whole, refusals are shown': async () => {
     const p = await lesson(p => p.run(`uploadedFiles.push({ name: 'big.txt', mimeType: 'text/plain', base64: btoa('a'.repeat(12.5 * 1024 * 1024)) }, { name: 'notes.txt', mimeType: 'text/plain', base64: btoa('b'.repeat(1_500_000) + 'x') })`));
     assert.match(JSON.stringify(p.gem.got[0]), /notes\.txt.*bbbb/s);
@@ -414,7 +434,7 @@ const checks = {
     assert.ok(p.run('!!micProcessor'));
     refuse = true; tracks[1].mic.unplug(); await wait(20);
     assert.equal(p.el('micLabel').textContent, 'mic off');
-    assert.match(p.el('statusText').textContent, /No microphone/);
+    assert.match(p.el('statusText').textContent, /No mic/);
     refuse = false; await p.el('muteBtn').click(); await wait(20);
     assert.equal(p.run('micMuted'), false);
     assert.ok(p.run('!!micProcessor'), 'Mute retries');
@@ -466,7 +486,15 @@ const checks = {
     p.gem.say({ outputTranscription: { text: 'hi' } }); p.gem.say({ turnComplete: true });
     await until('the turn to end', () => got(p, 'turn_complete').length); await wait(20);
     assert.match(p.el('statusText').textContent, /type/);
+    assert.ok(p.el('statusText').textContent.length <= 40, 'fits the header');
     assert.ok(p.run('frameInterval'));
+    p.run('disconnect(true)');
+  },
+  'the lesson clock stops at End': async () => {
+    const p = await lesson();
+    p.type('timed'); await until('token', () => p.run('!!resumeToken'));
+    await p.el('stopBtn').click();
+    assert.equal(p.run('timerInterval'), null);
     p.run('disconnect(true)');
   },
   'a reflection that failed does not claim mastery': async () => {
@@ -493,6 +521,12 @@ const checks = {
       assert.equal(b.run('pokenLearnIndex("T".repeat(200)).length'), saves ? 0 : 1);
       assert.notEqual(idOf(), before); // the old id may already belong to a saved topic
     }
+  },
+  'setup tips keep rotating after a lesson': async () => {
+    const b = browser(); b.load('app.js'); b.el('ambientCanvas').parentElement = b.el('p');
+    b.run('showSetup()');
+    assert.ok(b.run('proTipInterval'));
+    b.run('stopSetupHardware(); ambientViz.stop()');
   },
   'Learn: a saved topic that loads late does not replace a new explanation': async () => {
     const b = browser(), c = b.ctx; let releaseTree, releaseStream, explains = 0;

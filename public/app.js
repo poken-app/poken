@@ -1461,10 +1461,8 @@ function enableCameraFloating() {
   if (!cameraContainer.classList.contains("floating")) {
     cameraContainer.classList.add("floating");
     sessionCenter.classList.add("camera-floating-host");
-    if (!cameraFloatLeft && !cameraFloatTop) {
-      cameraFloatLeft = 20;
-      cameraFloatTop = 20;
-    }
+    // Bottom right at first (applyCameraPosition clamps it): the board's tools are top left.
+    if (!cameraFloatLeft && !cameraFloatTop) cameraFloatLeft = cameraFloatTop = Number.MAX_SAFE_INTEGER;
   }
   cameraContainer.classList.toggle("fullscreen-floating", isWbFullscreenActive());
   applyCameraPosition();
@@ -2183,9 +2181,9 @@ async function reopenMic() {
   const generation = mediaStarting = mediaGeneration;
   try {
     await startMic();
-    if (generation === mediaGeneration) setStatus(micMuted ? "Microphone ready. You are still muted." : "Microphone on \u2014 keep going.", "connected");
+    if (generation === mediaGeneration) setStatus(micMuted ? "Mic ready. Still muted." : "Microphone on \u2014 keep going.", "connected");
   } catch (e) {
-    if (!(e instanceof LeftScreen)) setStatus("No microphone: type instead, or press Mute to try again.", "error");
+    if (!(e instanceof LeftScreen)) setStatus("No mic. Type, or press Mute.", "error");
   } finally {
     if (mediaStarting === generation) mediaStarting = -1;
   }
@@ -2277,6 +2275,7 @@ function endLesson() {
 function endSessionForReflection() {
   if (screenEnabled) turnOffScreenShare();
   awaitingReflection = true;
+  stopTimer(); // the lesson is over; writing the reflection is not part of it
   stopPlayback();
   wsSend(REQUEST_REFLECTION);
   stopBtn.disabled = true;
@@ -2294,8 +2293,10 @@ function showSession(topic) {
   if (reflectionLoadingScreen) reflectionLoadingScreen.classList.remove("visible");
   sessionScreen.style.display = "flex";
 
-  transcriptPanelWidth = TRANSCRIPT_DEFAULT_WIDTH;
-  coachingPanelWidth   = COACHING_DEFAULT_WIDTH;
+  // A tablet held upright needs the middle for the whiteboard.
+  const sideMax = Math.max(MIN_PANEL_WIDTH, Math.round(window.innerWidth / 4));
+  transcriptPanelWidth = Math.min(TRANSCRIPT_DEFAULT_WIDTH, sideMax);
+  coachingPanelWidth   = Math.min(COACHING_DEFAULT_WIDTH, sideMax);
   transcriptCollapsed = false;
   coachingCollapsed   = false;
   applyPanelWidths();
@@ -2351,9 +2352,9 @@ function showSetup() {
   renderDebugPanel(); // show debug log if session had errors
   if (!ambientViz) ambientViz = new AmbientVisualizer("ambientCanvas");
   ambientViz.start();
+  startSetupHardware(); // first: it stops the old setup screen, tips included
   setProTip();
   proTipInterval = setInterval(setProTip, 10000);
-  startSetupHardware();
   markPersona(); // it can be changed during a lesson
   updateStartButton();
   updateResumeButton();
@@ -3113,7 +3114,7 @@ async function connect(opts = {}) {
         audioChunksReceived = 0;
         setOrbState("listening");
         setStatus(micProcessor || mediaStarting === mediaGeneration ? "Your turn \u2014 speak and pause when done."
-          : "Your turn \u2014 the mic is off, so type your answer below.", "connected");
+          : "Mic off \u2014 type your answer.", "connected");
       }
 
       // Emotion
@@ -3227,6 +3228,9 @@ wbToggleBtn.addEventListener("click", () => {
   updateMediaLayout();
   sendMediaState({ whiteboard: whiteboardEnabled });
 });
+
+// iPad browsers cannot share the screen.
+if (!navigator.mediaDevices?.getDisplayMedia) screenToggleBtn.style.display = "none";
 
 screenToggleBtn.addEventListener("click", async () => {
   if (screenEnabled) {
