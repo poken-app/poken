@@ -1883,7 +1883,7 @@ function buildServer(): http.Server {
       if (!sessionReady) {
         if (parsed.type === 'text_input' && typeof parsed.text === 'string' && parsed.text.trim()) {
           if (typedEarly.length < 20) typedEarly.push(clip(parsed.text.trim(), MAX_TEXT_INPUT_CHARS));
-          else sendJson({ type: 'notice', message: 'That message was not sent. Wait until your student is ready, then try again.' });
+          else sendJson({ type: 'notice', message: 'That message was not sent. Wait until your student is ready, then try again.', refused: clip(parsed.text.trim(), MAX_TEXT_INPUT_CHARS) });
           return;
         }
         if (parsed.type === 'materials_text' && typeof parsed.text === 'string') {
@@ -1985,7 +1985,7 @@ function buildServer(): http.Server {
         case 'text_input':
           if (typeof msg.text !== 'string' || !msg.text.trim()) return;
           if (allow(`typed:${id}`, TYPED_PER_MIN)) onTextInput(clip(msg.text.trim(), MAX_TEXT_INPUT_CHARS));
-          else sendJson({ type: 'notice', message: 'That message was not sent. Wait a minute, then try again.' });
+          else sendJson({ type: 'notice', message: 'That message was not sent. Wait a minute, then try again.', refused: clip(msg.text.trim(), MAX_TEXT_INPUT_CHARS) });
           return;
         case 'set_persona': {
           // Mid-lesson persona switch, same mechanism as switchLanguage: a [SYSTEM] note, no reopen.

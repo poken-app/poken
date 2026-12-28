@@ -987,6 +987,12 @@ function addTranscriptEntry(speaker, type) {
   return (lastEntryOf[type] = { id, el: div, textEl: txt, rawText: "", speaker, type });
 }
 
+// A typed line is shown as soon as it leaves the box; the server says when it did not take one.
+function markNotSent(text) {
+  const line = Array.from(transcriptBody.children).reverse().find(e => e.children[0].textContent === "You (typed)" && e.children[1].textContent === text);
+  if (line) line.children[0].textContent = "You (typed, not sent)";
+}
+
 function rememberTranscriptContext(speaker, text) {
   const clean = (text || "").replace(/\s+/g, " ").trim();
   if (!clean) return;
@@ -3115,6 +3121,7 @@ async function connect(opts = {}) {
       if (msg.type === "session_context") { materialsContext = msg.materialsContext || ""; }
       if (msg.type === "notice" && msg.message) {
         showProblem(msg.message);
+        if (msg.refused) markNotSent(msg.refused);
       }
       if (msg.type === "material_processed" && materialAnalysesInFlight > 0) {
         materialAnalysesInFlight--;
