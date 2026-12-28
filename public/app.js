@@ -2533,7 +2533,6 @@ window.pokenScreens.register("setup", () => {
 // second call while one is open resolves false immediately instead of stacking.
 let confirmOpen = false;
 // What it asks about can go while it is up: the lesson ends (idle countdown, lost connection), another account signs in.
-// Answers an open pokenConfirm box with "cancel".
 window.dropQuestion = () => { if (confirmOpen) document.getElementById("pokenConfirmCancel").click(); };
 window.pokenConfirm = function pokenConfirm({ title = "Are you sure?", body = "", confirmLabel = "Delete", danger = false, focusCancel = false } = {}) {
   return new Promise((resolve) => {
