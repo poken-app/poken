@@ -192,7 +192,8 @@
     const list = Array.isArray(data?.openQuestions) ? data.openQuestions : [];
     if (!s || !user || !list.length || !topic?.title) return 0;
     // A question still open is not saved twice: a seeded one that went unanswered comes back here.
-    const key = (t) => String(t).toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
+    // Only sentence punctuation is ignored: C++ and C, or x > 0 and x < 0, are different questions.
+    const key = (t) => String(t).toLowerCase().replace(/[.,;:?](?=\s|$)|["'“”‘’«»。，、？！；：؟،।…]/gu, " ").replace(/\s+/g, " ").trim();
     const open = await s.listOpenQuestions() || [];
     const have = new Set(open.filter(q => q.topicTitle === topic.title.trim()).map(q => key(q.question)));
     const withIds = list.filter(q => !have.has(key(q.question)) && have.add(key(q.question)))

@@ -73,3 +73,7 @@ const app = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8'
 const BOLD = new Function('return ' + app.match(/const BOLD = (.*);/)[1])();
 assert.equal('why x**2 differs from 2**x'.replace(BOLD, '<$1>'), 'why x**2 differs from 2**x');
 assert.equal('**The second step** was unclear, 这是**重点**。'.replace(BOLD, '<$1>'), '<The second step> was unclear, 这是<重点>。');
+const oq = fs.readFileSync(new URL('../public/open-questions.js', import.meta.url), 'utf8');
+const key = new Function('return ' + oq.match(/const key = (.*toLowerCase.*);/)[1])();
+for (const [a, b] of [['What is C++?', 'What is C?'], ['Is x > 0?', 'Is x < 0?'], ['What is 2+2?', 'What is 2-2?'], ['Why 1.5?', 'Why 15?']]) assert.notEqual(key(a), key(b));
+assert.equal(key('Why is the "sky" blue?'), key('why is the sky blue'));
