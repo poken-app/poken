@@ -643,7 +643,7 @@ function stringList(v: unknown): string[] {
 /** Shortens a gap sentence into something usable as a learning topic when the model's label is missing. */
 function gapLabelFrom(text: string): string {
   const bold = text.match(/\*\*(.+?)\*\*/);
-  const plain = (bold ? bold[1] : text).replace(/\*\*/g, '').replace(/[.!?]+\s*$/, '').trim();
+  const plain = (bold ? bold[1] : text).replace(/\*\*/g, '').replace(/(?<![.!?])[.!?]+\s*$/, '').trim();
   return plain.split(/\s+/).slice(0, 6).join(' ');
 }
 

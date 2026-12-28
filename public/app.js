@@ -3311,6 +3311,10 @@ teachAgainBtn.addEventListener("click", () => {
 changeTopicBtn.addEventListener("click", () => {
   reflectionScreen.style.display = "none";
   if (reflectionLoadingScreen) reflectionLoadingScreen.classList.remove("visible");
+  // A new topic starts clean ("Teach Again" is the button that keeps these).
+  customTopic.value = materialsEl.value = "";
+  uploadedFiles = [];
+  renderFileList();
   disconnect();  // clean up ws, mic, playback before returning to setup
 });
 

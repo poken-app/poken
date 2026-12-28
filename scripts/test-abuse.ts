@@ -337,6 +337,13 @@ const checks: [string, () => Promise<void>][] = [
     await until('the answer', () => c.of('material_processed').some(m => m.filename === 'B.txt' && /first part/.test(m.reason)));
     c.ws.terminate();
   }],
+  ['figures from a scanned document are asked for by their labels', async () => {
+    for (const [text, asked] of [['## VISUAL ELEMENTS\n- **[Table] Table 1**', true], ['no figures here', false]] as const) {
+      const { c, gem } = await lesson({}, c => c.send({ type: 'materials_text', text }));
+      assert.equal(JSON.stringify(gem.got[0].setup.systemInstruction).includes('use the exact labels'), asked);
+      c.ws.terminate();
+    }
+  }],
   ['7. a message over 1 MB closes that connection only', async () => {
     const { c } = await lesson();
     const other = await connect();

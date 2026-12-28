@@ -352,6 +352,12 @@ const checks = {
   'a long word cannot widen the Learn page': async () => {
     assert.match(fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8'), /#learn-screen, #questions-screen \{ overflow-wrap: anywhere; \}/);
   },
+  'Change topic does not carry notes and files to the next topic': async () => {
+    const b = browser(); b.load('app.js');
+    b.run('uploadedFiles.push({ name: "old.txt", mimeType: "text/plain", base64: "YWFh", size: 3 }); materialsEl.value = "old notes"; customTopic.value = "Old"');
+    b.el('changeTopicBtn').fire('click');
+    assert.deepEqual([b.run('uploadedFiles.length'), b.run('materialsEl.value'), b.run('customTopic.value')], [0, '', '']);
+  },
   'a narrow window gets narrow side panels and a toolbar that wraps': async () => {
     for (const [innerWidth, left, right] of [[1366, '300px', '260px'], [768, '192px', '192px']]) {
       const b = browser({ innerWidth }); b.load('app.js'); b.run('showSession("x")');
@@ -382,6 +388,11 @@ const checks = {
     await learn('Signed out'); c.auth(null); streams[2].send({ text: 'x' }); streams[2].send({ done: true }); streams[2].end(); await wait(20);
     await learn('Next');
     assert.equal(streams.length, 4);
+  },
+  'notes that are too long are sent so that the server can tell': async () => {
+    const p = await lesson(p => p.run('materialsEl.value = "n".repeat(70_000)'));
+    await until('the notice', () => got(p, 'notice').some(m => /your notes/.test(m.message)));
+    p.run('disconnect(true)');
   },
   'a file the student had not read when the connection dropped is reported': async () => {
     const p = await lesson();
