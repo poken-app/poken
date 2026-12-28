@@ -797,6 +797,11 @@ const checks: [string, () => Promise<void>][] = [
     for (const p of ['/vendor/ort/ort.min.js', '/vendor/ort/ort%2Emin%2Ejs', '/vendor/ort/ort%252Emin.js', '/vendor/ort/a/b', '/%2e%2e/package.json', '/%252e%252e/package.json', '/..%2fpackage.json', '/..%5cpackage.json'])
       assert.equal((await fetch(H + p)).status, 404, p);
   }],
+  ['a link pasted into the notes is reported as not opened', async () => {
+    const { c } = await lesson({}, c => c.send({ type: 'materials_text', text: 'see http://10.0.0.1/a', pasted: 'see http://10.0.0.1/a' }));
+    assert.match(await notice(c, 'the link'), /hasn't opened http:\/\/10\.0\.0\.1\/a in your notes.*chat/);
+    c.ws.close();
+  }],
   ['a link that cannot be read is reported to the teacher', async () => {
     const { c } = await lesson();
     c.send({ type: 'text_input', text: 'read http://10.0.0.1/notes and http://10.0.0.2/more' });

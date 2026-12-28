@@ -2869,7 +2869,8 @@ async function connect(opts = {}) {
       } else if (sessionMaterials) {
         // Pasted notes go over the socket, not the URL (URLs are logged and length-capped).
         // The server reads the first 60,000 characters, and says so when it gets one more.
-        sock.send(JSON.stringify({ type: "materials_text", text: sessionMaterials.slice(0, 60_001) }));
+        // `pasted` is what was typed in the box, without the Learn notes: the server says if it holds a link.
+        sock.send(JSON.stringify({ type: "materials_text", text: sessionMaterials.slice(0, 60_001), pasted: materialsEl.value.slice(0, 60_000) }));
       }
       // The explanations behind those notes, so the reflection can point its gaps back at them.
       // Sent again after a reconnect, like the question below: the server keeps neither.
@@ -3333,7 +3334,15 @@ changeTopicBtn.addEventListener("click", () => {
 // ── Leaving a session ────────────────────────────────────────────────────────
 // The logo and the labelled Back button both leave without a reflection, so nothing will
 // settle the seed question; clear it here.
-function leaveSession() {
+async function leaveSession() {
+  // One tap on the logo would otherwise throw away a lesson: no reflection, and nothing to resume.
+  const taught = Array.from(transcriptBody.children).some(e => e.children[0]?.className.includes("teacher"));
+  if (taught && !(await window.pokenConfirm({
+    title: "Leave this lesson?",
+    body: "You won't get a reflection, and you can't resume it. To keep it, stay and press End session.",
+    confirmLabel: "Leave", danger: true, focusCancel: true,
+  }))) return;
+  if (sessionScreen.style.display === "none") return; // it ended meanwhile, and its reflection is on screen
   window.pokenSeedQuestion = null;
   disconnect(true);
   showLanding();

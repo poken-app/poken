@@ -490,6 +490,20 @@ const checks = {
     assert.ok(tracks[1].stopped, 'lesson mic');
     assert.equal(b.run('frameInterval || micProcessor'), null);
   },
+  'Back in a lesson that was taught asks before throwing it away': async () => {
+    const p = await lesson();
+    p.el('chatInput').value = 'cells are small'; p.run('sendChatMessage()'); await wait(50);
+    const asked = [];
+    p.ctx.pokenConfirm = async o => { asked.push(o.title); return false; };
+    await p.el('sessionBackBtn').click(); await wait(20);
+    assert.equal(asked.length, 1);
+    assert.ok(p.run('ws'), 'the lesson goes on');
+    p.ctx.pokenConfirm = async () => { p.run('showReflection({ summary: "You covered cells." })'); return true; };
+    p.run('globalThis.left = 0; showLanding = () => { left++; }');
+    await p.el('sessionBackBtn').click(); await wait(20);
+    assert.equal(p.run('left'), 0, 'a reflection that came meanwhile stays');
+    p.run('disconnect(true)'); p.run('clearTimeout(setupTimer)');
+  },
   'turning the camera off leaves the mic on; leaving stops both': async () => {
     const b = browser(), cam = track(), mic = track(); b.load('app.js');
     b.ctx.navigator.mediaDevices.getUserMedia = async c => (assert.ok(c.audio), streamOf([cam], [mic]));

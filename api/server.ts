@@ -1825,6 +1825,8 @@ function buildServer(): http.Server {
       if (!sessionReady) {
         if (parsed.type === 'materials_text' && typeof parsed.text === 'string') {
           materials = clip(parsed.text, MAX_MATERIALS_CHARS * 2 + 1); // one over shows it was cut
+          const links = typeof parsed.pasted === 'string' ? sharedUrls(parsed.pasted, Infinity) : [];
+          if (links.length) notices.push(`Your student hasn't opened ${clip(links[0], 60)}${links.length > 1 ? ' or the other links' : ''} in your notes. Paste ${links.length > 1 ? 'them' : 'it'} into the chat during the lesson.`);
           return;
         }
         if (parsed.type === 'learn_index') {
