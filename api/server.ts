@@ -342,6 +342,12 @@ export function dominantScript(text: string): Script | null {
   return n / total >= 0.7 ? script : null;
 }
 
+/** The script being spoken. Ten letters since the last Latin one decide, or the English before them hides a sentence. */
+export function spokenScript(heard: string): Script | null {
+  const tail = heard.split(/\p{Script=Latin}/u).pop() ?? '';
+  return dominantScript((tail.match(/\p{L}/gu) || []).length >= 10 ? tail : heard);
+}
+
 /** A term or two inside a CJK, Arabic or Hindi lesson is not a switch to English, however long ("photosynthesis"),
  * nor is a phrase inside such a sentence. A sentence with four Latin words in a row and no other script is. */
 export function speaksLatin(heard: string): boolean {
@@ -1063,6 +1069,7 @@ function buildServer(): http.Server {
     let persona      = url.searchParams.get('persona')   || '';  // live: set_persona switches it mid-lesson
     if (!Object.hasOwn(PERSONA_TRAITS, persona)) persona = 'eager';
     let language     = normalizeSessionLanguage(url.searchParams.get('language'));
+    const spokenBefore = new Set<Script>(); // scripts of the languages this lesson has switched away from
     let rawTeacherWindow = '';   // last ~80 raw transcript chars: script detection across Gemini's one-character chunks
     let foreignRun = false;      // the teacher's last chunk was held back as another language
     let droppedRaw = '';         // raw text the language filter stripped this utterance; recovered if the language switches
@@ -1449,6 +1456,7 @@ function buildServer(): http.Server {
     function switchLanguage(next: string, source: 'request' | 'detected') {
       if (!ALLOWED_SESSION_LANGUAGES.has(next) || next === language) return;
       const prev = language;
+      spokenBefore.add(scriptOfLanguage(prev));
       language = next;
       rawTeacherWindow = '';
       console.log(`[Poken] Language ${prev} → ${next} (${source})`);
@@ -1474,7 +1482,10 @@ function buildServer(): http.Server {
     /** Script-level auto-detection over a rolling window of raw (unfiltered) transcript text. */
     function autoDetectLanguage(rawChunk: string) {
       rawTeacherWindow = (rawTeacherWindow + rawChunk).slice(-80);
-      const script = dominantScript(rawTeacherWindow);
+      // Back to a language of this lesson: one sentence is enough. A new one needs more, as accented speech is
+      // sometimes written down in another script.
+      const latest = spokenScript(rawTeacherWindow);
+      const script = latest && spokenBefore.has(latest) ? latest : dominantScript(rawTeacherWindow);
       if (!script || script === scriptOfLanguage(language)) return;
       if (script === 'Latin' && !speaksLatin(rawTeacherWindow)) return;
       switchLanguage(SCRIPT_LANGUAGE[script], 'detected');

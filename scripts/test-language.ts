@@ -3,7 +3,7 @@
 // (server.ts throws at import unless GEMINI_API_KEY is non-empty; no network calls are made,
 //  so any placeholder value in .env is enough to run these.)
 import assert from 'node:assert/strict';
-import { detectLanguageSwitchRequest, dominantScript, cleanupLooksBroken, joinChunk, speaksLatin, enforceTranscriptLanguage, transcriptChunk, silencePcmBase64 } from '../api/server.js';
+import { detectLanguageSwitchRequest, dominantScript, spokenScript, cleanupLooksBroken, joinChunk, speaksLatin, enforceTranscriptLanguage, transcriptChunk, silencePcmBase64 } from '../api/server.js';
 // api/server.ts logs uncaught errors and carries on; here a failed assertion has to fail the run.
 process.removeAllListeners('uncaughtException').removeAllListeners('unhandledRejection');
 
@@ -48,6 +48,9 @@ assert.equal(dominantScript('光合作用是植物制造养分的过程'), 'Han'
 assert.equal(dominantScript('the water cycle'), 'Latin');
 assert.equal(dominantScript('ok'), null);
 assert.equal(dominantScript('光合作用是 water cycle'), null); // mixed, no 70% majority
+const ENGLISH = 'So plants use the light to make their food, and that is why they need it. ';
+for (const [said, script] of [['植物需要阳光才能生长。', 'Han'], ['好的。我们继续。植物需要光。', 'Han'], ['تحدث بالعربية من فضلك', 'Arabic'], ['पौधों को प्रकाश चाहिए।', 'Devanagari'],
+  ['光合作用', 'Latin'], ['中华人民共和国', 'Latin'], ['The word 光合作用 means that', 'Latin']] as const) assert.equal(spokenScript(ENGLISH + said), script, said); // a term is not a switch
 // one English term, however long, is not a switch; a sentence is
 for (const text of ['我们今天讲 photosynthesis', '这个叫做 mitochondria', 'نشرح photosynthesis', 'DNA replication 是', '我们今天讲 the law of supply and demand', 'the law of supply and demand 是什么？', 'نشرح the law of supply and demand']) assert.equal(speaksLatin(text), false, text);
 for (const text of ['OK. That is right. Plants need light. ', '我们开始。 That is right. Plants need light.', 'So the light reaction happens', "Newton's second law says force", 'ok, now we switch over', '好的。Now we do this in English', 'So the light reaction happens. ']) assert.equal(speaksLatin(text), true, text);

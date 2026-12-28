@@ -569,6 +569,23 @@ const checks: [string, () => Promise<void>][] = [
     assert.equal(c.of('language_changed')[0].language, 'English');
     c.ws.close();
   }],
+  ['one sentence goes back to the language of the lesson, but does not start a new one', async () => {
+    const say = (gem: any, text: string) => gem.socket.send(JSON.stringify({ serverContent: { inputTranscription: { text } } }));
+    const english = 'So plants use the light to make their food, and that is why they need it. ', chinese = '植物需要阳光才能生长。';
+    const { c, gem } = await lesson({ query: 'topic=x&language=Simplified%20Chinese' });
+    c.send({ type: 'speech_start' });
+    say(gem, english); await until('English', () => c.of('language_changed').length === 1);
+    say(gem, english); for (const ch of chinese) say(gem, ch);
+    await until('Chinese again', () => c.of('language_changed')[1]?.language === 'Simplified Chinese');
+    await until('the whole sentence', () => c.of('teacher_transcript').map(m => m.text).join('').endsWith(chinese));
+    c.ws.close();
+    const { c: e, gem: g } = await lesson();
+    e.send({ type: 'speech_start' });
+    say(g, english); say(g, chinese); say(g, english);
+    await until('both', () => e.of('teacher_transcript').length >= 2);
+    assert.equal(e.of('language_changed').length, 0);
+    e.ws.close();
+  }],
   ['oversized audio is ignored; normal messages pass', async () => {
     const { c, gem } = await lesson();
     c.ws.send(Buffer.alloc(0.9 * MB));

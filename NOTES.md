@@ -240,7 +240,8 @@ estimates are logged per teacher turn (`[Poken][Tokens]`).
   transcript text, before `enforceTranscriptLanguage` (which would otherwise strip the new
   script entirely). The window matters: Gemini streams CJK **one character per chunk**, so
   per-chunk detection never reaches the 4-letter minimum and the whole utterance was being
-  filtered down to punctuation (`",,"`). Han/Devanagari/Arabic at ≥70% switches immediately;
+  filtered down to punctuation (`",,"`). Han/Devanagari/Arabic at ≥70% switches immediately. Going back to a language
+  the lesson had before takes ten letters since the last Latin one (`spokenScript`; else several sentences were lost);
   Latin needs a sentence of its own with four words in a row and ≥12 letters (a term or phrase inside a Chinese sentence is not a switch) and lands on
   English — Spanish/French/German/Portuguese cannot be told apart by script, so they need an
   explicit request. Characters stripped before the switch fired are recovered (`droppedRaw`)
