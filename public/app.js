@@ -2667,6 +2667,7 @@ window.addEventListener("DOMContentLoaded", () => {
     window.pokenSeedQuestion = null;
     uploadedFiles = [];
     renderFileList();
+    updateStartButton();
     clearStoredSession(); // or "Resume last session" gives the next person their notes
     updateResumeButton();
   });

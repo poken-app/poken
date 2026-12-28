@@ -846,6 +846,7 @@ const checks = {
     assert.equal(b.run('materialsEl.value'), 'my notes');
     auth(null);
     assert.equal(b.run('customTopic.value + materialsEl.value + uploadedFiles.length + sessionStorage.getItem(STORED_SESSION_KEY) + window.pokenSeedQuestion'), '0nullnull');
+    assert.equal(b.run('startBtn.textContent'), 'Enter a topic'); // not an offer that does nothing
     const l = browser();
     let learnAuth;
     l.ctx.pokenStore = { onAuthChange: cb => { learnAuth = cb; }, listTopics: async () => [] };
