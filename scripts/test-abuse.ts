@@ -568,6 +568,7 @@ const checks: [string, () => Promise<void>][] = [
       [sup(el('groupChr', e(r('x'))), r('2')), '[equation]'],
       ['<m:d>'.repeat(5_000) + r('x') + '</m:d>'.repeat(5_000), '[equation]'],
       ['<m:r><m:t>x</m:t>', '[equation]'],
+      [r('x=1') + '<w:del><m:r><w:br/></m:r></w:del>' + r('+2'), 'x=1+2'], // a line break that was deleted with tracked changes
       [r('x=1') + '<m:r><w:br/></m:r>' + r('y=2'), 'x=1\ny=2'],
     ];
     for (const [omml, want] of cases) {
