@@ -534,6 +534,11 @@ const checks = {
     p.el('getStartedBtn').fire('click'); p.el('landing-screen').style.display = 'none'; await wait(350);   // Learn opened
     assert.equal(p.el('setup-screen').style.display, 'none');
   },
+  '"Are you still there?" is drawn over a question that is already open': async () => {
+    const html = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+    const layer = id => +html.match(new RegExp('^    #' + id + ' \\{[^}]*z-index: (\\d+)', 'm'))[1];
+    assert.ok(layer('timeoutModal') > layer('pokenConfirm'));
+  },
   'a problem is told over the full-screen board too': async () => {
     const p = await lesson();
     p.run('wbCssFullscreen = true; setStatus("No mic.", "error")');
