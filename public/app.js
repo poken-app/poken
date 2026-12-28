@@ -2255,12 +2255,14 @@ window.addEventListener("mousedown", updateActivity);
 window.addEventListener("keypress", updateActivity);
 window.addEventListener("touchstart", updateActivity);
 
+let focusBeforeTimeout = null;
 function showTimeoutModal() {
   const countEl = document.getElementById("timeoutCountdown");
   if (!timeoutModal || !countEl) return;
   idleCountdownSec = IDLE_COUNTDOWN_SEC;
   countEl.textContent = String(idleCountdownSec);
   timeoutModal.classList.add("visible");
+  focusBeforeTimeout = document.activeElement;
   document.getElementById("timeoutStayBtn")?.focus();
   if (idleCountdownInterval) clearInterval(idleCountdownInterval);
   idleCountdownInterval = setInterval(() => {
@@ -2275,6 +2277,8 @@ function showTimeoutModal() {
 
 function hideTimeoutModal() {
   timeoutModal?.classList.remove("visible");
+  focusBeforeTimeout?.focus?.();   // back to what they were typing in
+  focusBeforeTimeout = null;
   if (idleCountdownInterval) { clearInterval(idleCountdownInterval); idleCountdownInterval = null; }
   resetIdleTimer();
 }

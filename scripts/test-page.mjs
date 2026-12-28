@@ -760,6 +760,12 @@ const checks = {
     down = false; await wait(80);
     assert.deepEqual(saved, ['Why?']);
   },
+  '"Are you still there?" takes the keyboard and gives it back': async () => {
+    const p = await lesson(), at = [];
+    for (const id of ['chatInput', 'timeoutStayBtn']) p.el(id).focus = () => at.push(id);
+    p.run('document.activeElement = document.getElementById("chatInput"); showTimeoutModal(); hideTimeoutModal();');
+    assert.deepEqual(at, ['timeoutStayBtn', 'chatInput']);
+  },
   'one failed read of the open questions does not save them twice': async () => {
     const b = browser(), c = b.ctx, saved = []; let auth, reads = 0;
     const row = { id: 'q0', topic_id: 't', topic_title: 'Cells', question: 'Why?', reason: 'wrong', created_at: '2026-01-01' };

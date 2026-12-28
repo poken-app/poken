@@ -588,6 +588,8 @@
       const i = Number(el.dataset.afterBlock);
       children.set(i, [...(children.get(i) || []), el]);
     });
+    // Redrawing (a new chunk, late key terms) must not throw the keyboard back to the top of the page.
+    const at = document.activeElement?.parentElement === node.el ? document.activeElement.dataset.blockIdx : null;
     node.el.querySelectorAll(":scope > .learn-block, :scope > .learn-node.child").forEach(el => el.remove());
     const usedTerms = new Set();   // gloss each key term once per node, at its first occurrence
     blocksOf(node.text).forEach((block, i) => {
@@ -649,6 +651,7 @@
       for (const child of children.get(i) || []) node.el.appendChild(child);
     });
     if (node.suggestEl) node.el.appendChild(node.suggestEl);   // suggestions stay last
+    if (at != null) node.el.querySelector(`:scope > .learn-block[data-block-idx="${at}"]`)?.focus({ preventScroll: true });
     queueToc();
   }
 
@@ -953,7 +956,8 @@
     pending = { nodeId: node.id, blockIdx, text, context };
     const r = range.getBoundingClientRect();
     toolbar.hidden = false;
-    toolbar.style.left = `${r.left + r.width / 2 + window.scrollX}px`;
+    const half = toolbar.offsetWidth / 2 + 8;   // centred on the selection, but never off the screen
+    toolbar.style.left = `${Math.max(half, Math.min(r.left + r.width / 2, window.innerWidth - half)) + window.scrollX}px`;
     toolbar.style.top  = `${r.top + window.scrollY}px`;
   }
 
@@ -1085,7 +1089,14 @@
     const q = askInput.value.trim();
     if (q) branch("ask", q);
   });
-  askInput.addEventListener("keydown", (e) => { if (e.key === "Escape") hideToolbar(); });
+  // Escape anywhere in the toolbar goes back to the paragraph it was opened from.
+  toolbar.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    const from = pending && byId(pending.nodeId)?.el.querySelector(`:scope > .learn-block[data-block-idx="${pending.blockIdx}"]`);
+    document.getSelection().removeAllRanges();
+    hideToolbar();
+    from?.focus();
+  });
   // Clicking anywhere else abandons the question.
   document.addEventListener("mousedown", (e) => { if (askMode && !toolbar.contains(e.target)) hideToolbar(); });
 

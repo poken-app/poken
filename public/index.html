@@ -1487,6 +1487,7 @@
     .learn-error { color: #B91C1C; font-size: 0.875rem; margin: 0.5rem 0; }
     .learn-toolbar {
       position: absolute; z-index: 50; transform: translate(-50%, calc(-100% - 8px));
+      width: max-content; max-width: calc(100vw - 1rem);
       background: #111827; border-radius: 10px; padding: 0.25rem; box-shadow: 0 6px 20px rgba(0,0,0,0.18);
     }
     .learn-toolbar::after {
@@ -1498,7 +1499,7 @@
       padding: 0.4rem 0.75rem; border-radius: 7px; cursor: pointer; white-space: nowrap;
     }
     .learn-toolbar button:hover { background: rgba(255,255,255,0.12); }
-    .learn-toolbar-actions { display: flex; gap: 0.125rem; }
+    .learn-toolbar-actions { display: flex; flex-wrap: wrap; gap: 0.125rem; }
     .learn-ask { display: flex; gap: 0.25rem; align-items: center; }
     /* A display rule beats the hidden attribute — without this both were always shown. */
     .learn-toolbar [hidden] { display: none; }
