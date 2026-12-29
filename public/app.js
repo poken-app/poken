@@ -2439,7 +2439,7 @@ function endSessionForReflection() {
 }
 
 // ── Session lifecycle ────────────────────────────────────────────────────────
-function showSession(topic) {
+function showSession(topic, sameLesson) {
   setupScreen.style.display = "none";
   landingScreen.style.display = "none";   // Learn Mode starts sessions straight from the landing/learn screens
   if (sessionPersonaEl) sessionPersonaEl.value = selectedPersona;
@@ -2463,12 +2463,11 @@ function showSession(topic) {
   setStatus("Connecting\u2026", "");
 
   // Clear transcript & coaching
-  transcriptBody.innerHTML = ""; followTranscript = true;
+  if (!sameLesson) { transcriptBody.innerHTML = ""; transcriptEntryId = 0; transcriptContextHistory.length = 0; }
+  followTranscript = true;
   coachingBody.innerHTML = COACHING_EMPTY_HTML;
-  transcriptEntryId = 0;
   currentTeacherEntry = null;
   currentStudentEntry = null;
-  transcriptContextHistory.length = 0;
   liveCleanupTimers.forEach((timer) => clearTimeout(timer));
   liveCleanupTimers.clear();
   liveCleanupInFlight.clear();
@@ -3021,6 +3020,7 @@ const STALE_SOCKET_OK = new Set(["audio", "transcript", "teacher_transcript", "t
  */
 async function connect(opts = {}) {
   const resuming = !!(opts.resume && resumeToken);
+  const sameLesson = resuming && keptForResume;   // given up on this very page: its transcript is still here
   keptForResume = false;
   // In-session handover: the session screen is already up, so nothing on it is reset.
   const freshScreen = !resuming || (sessionScreen.style.display !== "flex" && !awaitingReflection);
@@ -3049,7 +3049,7 @@ async function connect(opts = {}) {
   }
 
   if (freshScreen) {
-    showSession(sessionTopic);
+    showSession(sessionTopic, sameLesson);
 
     const setupLoading = document.getElementById("setup-loading");
     const setupText = document.getElementById("setupLoadingText");

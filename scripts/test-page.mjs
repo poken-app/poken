@@ -604,7 +604,7 @@ const checks = {
     assert.equal(p.run('resumeFailures'), 0);
     p.run('disconnect(true)');
   },
-  'giving up on a reconnect keeps what was typed for "Resume last session"': async () => {
+  'giving up on a reconnect keeps what was typed, and the transcript, for "Resume last session"': async () => {
     const p = await lesson();
     p.type('hi'); await until('token', () => p.run('!!resumeToken'));
     cfg.openDelay = 800;
@@ -612,9 +612,13 @@ const checks = {
     p.type('TYPEDANSWER');
     await until('new socket', () => p.sockets[1]?.readyState === 1); p.sockets[1].terminate();
     await until('giving up', () => p.run('ws === null'));
-    p.run('clearTimeout(setupTimer)'); cfg.openDelay = 100;
+    p.run('clearTimeout(setupTimer); showSetup()'); cfg.openDelay = 100;
+    p.el('transcriptBody').innerHTML = 'SAIDBEFORE';
     await p.el('resumeSessionBtn').click();
     await until('the typed answer', () => JSON.stringify(live.at(-1).got).includes('TYPEDANSWER'));
+    assert.equal(p.el('transcriptBody').innerHTML, 'SAIDBEFORE');
+    p.run('disconnect(true)'); await p.run('connect()');
+    assert.equal(p.el('transcriptBody').innerHTML, '');   // another lesson
     p.run('disconnect(true)');
   },
   '"Resume last session" keeps the open question, and leaves the Learn notes out of the notes box': async () => {

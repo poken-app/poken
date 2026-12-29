@@ -992,7 +992,7 @@
       clearTimeout(quietTimer);
       stopThinking();
       endStreaming(node);
-      teachBtn.disabled = nodes.length === 0;
+      teachBtn.disabled = !nodes.some(n => n.text.trim());   // a failed first explanation leaves nothing to teach
     }
   }
 

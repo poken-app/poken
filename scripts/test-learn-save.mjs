@@ -591,6 +591,7 @@ const checks = {
     const d = db(), p = page(d); d.auth(null); await wait();
     p.ctx.fetch = async () => ({ ok: false, status: 429, json: async () => ({ error: 'Too many requests.' }) });
     await p.learn('Cells'); p.ctx.pokenStashForSignIn();
+    assert.equal(p.el('learnTeachBtn').disabled, true);   // nothing came, so nothing to teach
     const kept = p.ctx.sessionStorage.getItem('poken_learn_stash'), back = page(d, { stash: kept });
     d.auth('A'); await wait();
     assert.equal(back.el('learnTopic').value, 'Cells');
