@@ -329,7 +329,7 @@
     try {
       ctx = await authed();
       if (!ctx && onlyFor) throw new Error("no session yet");
-      if (again && ctx.userId !== onlyFor) window.pokenQuestionsLost = onlyFor;   // no later try: someone else is signed in
+      if (again && ctx.userId !== onlyFor) (window.pokenQuestionsLost ||= new Set()).add(onlyFor);   // no later try: someone else is signed in
       if (!ctx || (onlyFor && ctx.userId !== onlyFor)) return 0;
       let rows = (Array.isArray(questions) ? questions : [])
         .map(q => toOpenQuestionRow(q, topic || {}, ctx.userId))
@@ -359,7 +359,7 @@
         setTimeout(() => saveOpenQuestions(topic, questions, retries.slice(1), who, true), retries[0]);
       } else {
         waiting.delete(questions);
-        window.pokenQuestionsLost = who;   // the Open questions page says so
+        (window.pokenQuestionsLost ||= new Set()).add(who);   // the Open questions page says so
       }
       return 0;
     } finally {

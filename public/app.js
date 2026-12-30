@@ -2797,7 +2797,7 @@ function showReflection(data) {
 
   reflectionSummary.dir = "auto";
   reflectionSummary.textContent = data.summary || "";
-  setText("reflectionPokeyLine", data.failed ? "Can we go over that again?" : pokeyReflectionLine((data.gaps || []).length, L));
+  setText("reflectionPokeyLine", data.failed ? "Can we go over that again?" : pokeyReflectionLine((data.gaps || []).length || (data.openQuestions?.length ? 1 : 0), L));
   setText("reflectionRecapTopic", sessionTopic || "—");
   setText("reflectionRecapDuration", formatTime(sessionDuration) || "0:00");
 
