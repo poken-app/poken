@@ -1967,6 +1967,20 @@ const checks = {
     p.run('disconnect(true); sessionToast.textContent = ""; problemUntil = 0'); p.run('release("aGk=")'); await sent;
     assert.equal(p.run('sessionToast.textContent'), '');
   },
+  'a line whose typed_ok was lost reaches the student once, and the same words typed again are new': async () => {
+    const p = await droppable();
+    const heard = () => live.flatMap(e => e.got).filter(m => JSON.stringify(m).includes('"text":"ONCEONLY"')).length;
+    const before = heard(), send = () => { p.el('chatInput').value = 'ONCEONLY'; p.run('sendChatMessage()'); };
+    const sock = p.sockets[0], deliver = sock.onmessage;
+    sock.onmessage = e => (JSON.parse(e.data).type === 'typed_ok' ? sock.terminate() : deliver(e));
+    send();
+    await until('the lesson back', () => p.sockets.length === 2 && !p.run('handoverInProgress'));
+    await until('the repeat answered', () => !p.run('unheard.length'));
+    p.type('NEXTLINE'); await until('the next line', () => JSON.stringify(live.at(-1).got).includes('NEXTLINE'));   // in order, so a repeat would be there too
+    assert.equal(heard() - before, 1);
+    send(); await until('typed again', () => heard() - before === 2);
+    p.run('disconnect(true)');
+  },
   'a typed line the server did not take is marked in the transcript': async () => {
     const p = await lesson(), body = p.el('transcriptBody');
     body.children.length = 0;
@@ -2242,20 +2256,6 @@ const checks = {
       assert.equal(p.run('debugEvents.length'), 0);
       assert.equal(p.el('debugPanel').style.display, 'none');
     }
-  },
-  'a line whose typed_ok was lost reaches the student once, and the same words typed again are new': async () => {
-    const p = await droppable();
-    const heard = () => live.flatMap(e => e.got).filter(m => JSON.stringify(m).includes('"text":"ONCEONLY"')).length;
-    const before = heard(), send = () => { p.el('chatInput').value = 'ONCEONLY'; p.run('sendChatMessage()'); };
-    const sock = p.sockets[0], deliver = sock.onmessage;
-    sock.onmessage = e => (JSON.parse(e.data).type === 'typed_ok' ? sock.terminate() : deliver(e));
-    send();
-    await until('the lesson back', () => p.sockets.length === 2 && !p.run('handoverInProgress'));
-    await until('the repeat answered', () => !p.run('unheard.length'));
-    p.type('NEXTLINE'); await until('the next line', () => JSON.stringify(live.at(-1).got).includes('NEXTLINE'));   // in order, so a repeat would be there too
-    assert.equal(heard() - before, 1);
-    send(); await until('typed again', () => heard() - before === 2);
-    p.run('disconnect(true)');
   },
   'a network drop much longer than three tries heals by itself, and keeps the line typed during it': async () => {
     const p = await droppable();
