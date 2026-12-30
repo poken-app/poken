@@ -888,6 +888,18 @@
       .toolbar-note { display: none; }
       .toolbar-btn { padding: 0.45rem 0.6rem; }
       .session-topic-badge { max-width: 140px; }
+      /* Fingers: nothing to press is under 24px, and a long word wraps instead of being cut. */
+      #sessionHomeBtn, #openQuestionsLink, #learn-screen .learn-topics-clear, .learn-user button,
+      #fileDropZone .file-drop-add-more { min-height: 24px; }
+      #docViewerClose, #learnMediaClose, #learnBannerClose, #learn-screen .learn-topic-delete,
+      #fileDropZone .file-item-remove { min-width: 24px; min-height: 24px; }
+      #transcriptBody .t-text { overflow-wrap: anywhere; }
+      /* A message in place of a topic's date gets its own line, not the title's width. */
+      #learn-screen .learn-topic-open { flex-wrap: wrap; row-gap: 0.2rem; min-width: 0; }
+      #learn-screen .learn-topic-open span { min-width: 0; overflow-wrap: anywhere; }
+      #learn-screen .learn-topic-open small { white-space: normal; }
+      /* The sign-in button sits in the top corner, over the file beside the page. */
+      #learn-screen .learn-media { top: 3.5rem; margin-top: 3.5rem; }
     }
     .toolbar-note {
       font-size: 0.66rem;
@@ -1225,6 +1237,19 @@
       .q-item { flex-direction: column; align-items: stretch; }
       .q-actions { justify-content: flex-start; }
       .q-learn, .q-teach { flex: 1 1 auto; }
+      /* The lesson's header takes two rows: who and what, then student, time and status. */
+      #session-screen .session-top-bar { flex-wrap: wrap; row-gap: 0.35rem; padding: 0.4rem 0.6rem; }
+      #session-screen .session-top-left, #session-screen .session-top-right { width: 100%; gap: 0.6rem; }
+      #session-screen .session-topic-badge { min-width: 0; max-width: none; }
+      #sessionBackBtn, #sessionHomeBtn, #sessionPersona, #sessionTimer { flex: none; }
+      #sessionPersona { width: auto; }
+      #session-screen .session-status { min-width: 0; margin-left: auto; }
+      #session-screen #statusText { max-width: none; white-space: normal; }
+      /* Two panels at their 100px and the middle column were wider than a phone. */
+      #session-screen :is(.transcript-panel, .coaching-panel):not(.collapsed) { min-width: 80px !important; }   /* the script sets 120px on the element */
+      #docViewer { width: calc(100vw - 32px); }
+      /* Centred by its left edge, a notice could only be half as wide as the screen. */
+      .session-toast { width: max-content; max-width: calc(100vw - 24px); }
     }
     /* Secondary to "I can answer this now": reading about it is the softer of the two moves,
        and only one of them closes the question. */
