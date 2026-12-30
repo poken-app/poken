@@ -2167,6 +2167,29 @@ const checks = {
       p.run('clearTimeout(setupTimer); disconnect(true)');
     }
   },
+  'silence is noticed from the moment the lesson is ready, after a reconnect too': async () => {
+    const p = await lesson(p => {   // the server's own pings stay 10 s apart here
+      const later = p.ctx.setTimeout; p.ctx.setTimeout = (f, ms) => later(f, ms === 25_000 ? 400 : ms);
+    });
+    p.type('hi'); await until('token', () => p.run('!!resumeToken'));
+    for (const n of [1, 2]) {
+      p.sockets.at(-1).onmessage = null;
+      await until(`reconnect ${n}`, () => p.sockets.length === n + 1 && !p.run('handoverInProgress'), 4_000);
+    }
+    p.run('disconnect(true)');
+  },
+  'time a laptop spent asleep does not count against the outage': async () => {
+    const p = await droppable({ first: 300 });
+    let skew = 0; p.ctx.skew = () => skew;
+    p.run('{ const real = Date.now; Date.now = () => real() + skew(); }');
+    p.net.state = 'down'; p.sockets[0].terminate();
+    await until('waiting', () => p.run('!!resumeRetryTimer'));
+    skew = 120_000;   // asleep, and the timer fires on waking
+    await until('more tries', () => p.sockets.length > 4);
+    p.net.state = 'up';
+    await until('the lesson back', () => !p.run('handoverInProgress'));
+    p.run('disconnect(true)');
+  },
   'a network drop much longer than three tries heals by itself, and keeps the line typed during it': async () => {
     const p = await droppable();
     p.net.state = 'down'; p.sockets[0].terminate();

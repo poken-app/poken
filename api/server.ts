@@ -1889,6 +1889,7 @@ function buildServer(): http.Server {
               sendJson({ type: 'info', message: `Reconnected — keep going: ${topic}` });
             } else {
               sendJson({ type: 'session_ready' });
+              sendJson({ type: 'ping' }); // the page times silence from its first ping: not ten seconds from now
               sendJson({ type: 'info', message: resumed ? `Reconnected. Keep going: ${topic}` : `Your student is ready. Start explaining: ${topic}` });
               if (notices.length) sendJson({ type: 'notice', message: notices.splice(0).join(' ') });
             }
