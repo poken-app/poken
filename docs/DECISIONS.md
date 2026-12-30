@@ -29,7 +29,7 @@ Append decisions here as they are made (date, decision, why).
   dropped from the transcript, the tidy-up is told the old language and the reflection is written in it; a student who
   answers in another script is left out of the transcript and the reflection until then.
   It is far from catching every request: on two sets of lines written by someone who had
-  not seen the rule it recognised 151 of 336 requests (45 before) and switched wrongly on 1 line of 416 (6 before);
+  not seen the rule it recognised 157 of 336 requests (45 before) and switched wrongly on 1 line of 416 (6 before);
   a looser rule switched wrongly 1 time in 10.
 - 2026-12-28: **A switch to English needs a sentence of its own.** Terms and phrases inside a Chinese, Arabic or Hindi
   sentence never switch the lesson: a wrong switch hides what the teacher says, a late one costs a sentence.
