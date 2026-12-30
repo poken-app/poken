@@ -22,7 +22,7 @@ const arabicHundreds = arabicUnits.split(' ').slice(2).flatMap((forms, i) =>
   forms.split('|').flatMap(f => ['مئة', 'مائة'].map(h => [plainWord(f.replace(/ة$/, '') + h), (i + 3) * 100] as [string, number])));
 
 const NUMERALS: Record<string, Numerals> = {
-  English: numerals([...table('zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen', 0),
+  English: numerals([...table('zero|nought|naught one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen', 0),
     ...table('20:twenty 30:thirty 40:forty 50:fifty 60:sixty 70:seventy 80:eighty 90:ninety 100:hundred 1000:thousand 1000000:million 1000000000:billion')],
   'and', 'point', 'one'),
   Spanish: numerals([...table('cero uno|un|una dos tres cuatro cinco seis siete ocho nueve diez once doce trece catorce quince dieciséis diecisiete dieciocho diecinueve veinte veintiuno|veintiún|veintiuna veintidós veintitrés veinticuatro veinticinco veintiséis veintisiete veintiocho veintinueve', 0),
@@ -48,6 +48,55 @@ const NUMERALS: Record<string, Numerals> = {
   '', '点', '一'),
 };
 
+// Ordinals: the irregular ones by name, the rest by their ending. "cuarto" is left out: it is also a quarter and a room.
+const ORDINALS: Record<string, [RegExp | null, Map<string, number>]> = {
+  English: [/(?:ie)?th$/, new Map(table('first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth', 1))],
+  German: [/(?:s?te)[nmrs]?$/, new Map(table('1:erste|ersten|erster|erstes 3:dritte|dritten|dritter 7:siebte|siebten 8:achte|achten|achter'))],
+  French: [/iemes?$/, new Map(table('1:premier|premiere 5:cinquième 9:neuvième'))],
+  Spanish: [null, new Map(table('1:primero|primer|primera 2:segundo|segunda 3:tercero|tercer|tercera 5:quinto|quinta 6:sexto|sexta 7:séptimo 8:octavo 9:noveno 10:décimo'))],
+  Portuguese: [null, new Map(table('1:primeiro|primeira 2:segundo|segunda 3:terceiro|terceira 5:quinto|quinta 6:sexto|sexta 7:sétimo 8:oitavo 9:nono 10:décimo'))],
+  Hindi: [/(?:वा|वां|वाँ|वीं|वें)$/, new Map(table('1:पहला|पहली|पहले 2:दूसरा|दूसरी|दूसरे 3:तीसरा|तीसरी|तीसरे 4:चौथा|चौथी|चौथे 6:छठा|छठी|छठे'))],
+  Arabic: [null, new Map(['الأول|الأولى', 'الثاني|الثانية', 'الثالث|الثالثة', 'الرابع|الرابعة', 'الخامس|الخامسة', 'السادس|السادسة',
+    'السابع|السابعة', 'الثامن|الثامنة', 'التاسع|التاسعة', 'العاشر|العاشرة'].flatMap((w, i) => table(`${i + 1}:${w}`)))],
+};
+
+function ordinal(word: string, language: string, values: Map<string, number>): number | undefined {
+  const [ending, named] = ORDINALS[language] ?? [null, new Map<string, number>()];
+  if (named.has(word) || !ending || !ending.test(word)) return named.get(word);
+  const stem = word.replace(ending, '');
+  // "twentieth" is "twenty", "quatrième" is "quatre".
+  return values.get(stem) ?? values.get(stem + (language === 'French' ? 'e' : 'y'));
+}
+
+// Clock times said in words, as "hour offset,minutes"; # is the hour.
+const CLOCK: Record<string, string> = {
+  English: 'half past #=0,30|quarter past #=0,15|quarter to #=-1,45|# oclock=0,0',
+  Spanish: '# y media=0,30|# y cuarto=0,15',
+  Portuguese: '# e meia=0,30|# e quarto=0,15',
+  French: '# heures et demie=0,30|# heures et quart=0,15',
+  German: 'halb #=-1,30|viertel nach #=0,15|viertel vor #=-1,45',
+  Hindi: 'साढ़े #=0,30|सवा #=0,15|पौने #=-1,45',
+  Arabic: '# والنصف=0,30|# والربع=0,15',
+  'Simplified Chinese': '# 点 半=0,30|# 点 一 刻=0,15',
+};
+
+/** "half past three" as the two numbers of "3:30". */
+function readClock(tokens: Token[], language: string): Token[] {
+  for (const rule of (CLOCK[language] ?? CLOCK.English).split('|')) {
+    const [phrase, time] = rule.split('=');
+    const parts = phrase.split(' ').map(plainWord);
+    const [offset, minutes] = time.split(',').map(Number);
+    for (let i = 0; i + parts.length <= tokens.length; i++) {
+      const said = tokens.slice(i, i + parts.length);
+      if (!said.every((t, k) => parts[k] === '#' ? Number(t.value) >= 1 && Number(t.value) <= 24 : (t.spoken ?? t.plain) === parts[k])) continue;
+      const hour = said[parts.indexOf('#')];
+      const number = (n: number, spoken: string): Token => ({ word: hour.word, plain: String(n), value: String(n), spoken });
+      tokens.splice(i, parts.length, number(Number(hour.value) + offset, said.map(t => t.spoken ?? t.plain).join('')), number(minutes, ''));
+    }
+  }
+  return tokens;
+}
+
 /** A German compound in its parts ("fünf und zwanzig"), or null when some of it is no number. */
 function germanParts(word: string, values: Map<string, number>): string[] | null {
   const parts: string[] = [];
@@ -61,7 +110,7 @@ function germanParts(word: string, values: Map<string, number>): string[] | null
   return parts;
 }
 
-export type Token = { word: string; plain: string; value?: number | string; soft?: boolean };
+export type Token = { word: string; plain: string; value?: number | string; soft?: boolean; spoken?: string };
 
 /** The same words, with every run that names a number made into one token carrying its value. */
 export function readNumbers(words: string[], language: string): Token[] {
@@ -73,7 +122,8 @@ export function readNumbers(words: string[], language: string): Token[] {
   });
   const digits = (t?: Token) => !!t && /^-?\d/.test(t.plain);
   // Arabic writes "and" onto the next word: وعشرون.
-  const look = (t: Token) => lang.values.get(t.plain) ?? (language === 'Arabic' && t.plain.startsWith('و') ? lang.values.get(t.plain.slice(1)) : undefined);
+  const look = (t: Token) => lang.values.get(t.plain) ?? ordinal(t.plain, language, lang.values)
+    ?? (language === 'Arabic' && t.plain.startsWith('و') ? lang.values.get(t.plain.slice(1)) : undefined);
   const unitsFirst = language === 'Arabic' || language === 'German'; // "five and twenty"
 
   const out: Token[] = [];
@@ -129,8 +179,9 @@ export function readNumbers(words: string[], language: string): Token[] {
     const big = decimals.length > 1 && !total ? `${Math.trunc(cur)}${decimals}` : String(total + cur);
     const value = sign < 0 ? `-${big.replace(/^-/, '')}` : big;
     // "one of them", "ein Metall": a 1 that may be no number at all.
-    const soft = end - i === 1 && lang.one.includes(tokens[i].plain);
-    out.push({ word: tokens[i].word, plain: value, value, soft });
+    // So may "first", "second" and "third", which order a list as often as they count.
+    const soft = end - i === 1 && (lang.one.includes(tokens[i].plain) || (!lang.values.has(tokens[i].plain) && total + cur <= 3 && !digits(tokens[i])));
+    out.push({ word: tokens[i].word, plain: value, value, soft, spoken: tokens.slice(i, end).map(t => t.plain).join('') });
     i = end;
   }
   // Years said in two halves, "nineteen forty five", or figure by figure, 一九四九.
@@ -145,7 +196,7 @@ export function readNumbers(words: string[], language: string): Token[] {
       out.splice(i, j - i, { word: out[i].word, plain: value, value });
     }
   }
-  return out;
+  return readClock(out, language);
 }
 
 /** The same numbers in the same order; a soft 1 may be there or not. */
