@@ -322,13 +322,14 @@
     }
   }
 
+  const waiting = new Map();   // questions still being retried -> whose, one entry for each lesson
+
   async function saveOpenQuestions(topic, questions, retries = [5_000, 60_000], onlyFor = null, again = false) {
-    let ctx;
+    let ctx, failed = false;
     try {
       ctx = await authed();
       if (!ctx && onlyFor) throw new Error("no session yet");
       if (again && ctx.userId !== onlyFor) window.pokenQuestionsLost = onlyFor;   // no later try: someone else is signed in
-      if (again) window.pokenQuestionsPending = null;   // set again below if this try fails too
       if (!ctx || (onlyFor && ctx.userId !== onlyFor)) return 0;
       let rows = (Array.isArray(questions) ? questions : [])
         .map(q => toOpenQuestionRow(q, topic || {}, ctx.userId))
@@ -348,14 +349,23 @@
       if (error) throw error;
       return rows.length;
     } catch (err) {
+      failed = true;
       warn("saveOpenQuestions failed", err);
       // Nothing else holds them once the reflection is up. Same ids, so none is saved twice, and never
       // into the account of someone who signed in meanwhile.
       const who = onlyFor || ctx?.userId;
-      if (who && retries.length) setTimeout(() => saveOpenQuestions(topic, questions, retries.slice(1), who, true), retries[0]);
-      else window.pokenQuestionsLost = who;   // the Open questions page says so
-      window.pokenQuestionsPending = who && retries.length ? who : null;
+      if (who && retries.length) {
+        waiting.set(questions, who);
+        setTimeout(() => saveOpenQuestions(topic, questions, retries.slice(1), who, true), retries[0]);
+      } else {
+        waiting.delete(questions);
+        window.pokenQuestionsLost = who;   // the Open questions page says so
+      }
       return 0;
+    } finally {
+      // Not before the retry has its answer: until then the page must still say they are not saved.
+      if (!failed) waiting.delete(questions);
+      window.pokenQuestionsPending = new Set(waiting.values());
     }
   }
 
