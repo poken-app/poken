@@ -135,6 +135,7 @@ fix for the `code 1007` overflow that used to kill sessions around the 10-minute
 estimates are logged per teacher turn (`[Poken][Tokens]`).
 A spoken line still unlogged at a drop is not in the token: the page sends it with `resume` (`unfinished`),
 numbered by `teacher_transcript.line`; the server logs it unless the token's `said` is already past it.
+It is stored with the token for Resume (also on `pagehide`, so a reload keeps it).
 
 ## Design decisions (deliberate)
 

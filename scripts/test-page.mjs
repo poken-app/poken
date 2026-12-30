@@ -690,6 +690,29 @@ const checks = {
     p.run('disconnect(true)');
    }
   },
+  'words on screen are there after Resume, whether the outage gave up or the page was reloaded': async () => {
+   for (const how of ['gave up', 'reload']) {
+    let p = await droppable();
+    p.run('beginTeacherTurn(); wsSend(new Int16Array(2048).buffer)'); await wait(200);
+    p.gem.say({ inputTranscription: { text: 'MIDWORDS' } });
+    await until('on screen', () => got(p, 'teacher_transcript').length);
+    if (how === 'gave up') {
+      p.net.state = 'down'; p.sockets[0].terminate();
+      await until('retrying', () => p.sockets.length > 2);
+      p.run('outageSince = 1');   // the 90 s are over
+      await until('gave up', () => p.run('keptForResume'));
+      p.net.state = 'up';
+    } else {
+      const old = p; old.fire('pagehide'); old.run('ws.onclose = null; ws.close()');
+      p = page(port); p.ctx.sessionStorage = old.ctx.sessionStorage;
+    }
+    const n = live.length;
+    await p.el('resumeSessionBtn').click();
+    await until('the student told', () => live.length > n && JSON.stringify(live.at(-1).got).includes('MIDWORDS'));
+    assert.equal(JSON.stringify(live.at(-1).got).split('MIDWORDS').length - 1, 1, how);
+    p.run('disconnect(true)');
+   }
+  },
   'a handover waits for the sentence to end, and for its answer': async () => {
     const p = await lesson();
     p.type('pausetest');

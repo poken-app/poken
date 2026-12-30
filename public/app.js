@@ -290,6 +290,7 @@ function storeSessionForResume() {
       token: resumeToken,
       owner: lessonAccount,
       materialsContext,
+      unfinished: unfinishedLine,
       // materials is the box only: Learn notes are not the teacher's typing, and materialsContext already has them.
       settings: { topic: sessionTopic, language: sessionLanguage, persona: selectedPersona, materials: materialsEl.value, seed: window.pokenSeedQuestion, learnTopic: window.pokenLearnTopicId?.(sessionTopic) || resumedLearnTopic },
       savedAt: Date.now(),
@@ -2570,6 +2571,7 @@ if (resumeSessionBtn) {
     resumedLearnTopic = s.learnTopic || null;
     resumeToken = stored.token;
     materialsContext = stored.materialsContext || "";
+    unfinishedLine = stored.unfinished || null;
     await connect({ resume: true });
     resumeSessionBtn.disabled = false;
   });
@@ -2594,6 +2596,7 @@ window.pokenScreens = {
 };
 
 // The button on the landing or Learn screen leaves for Google too, with a topic and notes still typed in setup.
+window.addEventListener("pagehide", storeSessionForResume); // a reload keeps the unfinished line too
 window.addEventListener("pagehide", () => { if (sessionStorage.getItem("poken_return")) stashSetup(); });
 
 function restoreScreenAfterSignIn() {
@@ -3224,14 +3227,14 @@ async function connect(opts = {}) {
     outageSince ||= Date.now();
     if (Math.max(refusals, shortSessions) >= RESUME_MAX_FAILURES || Date.now() - outageSince >= RESUME_WINDOW_MS) {
       lastError = lastError || (awaitingReflection ? "The connection was lost before your reflection was written." : "Could not reconnect to the session.");
-      const held = [resumeToken, materialsContext, window.pokenSeedQuestion];
+      const held = [resumeToken, materialsContext, window.pokenSeedQuestion, unfinishedLine];
       const typed = typedLines();
       disconnect();
-      [resumeToken, materialsContext, window.pokenSeedQuestion] = held;
+      [resumeToken, materialsContext, window.pokenSeedQuestion, unfinishedLine] = held;
       storeSessionForResume(); // the setup screen offers to resume it
       keptForResume = true;
       handoverQueue = typed;   // sent if they do
-      resumeToken = null; materialsContext = ""; window.pokenSeedQuestion = null;
+      resumeToken = unfinishedLine = null; materialsContext = ""; window.pokenSeedQuestion = null;
     } else {
       scheduleResume(`connection closed (code ${ev.code}), ${resumeFailures} failed attempts`);
     }
@@ -3530,6 +3533,7 @@ async function connect(opts = {}) {
 for (const id of ["setupGiveUpBtn", "reflectionGiveUpBtn"]) {
   document.getElementById(id)?.addEventListener("click", () => {
     // A lesson still preparing has no token: what is stored is an earlier one, and nothing typed here is for it.
+    storeSessionForResume(); // with the words heard since the last token
     const kept = loadStoredSession(), typed = typedLines(), mine = !!resumeToken;
     disconnect();
     if (!kept) return;
