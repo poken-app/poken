@@ -46,3 +46,9 @@ Append decisions here as they are made (date, decision, why).
   line as heard stays. The prompt asks the model not to convert between number words and digits; a conversion is refused.
   A spoken minus directly before a digit counts as the sign. It knowingly misses: a number word changed to another number
   word, a negation moved to another clause, "not" swapped for "never", "un-"/"ir-" words, Arabic ما, units.
+- 2026-12-29: **A lost connection is retried for 90 seconds; a refusal three times.** A drop of up to a minute should heal
+  without the teacher doing anything, and the waits reach at most 15 seconds, so one that long is back within the 90. A
+  server that says no, or closes three lessons soon after they were ready, will not be changed by waiting. Waits are
+  spread from half to one and a half times 1, 2, 4, 8, then 10 seconds, so a class behind one address does not return in
+  step: 30 laptops coming back together are 30 connections against a limit of 120 a minute and 40 open at once. The
+  browser's `online` event tries at once and starts the 90 seconds again.

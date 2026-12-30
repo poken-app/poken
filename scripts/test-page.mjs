@@ -93,20 +93,32 @@ function browser(extra = {}) {
 }
 /** app.js in the stub page, talking to the real server over a real WebSocket. */
 function page(port) {
-  const sockets = [];
+  const sockets = [], net = { state: 'up' }, on = {};   // 'down' refuses a connection, 'hang' never answers one
   class PageSocket extends WebSocket {
-    constructor(url) { super(url.replace('ws://x', `ws://127.0.0.1:${port}`), { headers: { origin: 'http://localhost:8000' } }); this.sent = []; this.got = []; sockets.push(this); this.on('message', d => this.got.push(JSON.parse(d.toString()))); }
+    constructor(url) { super(url.replace('ws://x', `ws://127.0.0.1:${{ up: port, down: 1, hang: silent.address().port }[net.state]}`), { headers: { origin: 'http://localhost:8000' } }); this.sent = []; this.got = []; sockets.push(this); this.on('message', d => this.got.push(JSON.parse(d.toString()))); }
     send(d) { this.sent.push(typeof d === 'string' ? JSON.parse(d) : 'binary'); super.send(d); }
   }
-  const b = browser({ WebSocket: PageSocket });
+  const b = browser({ WebSocket: PageSocket, addEventListener: (t, f) => (on[t] ||= []).push(f) });
   b.load('app.js');
   b.el('customTopic').value = 'Vaccines';
   b.el('sessionLanguage').value = 'English';
-  return { ...b, sockets };
+  return { ...b, sockets, net, fire: t => on[t]?.forEach(f => f()) };
 }
 
 // ── Checks ───────────────────────────────────────────────────────────────────
 const port = await startServer();
+const silent = (await import('node:net')).createServer(() => {});
+await new Promise(r => silent.listen(0, '127.0.0.1', r));
+/** A lesson whose reconnect waits are 10 ms (`wait` for the first), with no spread. */
+async function droppable({ first = 10, open = 15_000 } = {}) {
+  const p = await lesson(p => {
+    p.run('Math.random = () => 0.5');
+    const real = p.ctx.setTimeout;
+    p.ctx.setTimeout = (f, ms) => real(f, ms === 1000 ? first : [2000, 4000, 8000, 10_000].includes(ms) ? 10 : ms === 15_000 ? open : ms);
+  });
+  p.type('hi'); await until('token', () => p.run('!!resumeToken'));
+  return p;
+}
 /** A page with a lesson running. `before` runs ahead of connect(). */
 async function lesson(before = () => {}) {
   cfg.openDelay = 100;
@@ -183,7 +195,7 @@ const checks = {
     const p = await lesson(); let saved;
     p.run("window.pokenLearnTopicId = () => 't9'");
     p.type('hi'); await until('token', () => p.run('!!resumeToken'));
-    p.run('resumeFailures = RESUME_MAX_FAILURES - 1; beginClientHandover(null, "test")');
+    p.run('outageSince = 1; beginClientHandover(null, "test")');
     await until('new socket', () => p.sockets[1]?.readyState === 1); p.sockets[1].terminate();
     await until('giving up', () => p.run('ws === null'));
     p.run('clearTimeout(setupTimer); window.pokenLearnTopicId = () => null');   // the reload took the tree
@@ -280,7 +292,7 @@ const checks = {
   'End or Back pressed after a failed reconnect keeps the Resume': async () => {
     const p = await lesson();
     p.type('hi'); await until('token', () => p.run('!!resumeToken'));
-    p.run('resumeFailures = RESUME_MAX_FAILURES - 1; beginClientHandover(null, "test")');
+    p.run('outageSince = 1; beginClientHandover(null, "test")');
     await until('new socket', () => p.sockets[1]?.readyState === 1); p.sockets[1].terminate();
     await until('giving up', () => p.run('ws === null'));
     await p.el('stopBtn').click(); await p.el('sessionBackBtn').click();
@@ -587,7 +599,7 @@ const checks = {
   'when the server stays away, the page says so and offers to resume': async () => {
     const p = await lesson();
     p.type('kept'); await until('token', () => p.run('!!resumeToken'));
-    p.run('resumeFailures = RESUME_MAX_FAILURES - 1'); // skip the waiting between attempts
+    p.run('outageSince = 1'); // the network has been down too long already
     await p.el('stopBtn').click();
     p.sockets[0].terminate();
     await until('the spinner to go', () => !spinner(p), 2_000);
@@ -599,16 +611,16 @@ const checks = {
   'failed attempts from an outage that is over do not count against the next one': async () => {
     const p = await lesson();
     p.type('hi'); await until('token', () => p.run('!!resumeToken'));
-    p.run('resumeFailures = RESUME_MAX_FAILURES - 1; beginClientHandover(null, "test")');
+    p.run('resumeFailures = 5; refusals = RESUME_MAX_FAILURES - 1; outageSince = 1; beginClientHandover(null, "test")');
     await until('reconnected', () => !p.run('handoverInProgress'));
-    assert.equal(p.run('resumeFailures'), 0);
+    assert.deepEqual([p.run('resumeFailures'), p.run('refusals'), p.run('outageSince')], [0, 0, 0]);
     p.run('disconnect(true)');
   },
   'giving up on a reconnect keeps what was typed, and the transcript, for "Resume last session"': async () => {
     const p = await lesson();
     p.type('hi'); await until('token', () => p.run('!!resumeToken'));
     cfg.openDelay = 800;
-    p.run('resumeFailures = RESUME_MAX_FAILURES - 1; beginClientHandover(null, "test")');
+    p.run('outageSince = 1; beginClientHandover(null, "test")');
     p.type('TYPEDANSWER');
     await until('new socket', () => p.sockets[1]?.readyState === 1); p.sockets[1].terminate();
     await until('giving up', () => p.run('ws === null'));
@@ -625,7 +637,7 @@ const checks = {
     const p = await lesson();
     p.run("sessionMaterials = 'LEARNNOTES'; window.pokenSeedQuestion = { id: 'q1', question: 'WHYWALLS' }");
     p.type('hi'); await until('token', () => p.run('!!resumeToken'));
-    p.run('resumeFailures = RESUME_MAX_FAILURES - 1; beginClientHandover(null, "test")');
+    p.run('outageSince = 1; beginClientHandover(null, "test")');
     await until('new socket', () => p.sockets[1]?.readyState === 1); p.sockets[1].terminate();
     await until('giving up', () => p.run('ws === null'));
     assert.equal(p.run('window.pokenSeedQuestion'), null); // not carried into some other lesson
@@ -2037,6 +2049,69 @@ const checks = {
       const back = open(first.b.ctx.sessionStorage); back.b.ctx.window.pokenAuth = { takeReturn: () => screen, onAuthChange() {} }; back.fire('DOMContentLoaded');
       assert.equal(back.b.el('materials').value, notes);
     }
+  },
+  'a network drop much longer than three tries heals by itself, and keeps the line typed during it': async () => {
+    const p = await droppable();
+    p.net.state = 'down'; p.sockets[0].terminate();
+    await until('seven failed tries', () => p.sockets.length > 7);
+    assert.equal(p.run('sessionScreen.style.display'), 'flex');
+    p.type('TYPEDWHILEDOWN');
+    p.net.state = 'up';
+    await until('the lesson back', () => !p.run('handoverInProgress'));
+    await until('the typed line', () => JSON.stringify(live.at(-1).got).includes('TYPEDWHILEDOWN'));
+    p.run('disconnect(true)');
+  },
+  'a server that refuses the lesson is asked three times, not for as long as a network is': async () => {
+    const p = await droppable();
+    cfg.refuse = () => true;
+    try {
+      p.sockets[0].terminate();
+      await until('giving up', () => p.run('ws === null'));
+      assert.equal(p.sockets.length, 1 + 3);
+      assert.ok(p.run('loadStoredSession()?.token'));
+    } finally { cfg.refuse = undefined; }
+    p.run('clearTimeout(setupTimer)');
+  },
+  'a reconnect that is never answered is ended and tried again': async () => {
+    const p = await droppable({ open: 100 });
+    p.net.state = 'hang'; p.sockets[0].terminate();
+    await until('a second try', () => p.sockets.length > 2);
+    p.net.state = 'up';
+    await until('the lesson back', () => !p.run('handoverInProgress'));
+    p.run('disconnect(true)');
+  },
+  'the network coming back is tried at once, even on top of a try that hangs': async () => {
+    for (const state of ['down', 'hang']) {
+      const p = await droppable({ first: state === 'down' ? 600_000 : 10 });
+      p.net.state = state; p.sockets[0].terminate();
+      await until('waiting', () => p.run(state === 'down' ? '!!resumeRetryTimer' : 'ws.readyState === 0 && handoverInProgress') && p.sockets.length === (state === 'down' ? 1 : 2));
+      p.net.state = 'up'; p.fire('online');
+      await until('the lesson back', () => !p.run('handoverInProgress'), 3_000);
+      p.run('disconnect(true)');
+    }
+  },
+  'the waits between tries differ from one laptop to the next': async () => {
+    const p = page(port), waits = [];
+    p.ctx.setTimeout = (f, ms) => { waits.push(ms); return 0; };
+    for (const r of [0, 1]) p.run(`Math.random = () => ${r}; scheduleResume('t'); resumeRetryTimer = null; resumeFailures = 9; scheduleResume('t'); resumeRetryTimer = null; resumeFailures = 0`);
+    assert.deepEqual(waits, [500, 5000, 1500, 15_000]);
+  },
+  'a line typed while another lesson was preparing is not sent into the one resumed': async () => {
+    const p = await droppable();
+    p.run('outageSince = 1'); p.net.state = 'down'; p.sockets[0].terminate();
+    await until('giving up', () => p.run('ws === null'));
+    p.run('clearTimeout(setupTimer); showSetup()');
+    p.net.state = 'hang';
+    await p.run('connect()');   // another lesson, which never gets ready
+    p.type('FORTHESECONDLESSON');
+    p.el('transcriptBody').innerHTML = 'SECONDLESSON';
+    p.el('setupGiveUpBtn').fire('click');
+    p.run('clearTimeout(setupTimer); showSetup()'); p.net.state = 'up';
+    await p.el('resumeSessionBtn').click();
+    await until('resumed', () => p.run('sessionReady'));
+    assert.doesNotMatch(JSON.stringify(p.sockets.at(-1).sent), /FORTHESECONDLESSON/);
+    assert.equal(p.el('transcriptBody').innerHTML, '');
+    p.run('disconnect(true)');
   },
 };
 
