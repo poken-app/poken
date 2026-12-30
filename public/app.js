@@ -2759,6 +2759,13 @@ window.addEventListener("DOMContentLoaded", () => {
     accountId = user?.id;
     storeSessionForResume();   // a guest's lesson has an owner from here on
     if (handoverInProgress && ownerGone()) endForSignOut();
+    // Another account does not see why the last one's lesson ended, or what it was about.
+    if (accountId && ownerGone()) {
+      lastError = null;
+      setupError.hidden = true;
+      debugEvents.length = 0;
+      clearDebugPanel();
+    }
     updateResumeButton();
     if (!before || before === accountId) return;
     customTopic.value = materialsEl.value = "";
@@ -3239,8 +3246,8 @@ async function connect(opts = {}) {
   sock.onmessage = async event => {
     const stale = ws !== sock;
     if (stale && oldWs !== sock) return; // a socket we've fully abandoned
-    // Without a token there is nothing to reconnect with, so the socket is left alone.
-    if (!stale && beats && ready && resumeToken) endAttemptIn(SILENCE_MS);
+    // Silent before the first token, there is nothing to reconnect with: the lesson ends and says so.
+    if (!stale && beats && ready) endAttemptIn(SILENCE_MS);
 
     // Binary audio
     if (event.data instanceof ArrayBuffer) { await playPcm24k(event.data); return; }
@@ -3251,7 +3258,7 @@ async function connect(opts = {}) {
       if (stale && !STALE_SOCKET_OK.has(msg.type)) return;
       if (msg.type === "ping") {
         beats = true;
-        if (ready && resumeToken) endAttemptIn(SILENCE_MS);
+        if (ready) endAttemptIn(SILENCE_MS);
         return;
       }
 
