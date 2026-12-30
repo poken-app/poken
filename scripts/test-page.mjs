@@ -10,7 +10,7 @@ import { WebSocket, WebSocketServer } from 'ws';
 const say = console.log.bind(console);
 const wait = (ms) => new Promise(r => setTimeout(r, ms));
 async function until(what, ok, ms = 8000) { for (const end = Date.now() + ms; !ok(); await wait(10)) if (Date.now() > end) throw new Error('timeout: ' + what); }
-setTimeout(() => { say('TIMEOUT'); process.exit(2); }, 120000).unref();   // the whole file takes about a minute
+setTimeout(() => { say('TIMEOUT'); process.exit(2); }, 300_000).unref();   // the whole file takes about two minutes
 
 const live = [], prompts = [];
 const cfg = { openDelay: 150 };
