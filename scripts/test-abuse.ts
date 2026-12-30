@@ -24,7 +24,24 @@ let httpReply: (() => string | null) | undefined; // a whole Gemini reply; null 
 let opened = 0, closed = 0, refuseLive = false, streamed = 0;
 const live: { socket: WebSocket; got: any[] }[] = [];
 const prompts: string[] = [];
+// The video file store. `deletes` lists what was asked to be deleted.
+const video = { state: 'ACTIVE', del: 'ok' as 'ok' | 'fail' | 'hang', polls: 0, deletes: [] as string[], hung: [] as http.ServerResponse[] };
 const gemini = http.createServer((req, res) => {
+  const json = (o: object) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(o)); };
+  if (req.url!.includes('/upload/')) {
+    return void req.resume().on('end', () => {
+      if (req.headers['x-goog-upload-command'] === 'start') res.setHeader('x-goog-upload-url', `http://${req.headers.host}/upload/bytes`);
+      else res.setHeader('x-goog-upload-status', 'final');
+      json({ file: { name: 'files/v1', uri: 'https://files.invalid/v1' } });
+    });
+  }
+  if (req.url!.includes('/files/v1')) {
+    if (req.method !== 'DELETE') { video.polls++; return void json({ name: 'files/v1', state: video.state }); }
+    video.deletes.push(req.url!);
+    if (video.del === 'hang') return void video.hung.push(res);
+    res.statusCode = video.del === 'fail' ? 500 : 200;
+    return void json({});
+  }
   let body = '';
   req.on('data', d => { body += d; }).on('end', () => {
     prompts.push(body);
@@ -1080,7 +1097,7 @@ const checks: [string, () => Promise<void>][] = [
     await until('material_processed', () => c.of('material_processed').length);
     assert.equal(c.of('material_processed')[0].failed, true);
     const { processVideoMaterial } = await import('../server/materials-video.js');
-    const fakeFiles = (text: string) => ({ files: { upload: async () => ({ uri: 'u', name: 'files/v' }), get: async () => ({ state: 'ACTIVE' }) }, models: { generateContent: async () => ({ text }) } }) as any;
+    const fakeFiles = (text: string) => ({ files: { upload: async () => ({ uri: 'u', name: 'files/v' }), get: async () => ({ state: 'ACTIVE' }), delete: async () => ({}) }, models: { generateContent: async () => ({ text }) } }) as any;
     await assert.rejects(processVideoMaterial(fakeFiles(''), Buffer.from('v'), 'clip.mp4', 'video/mp4'), /no text/);
     // Every chapter line is kept, however the model wrote it.
     const odd = '## TRANSCRIPTION\nhello\n\n## KEY MOMENTS:\n* 1:02:03 - the end';
@@ -1088,6 +1105,44 @@ const checks: [string, () => Promise<void>][] = [
     assert.ok(formatVideoForContext(await processVideoMaterial(fakeFiles(odd), Buffer.from('v'), 'clip.mp4', 'video/mp4')).endsWith(odd));
     fileReply = 'fine';
     c.ws.close();
+  }],
+  ['an uploaded video is deleted however reading it ends', async () => {
+    const sendClip = async () => { const { c } = await lesson(); share(c, 'clip.mp4', Buffer.from('pixels'), 'video/mp4'); return c; };
+    const deleted = async (what: string, failed: boolean) => {
+      video.deletes = [];
+      const c = await sendClip();
+      await until(`result of ${what}`, () => c.of('material_processed').length, 15_000);
+      await until(`delete after ${what}`, () => video.deletes.length);
+      assert.equal(!!c.of('material_processed')[0].failed, failed, what);
+      assert.equal(video.deletes.length, 1, what);
+      c.ws.close();
+    };
+    await deleted('success', false);
+    video.del = 'fail'; await deleted('a failed delete', false);
+    video.del = 'hang'; await deleted('a delete that never answers', false);
+    video.hung.splice(0).forEach(r => r.destroy());
+    video.del = 'ok';
+    fileReply = ''; await deleted('an empty answer', true);
+    fileReply = 'fine';
+    httpReply = () => null; await deleted('analysis throwing', true);
+    httpReply = undefined;
+    video.state = 'FAILED'; await deleted('a file that FAILED', true);
+    // The wait runs out: the clock jumps once the first look at the file has been made. Called directly, as a lesson keeps time too.
+    video.state = 'PROCESSING';
+    const { processVideoMaterial } = await import('../server/materials-video.js');
+    const { GoogleGenAI } = await import('@google/genai');
+    const clock = Date.now, seen = video.polls;
+    video.deletes = [];
+    Date.now = () => clock() + (video.polls > seen ? 3_600_000 : 0);
+    try { await assert.rejects(processVideoMaterial(new GoogleGenAI({ apiKey: 'dummy' }), Buffer.from('v'), 'clip.mp4', 'video/mp4'), /timed out/); } finally { Date.now = clock; }
+    await until('delete after a wait that timed out', () => video.deletes.length);
+    // The teacher leaves while the file is still processing.
+    video.deletes = [];
+    const before = video.polls, c = await sendClip();
+    await until('processing', () => video.polls > before);
+    c.ws.close();
+    video.state = 'ACTIVE';
+    await until('delete after the teacher left', () => video.deletes.length, 15_000);
   }],
   ['one dropped request while a video processes is retried', async () => {
     const { waitForFileActive } = await import('../server/materials-vision.js');
