@@ -297,7 +297,7 @@ const either = (words: string, chinese: string) => new RegExp(`${any(words)}|${c
 const SPOKEN = NAMES.map(([language, names, chinese]) =>
   [language, new RegExp(`(?<![\\p{L}\\p{M}])(باللغة ال|بال|لل|ب|ال)?(?:${spelt(names)})(?![\\p{L}\\p{M}])|${chinese}`, 'gu')] as const);
 const ASK = either(
-  'can you|could you|can we|could we|would you|will you|shall we|let’s|let us|please|i’d like|i would like|i want|i’d rather|i would rather|i prefer|i’d prefer|easier for|better for|from now on|how about|why don’t we|why don’t you|would love|would find|easier|'
+  'can you|could you|can we|could we|would you|will you|shall we|let’s|let us|please|i’d like|i would like|i want|i’d rather|i would rather|i prefer|i’d prefer|easier for|better for|from now on|need to|need you to|how about|why don’t we|why don’t you|would love|would find|easier|'
   + 'puedes|puede|pueden|podrías|podría|podemos|podríamos|por favor|quiero|quisiera|me gustaría|prefiero|preferiría|más fácil|a partir de ahora|desde ahora|vamos a|hablemos|sigamos|cambiemos|continuemos|te importa|te importaría|'
   + 'peux tu|tu peux|pouvez vous|vous pouvez|pourrais tu|pourriez vous|tu pourrais|vous pourriez|plus simple|on peut|pouvons nous|s’il te plaît|s’il vous plaît|je voudrais|j’aimerais|je veux|je préfère|je préférerais|plus facile|à partir de maintenant|désormais|parlons|passons|continuons|'
   + 'kannst du|könnt ihr|können sie|können wir|könntest du|könnten wir|könnten sie|würdest du|bitte|ich möchte|ich will|ich hätte gern|lieber|leichter|einfacher|ab jetzt|ab sofort|von jetzt an|lass uns|lasst uns|wollen wir|'
@@ -306,7 +306,7 @@ const ASK = either(
   + 'يمكنك|يمكننا|تستطيع|ممكن|من فضلك|لو سمحت|رجاء|أريد|أود|أفضل|أسهل|الأسهل|نكمل|من الآن|دعنا|لنتحدث|لنتكلم|هيا',
   '请|麻烦|能不能|能否|可不可以|可以|你能|你会|我们|咱|大家|吧|我想|希望|换成|换到|换回|改用|改成|切换|切回|说回|从现在|以后|跟我|告诉我|就行|好吗|行吗');
 // An order opens its clause, after "ok", "now" and the like. Elsewhere the same word often tells of someone ("habla").
-const ORDER = new RegExp(`^ *(?:(?:${any('ok|okay|so|now|and|just|hey|everyone|everybody|class|guys|well|vale|bueno|oye|entonces|ahora|mejor|bon|alors|also|dann|nun|então|agora|अब|ज़रा|طيب|حسنا|و')}|那么|那|好的|好|老师) *)*(?:${any(
+const ORDER = new RegExp(`^ *(?:(?:${any('ok|okay|so|now|and|just|hey|everyone|everybody|class|guys|you guys|you|first|then|again|next|well|vale|bueno|oye|entonces|ahora|mejor|bon|alors|also|dann|nun|então|agora|अब|ज़रा|طيب|حسنا|و')}|那么|那就|那|好的|好|老师|现在|接下来|下面|后面|之后|然后|以后|这次|先|再|就|还是|继续|都|直接|一起|给我|帮我|你们|你) *)*(?:${any(
   'speak|talk|explain|continue|answer|reply|respond|teach|use|switch|change|say|repeat|carry on|go on|keep going|go back|back|practise|practice|try|do|'
   + 'habla|hable|hablen|explica|explícalo|explícame|cambia|cambie|dilo|dime|responde|contesta|repite|repítelo|sigue|continúa|enséñame|'
   + 'parle|parlez|explique|expliquez|répète|répétez|réponds|répondez|continuez|passe|passez|changez|dis|dites|'
@@ -321,7 +321,7 @@ const ENGLISH_NAME = new RegExp(`^(?:${spelt('simplified chinese|chinese|mandari
 const ENDS = new RegExp(`^ *(?:$|[^\\p{L}\\p{N} -]|(?:${any('please|now|instead|again|today|tonight|then|too|only|mode|slowly|ok|okay|if|when|until|but|so|because|since|thanks|thank you|from now|from here|right now|one more time|to me|with me|with us|for me|for us|for her|for him|for them|for now|for this|for the rest|for a|and|i|i’m|we|you|can|could|let’s|por favor|bitte|mein|with|sprechen|reden|erklären|weitermachen|antworten')}))`, 'u');
 const NOT = either('not|don’t|dont|never|no|stop|without|no need|ne|pas|jamais|nicht|nie|kein|keine|não|nunca|nem|मत|नहीं|न|لا|ليس|بدون|توقف', '(?<!要)不要|别|不用|不想|不再|不必|(?<!会)不会|(?<!能)不能|不太会|停止');
 const ABOUT_A_WORD = either('talk about|hablar de|hablemos de|parler de|parlons de|falar de|falar do|sprechen über|reden über|how do you say|how to say|how would you say|the word|word for|means|meaning|mean|called|spell|translate|pronounce|se dice|significa|se llama|palabra|traduce|comment dit|comment on dit|veut dire|appelle|mot|heißt|wort|bedeutet|sagt man|se diz|chama|palavra|कहते|मतलब|शब्द|अनुवाद|تعني|معنى|كلمة|يسمى|نقول|ترجم',
-  '怎么说|叫|意思|翻译|单词|来说|来讲|词');
+  '怎么说|叫|意思|翻译|单词|(?<!下)来说|(?<!下)来讲|词');
 const ELSEWHEN = either('was|were|did|yesterday|last year|last week|last time|ago|used to|said|spoke|told|ayer|año pasado|habló|dijo|hablaba|hier|l’année dernière|a parlé|avons parlé|gestern|letztes jahr|hat gesprochen|war|ontem|ano passado|falou|disse|कल|पिछले|था|थे|थी|أمس|كان|كانت|قال|الماضي|'
   + 'he|she|they|people|ellos|ella|il|elle|ils|elles|er|ele|ela|eles|my friend|my mother|my father|mi amigo|mi madre|mi abuela|mon ami|mein freund|meu amigo|मेरा दोस्त|वह|वे|هو|هي|صديقي',
   '昨天|去年|上次|以前|那时|曾经|过去|他|她|只会');
@@ -329,11 +329,13 @@ const ELSEWHEN = either('was|were|did|yesterday|last year|last week|last time|ag
 const CONDITION = new RegExp(`${any('if|si')}(?! *(?:you (?:can|could|like|want|don)|puede))|${any('unless|whether|when|cuando|quand|falls|quando|se você|se eu|अगर|यदि|जब|إذا|عندما')}|${any('wenn')}(?! *du)|如果|要是|假如|的话`, 'u');
 
 // The same for Chinese: "中文拼音" is about Chinese, not a request for it.
-const ENDS_CJK = /^ *(?:$|[^\p{L}\p{N}]|[吗吧呢啊呀哦啦嘛了的]|好[吗吧不]|讲|说|回答|继续|解释|聊|教|来|可以|行|就|[跟和给](?:我|大家)|对话|交流|告诉|提问|问我|再|谢|试)/u;
+const ENDS_CJK = /^ *(?:$|[^\p{L}\p{N}]|[吗吧呢啊呀哦啦嘛了]|好[吗吧不]|讲|说|回答|继续|解释|聊|教|来|可以|行|就|[跟和给](?:我|大家)|对话|交流|告诉|提问|问我|再|谢|试)/u;
 
 /** The language the teacher asked to switch to, or null. */
 export function detectLanguageSwitchRequest(text: string): string | null {
-  for (const sentence of bare(text).replace(/s['’]il (?:te|vous) plait/g, 'please').split(/[.!?;…。！？؟।¿¡\n]+/)) {
+  // "switchtochinese", "speakEnglish": words that arrive run together.
+  const spaced = text.replace(/(speak|switch ?to|change ?to)(?=[a-z])/gi, '$1 ').replace(/(switch|change)to\b/gi, '$1 to');
+  for (const sentence of bare(spaced).replace(/s['’]il (?:te|vous) plait/g, 'please').split(/[.!?;…。！？؟।¿¡\n]+/)) {
     const clauses = sentence.split(/[,，、:：—]+/);
     for (const [i, clause] of clauses.entries()) {
       for (const [language, spoken] of SPOKEN) {
@@ -350,7 +352,9 @@ export function detectLanguageSwitchRequest(text: string): string | null {
           const cue = ASK.exec(clauses[at])?.index ?? 0;
           // Only an order can be someone else's habit told with the same words: then the whole sentence must be clear.
           const scope = ASK.test(clauses[at]) ? asked : sentence;
-          if (NOT.test(`${(at === i ? before : clauses[at]).slice(Math.max(0, cue - 25))} ${after} ${at === i ? '' : before}`)) continue;
+          // From a whole word: cut short, "everyone" reads as the French "ne".
+          const from = (at === i ? before : clauses[at]).indexOf(' ', cue - 26) + 1;
+          if (NOT.test(`${(at === i ? before : clauses[at]).slice(cue > 25 ? from : 0)} ${after} ${at === i ? '' : before}`)) continue;
           if (ABOUT_A_WORD.test(at === i ? clause.slice(cue) : asked.slice(cue)) || ELSEWHEN.test(scope) || CONDITION.test(scope)) continue;
           return language;
         }

@@ -24,7 +24,9 @@ Append decisions here as they are made (date, decision, why).
   Those sites answer with their own menus, and the teacher was told the student had read the page.
 - 2026-12-30: **A spoken request to switch is judged by one rule, not by whole phrases.** Phrases understood a third
   of the requests other people wrote. A missed request costs one repeat or a tap on the language button; a switch on a
-  mention breaks the lesson.
+  mention breaks the lesson. It is far from catching every request: on two sets of lines written by someone who had
+  not seen the rule it recognised 151 of 336 requests (45 before) and switched wrongly on 1 line of 416 (6 before);
+  a looser rule switched wrongly 1 time in 10.
 - 2026-12-28: **A switch to English needs a sentence of its own.** Terms and phrases inside a Chinese, Arabic or Hindi
   sentence never switch the lesson: a wrong switch hides what the teacher says, a late one costs a sentence.
   Going back to a language the lesson had before takes only ten letters of it.

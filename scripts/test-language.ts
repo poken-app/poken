@@ -33,6 +33,15 @@ for (const [text, language] of [
   ['My grandmother usually speaks Mandarin at dinner', null], ['If we lived in Lyon we would have to speak French', null],
   ['Meu colega só fala em inglês', null], ['कल हमने स्पेनिश में पढ़ा था', null],
 ] as const) assert.equal(detectLanguageSwitchRequest(text), language, text);
+// orders after a word or two, "need", and words run together
+for (const [language, texts] of Object.entries({
+  'Simplified Chinese': ['现在用中文', '现在讲中文', '接下来用中文', '接下来说中文', '先用中文', '你用中文回答', 'I need you to explain in Chinese', 'switchtochinese', 'everyone explain it in Chinese please', 'Vale, habla en chino'],
+  English: ['现在说英语', '再用英语解释一下', 'i need to speak English', 'we need you to speak English', 'Please speakEnglish'],
+  French: ['给我用法语讲'], German: ['后面都说德语'], Spanish: ['下面用西班牙语'],
+})) for (const text of texts) assert.equal(detectLanguageSwitchRequest(text), language, text);
+// each of these is stopped by one objection only: the name is not the language to speak, past, someone else, a condition
+for (const text of ['Please look at the French', '昨天请用中文', 'Please, they speak French', 'If it rains we will speak French, please', 'Habla en inglés si hablas, por favor no',
+  'Mi vecino habla francés', 'Habla francés']) assert.equal(detectLanguageSwitchRequest(text), null, text);
 // every offered language can be asked in, for every other; a mention of one is never a request
 const ORDER = ['Simplified Chinese', 'English', 'Spanish', 'French', 'German', 'Portuguese', 'Hindi', 'Arabic'];
 for (const [names, asks, mentions] of [
