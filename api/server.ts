@@ -6,6 +6,7 @@ import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { compress } from 'hono/compress';
+import { etag } from 'hono/etag';
 import { secureHeaders } from 'hono/secure-headers';
 import { GoogleGenAI, Modality } from '@google/genai';
 import * as types from '@google/genai';
@@ -1041,7 +1042,10 @@ function buildServer(): http.Server {
     root: './node_modules/onnxruntime-web/dist',
     rewriteRequestPath: (p) => p.replace(/^\/vendor\/ort/, ''),
   }));
-  app.use('/*', serveStatic({ root: './public' }));
+  // The page's own files are checked on every visit (an unchanged one is a 304). The adapter sends Last-Modified, and
+  // without this a browser would keep the old script for a while after a deploy.
+  app.use('/*', etag());
+  app.use('/*', serveStatic({ root: './public', onFound: (_path, c) => c.header('Cache-Control', 'no-cache') }));
 
   const server = http.createServer(getRequestListener(app.fetch));
   server.requestTimeout = 120_000; // a stalled upload holds its share of the upload budget until this fires

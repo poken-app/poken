@@ -386,8 +386,8 @@ future model swap goes quiet:
 - Uploaded files are hostile input. A regex that can match the same text in two ways let a file under 1 KB freeze the
   server for 9 seconds, and later an 18 KB one for 31. Time new patterns on 400,000 repeats of each character they use.
 - Production, CI and `@types/node` are on Node 24; change them together. CI also starts the container with 512 MB.
-  Node 24 needs more memory than 20 did: the PDF helper peaked about 30 MB higher on the same file, under its same
-  250 MB stop.
+  Node 24 needs more memory than 20 did: with a 1 MiB semi-space the PDF helper still peaked 25 to 40 MB higher, so
+  its 250 MB stop sends PDFs of about 2,400 pages of text to vision where 20 read 2,800 (Windows measurements).
 - An empty `gaps` list means a perfect lesson. A reflection that could not be written, or came back empty or blocked,
   carries `failed: true`, or Learn Mode marks the topic as mastered.
 - The language filter on transcripts judges whole runs of letters: DNA, pH, x and Δθ stay in every language, foreign

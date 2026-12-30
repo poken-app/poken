@@ -44,4 +44,6 @@ Append decisions here as they are made (date, decision, why).
   new ids at sign-out, as before, saved the whole topic twice.
 - 2026-12-29: **Node 24 and `@hono/node-server` 2.** Node 20 no longer gets security updates, and 1.x of the adapter had a
   moderate advisory. The adapter (2.2.0 needs Node 22.12 or later) now serves static files to `GET` and `HEAD` only;
-  other methods get 404. Memory is higher on Node 24, still well under 512 MB.
+  other methods get 404. Memory is higher on Node 24: in the heaviest
+  test (30 lessons sharing files at once) both versions came within about 20 MB of 512 MB, on Windows. Server and PDF
+  helper run with a 1 MiB semi-space.
