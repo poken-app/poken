@@ -2205,6 +2205,37 @@ const checks = {
     } finally { cfg.refuse = undefined; }
     p.run('clearTimeout(setupTimer)');
   },
+  'a lesson that goes silent before its first exchange ends and says so': async () => {
+    const p = await lesson(p => { const later = p.ctx.setTimeout; p.ctx.setTimeout = (f, ms) => later(f, ms === 25_000 ? 300 : ms); });
+    assert.equal(p.run('resumeToken'), null);
+    p.sockets[0].onmessage = null;
+    await until('the end', () => p.run('ws === null'), 3_000);
+    assert.match(p.run('lastError'), /start again/);
+    p.run('clearTimeout(setupTimer)');
+  },
+  'the next account does not see the notice or the log of a lesson ended by a sign-out': async () => {
+    for (const soon of [false, true]) {   // signing in after the setup screen is back, and before
+      let auth;
+      const p = page(port); cfg.openDelay = 100;
+      p.ctx.pokenAuth = { onAuthChange: f => { auth = f; } };
+      const later = p.ctx.setTimeout; p.ctx.setTimeout = (f, ms) => later(f, ms === 4000 ? 100 : ms);
+      p.fire('DOMContentLoaded'); auth({ id: 'a' });
+      await p.run('connect()'); await until('lesson', () => p.run('sessionReady'));
+      p.run(`wsSend(JSON.stringify({ type: 'text_input', text: 'hi' }))`); await until('token', () => p.run('!!resumeToken'));
+      p.net.state = 'down'; p.sockets[0].terminate();
+      await until('retrying', () => p.run('handoverInProgress'));
+      auth(null);
+      if (!soon) {
+        await wait(200);
+        assert.equal(p.el('setupError').hidden, false);   // the one who signed out is told
+      }
+      auth({ id: 'b' });
+      await wait(200);
+      assert.equal(p.el('setupError').hidden, true);
+      assert.equal(p.run('debugEvents.length'), 0);
+      assert.equal(p.el('debugPanel').style.display, 'none');
+    }
+  },
   'a network drop much longer than three tries heals by itself, and keeps the line typed during it': async () => {
     const p = await droppable();
     p.net.state = 'down'; p.sockets[0].terminate();
