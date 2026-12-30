@@ -106,7 +106,7 @@ assert.equal(Buffer.from(silencePcmBase64(0), 'base64').length, 0);
 assert.equal(transcriptChunk('光 合 作 用 需 要 阳 光 , 水 。', 'Simplified Chinese'), '光合作用需要阳光,水。');
 assert.equal(transcriptChunk('叶 绿 素 absorbs 光', 'Simplified Chinese'), '叶绿素光'); // Latin stripped, Han joined
 assert.equal(transcriptChunk(' water and carbon dioxide', 'English'), ' water and carbon dioxide');
-console.log('language + cleanup checks OK');
+console.log('language + cleanup checks done');
 
 // Greek letters used as symbols stay; Greek words still go.
 {
@@ -114,7 +114,7 @@ console.log('language + cleanup checks OK');
   const maths = 'The angle θ is π over 2, so Δv = 0.';
   if (f(maths, 'English') !== maths) throw new Error('symbols lost: ' + f(maths, 'English'));
   if (/\p{Script=Greek}/u.test(f('the cell καλημέρα is small', 'English'))) throw new Error('Greek words kept');
-  console.log('Greek symbol checks OK');
+  console.log('Greek symbol checks done');
 }
 
 // Symbols stay in every lesson; words from another language still go.
@@ -129,7 +129,7 @@ console.log('language + cleanup checks OK');
   for (const [language, text] of [['Simplified Chinese', '光 absorbs the Water of it'], ['English', 'the cell καλημέρα και']] as const)
     if (/absorbs|the Water| of | it|καλημέρα|και/.test(f(text, language)) && language !== 'English') throw new Error('foreign words kept: ' + f(text, language));
   if (/\p{Script=Greek}/u.test(f('the cell καλημέρα και', 'English'))) throw new Error('Greek words kept');
-  console.log('symbol checks OK');
+  console.log('symbol checks done');
 }
 
 // A space before a quote, bracket or minus sign is a word break in every language but Chinese.
@@ -142,7 +142,7 @@ for (const [chunks, want] of [
   if (got !== want) throw new Error('glued transcript: ' + got);
 }
 if (transcriptChunk('他说 ， 很重要', 'Simplified Chinese') !== '他说，很重要') throw new Error('Chinese spacing');
-console.log('transcript spacing checks OK');
+console.log('transcript spacing checks done');
 
 // A tidy-up that is not the teacher's line is not put in its place.
 for (const out of ["I'm sorry, but I can't help with that.", '```\num yes\n```', '"um yes"', 'Here is the text: um yes']) assert.equal(cleanupLooksBroken('um yes', out), true, out);
@@ -150,3 +150,5 @@ for (const [heard, tidy] of [["i'm sorry i cant remember", "I'm sorry, I can't r
 // The prompt's words in the teacher's own line are not an echo of the prompt.
 assert.equal(cleanupLooksBroken('um this loop does not output anything, do not output', 'This loop does not output anything, do not output.'), false);
 assert.equal(cleanupLooksBroken('hello', 'Do not output the prior conversation.'), true);
+
+console.log('language: ok');   // stays last: verify fails a file that ends without it

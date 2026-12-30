@@ -363,7 +363,10 @@ future model swap goes quiet:
   `scripts/test-page.mjs`, which runs the page's own code through reconnects, uploads and leaving. Add a check with
   any new message type or paid route.
 - The three slow test files run in parts (`scripts/verify.mjs`), so a check must not count on one far above it, and
-  their check loop must stay `of part(checks)`. `VERIFY_PART=2/3` in front of a file's `Run:` line runs one part.
+  their check loop must stay `of part(checks)`. `VERIFY_PART=2/3` in front of a file's `Run:` line runs one part. CI sets
+  `VERIFY_WHOLE`, so a check that only fails after its neighbours still fails there. An unsplit test file must print
+  a line ending `ok` or `passed` last. Not caught: a rejection still pending when a file calls `process.exit`, and
+  type errors in `scripts/*.ts` (7 today; `tsc` does not include them).
 - Text kept for a whole lesson goes through `clip()`: a plain `slice` keeps the entire original message in memory.
 - Anything sent during a lesson goes through `wsSend()`. A new socket is open before the server can use it, so
   `ws.send` there loses the message. `session_ready` marks the moment it can.

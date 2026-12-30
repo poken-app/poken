@@ -245,7 +245,7 @@ const asked = (question: string) => ({ summary: 'S.', openQuestions: [{ question
 assert.equal(coerceReflection(asked('Why use .NET here ?'), ids, topic).openQuestions[0].question, 'Why use .NET here?');
 assert.equal((await generateReflection(answering(JSON.stringify(asked('Pourquoi ?'))), topic, lesson, 'French')).openQuestions[0].question, 'Pourquoi ?');
 
-console.log('test-reflection: all assertions passed');
+console.log('reflection checks done');
 
 for (const [asked, saved] of [['Why is **pH 7** neutral?', 'Why is pH 7 neutral?'], ['* Why does ice float?', 'Why does ice float?'], ['Is 2 ** 3 ** 2 = 512?', 'Is 2 ** 3 ** 2 = 512?'], ['Why is 3*4 the same as 4*3?', 'Why is 3*4 the same as 4*3?'], ['What does x**2 or int *p mean?', 'What does x**2 or int *p mean?'], ['Is that actually*cells*? **Why?**', 'Is that actually cells? Why?']]) {
   assert.equal(coerceReflection({ summary: 's', openQuestions: [{ question: asked, reason: 'skipped' }] }, [], 't').openQuestions[0].question, saved);
@@ -264,3 +264,5 @@ assert.deepEqual(coerceReflection({ summary: 's', keyVocabulary: [' ', 'x', 'x']
 
 // A cut question never ends in half an emoji: Postgres refuses to save it.
 assert.equal(coerceReflection({ openQuestions: [{ question: 'q'.repeat(999) + '😀', reason: 'wrong' }] }, []).openQuestions[0].question, 'q'.repeat(999));
+
+console.log('test-reflection: all assertions passed');   // stays last: verify fails a file that ends without it

@@ -7,7 +7,8 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-// Slow files, run in this many parts. Their check loop must go through part() below.
+// Slow files, run in this many parts (one each with VERIFY_WHOLE set, as CI does, so a check that leans on the ones
+// before it still meets them). Their check loop must go through part() below.
 const PARTS = { 'test-page.mjs': 3, 'test-abuse.ts': 3, 'test-learn-save.mjs': 6 };
 const TSX = ['--import', 'tsx'], ENV = '--env-file=scripts/test-env.txt';
 const FLAGS = { 'test-abuse.ts': ['--max-old-space-size=256', ...TSX], 'test-page.mjs': TSX, 'test-language.ts': [ENV, ...TSX], 'test-reflection.ts': [ENV, ...TSX] };
@@ -87,8 +88,8 @@ async function main() {
   const files = fs.readdirSync('scripts').filter(f => /^test-.*\.(mjs|ts)$/.test(f)).sort();
   const gone = Object.keys(PARTS).filter(f => !files.includes(f));
   const jobs = files.flatMap(f => {
-    const args = [...(FLAGS[f] ?? (f.endsWith('.ts') ? TSX : [])), `scripts/${f}`], n = PARTS[f];
-    return n ? Array.from({ length: n }, (_, i) => ({ name: `${f} part ${i + 1}/${n}`, file: f, part: `${i + 1}/${n}`, args })) : [{ name: f, args }];
+    const args = [...(FLAGS[f] ?? (f.endsWith('.ts') ? TSX : [])), `scripts/${f}`], n = PARTS[f] && (process.env.VERIFY_WHOLE ? 1 : PARTS[f]);
+    return n ? Array.from({ length: n }, (_, i) => ({ name: `${f} part ${i + 1}/${n}`, file: f, part: `${i + 1}/${n}`, args })) : [{ name: f, test: true, args }];
   }).sort((a, b) => !!b.part - !!a.part);   // the long ones first
   jobs.push({ name: 'typecheck', args: ['node_modules/typescript/bin/tsc', '--noEmit'] },
     ...['app', 'learn', 'auth'].map(f => ({ name: `node --check public/${f}.js`, args: ['--check', `public/${f}.js`] })));
@@ -97,6 +98,8 @@ async function main() {
   await Promise.all(Array.from({ length: slots }, async () => {
     while (queue.length) {
       const r = await run(queue.shift(), limit);
+      // An unsplit test file that stops early with exit 0 never gets to its closing line.
+      if (!r.why && r.test && !r.part && !/(\bok|passed)$/i.test(tail(r.out, 1).trim())) r.why = 'exit 0 without its closing "ok" line';
       results.push(r);
       if (r.why) explain(r);
     }
