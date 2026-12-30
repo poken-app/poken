@@ -3011,8 +3011,11 @@ function scheduleResume(reason) {
   const delay = Math.round(Math.min(1000 * Math.pow(2, Math.max(resumeFailures, shortSessions)), RESUME_MAX_DELAY_MS) * (0.5 + Math.random()));
   debugLog('warn', `Resuming in ${delay}ms: ${reason}`);
   setStatus("Reconnecting…", "");
+  const due = Date.now() + delay;
   resumeRetryTimer = setTimeout(() => {
     resumeRetryTimer = null;
+    // Far later than asked: the laptop slept. That time was not spent trying, and Wi-Fi may still be coming up.
+    if (Date.now() - due > 30_000) outageSince = Date.now();
     connect({ resume: true });
   }, delay);
 }
