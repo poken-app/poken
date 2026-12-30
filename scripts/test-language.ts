@@ -167,6 +167,39 @@ for (const [language, numbers] of Object.entries(spelled)) {
     for (const other of wrong) assert.equal(cleanupChangesMeaning(words, other, language), true, `${language}: ${words} -> ${other}`);
   }
 }
+// Large numbers put together from units, against the value worked out here.
+const [PARTS, THOUSAND, MILLION] = [[2, 3, 20, 45, 100, 300, 345, 999], 1000, 1e6];
+const large: [string, string, [number, string][]][] = [ // language, the parts above as said, units
+  ['English', 'two|three|twenty|forty five|one hundred|three hundred|three hundred and forty five|nine hundred and ninety nine', [[THOUSAND, 'thousand'], [1e5, 'lakh'], [MILLION, 'million'], [1e7, 'crore'], [1e9, 'billion']]],
+  ['Spanish', 'dos|tres|veinte|cuarenta y cinco|cien|trescientos|trescientos cuarenta y cinco|novecientos noventa y nueve', [[THOUSAND, 'mil'], [MILLION, 'millones']]],
+  ['French', 'deux|trois|vingt|quarante cinq|cent|trois cent|trois cent quarante cinq|neuf cent quatre vingt dix neuf', [[THOUSAND, 'mille'], [MILLION, 'millions'], [1e9, 'milliards']]],
+  ['German', 'zwei|drei|zwanzig|fünfundvierzig|einhundert|dreihundert|dreihundertfünfundvierzig|neunhundertneunundneunzig', [[THOUSAND, 'tausend'], [MILLION, 'millionen'], [1e9, 'milliarden']]],
+  ['Portuguese', 'dois|três|vinte|quarenta e cinco|cem|trezentos|trezentos e quarenta e cinco|novecentos e noventa e nove', [[THOUSAND, 'mil'], [MILLION, 'milhões'], [1e9, 'bilhões']]],
+  ['Hindi', 'दो|तीन|बीस|पैंतालीस|एक सौ|तीन सौ|तीन सौ पैंतालीस|नौ सौ निन्यानवे', [[THOUSAND, 'हज़ार'], [1e5, 'लाख'], [1e7, 'करोड़']]],
+  ['Arabic', 'اثنان|ثلاثة|عشرون|خمسة وأربعين|مئة|ثلاثمئة|ثلاثمئة وخمسة وأربعين|تسعمئة وتسعة وتسعين', [[THOUSAND, 'ألف'], [MILLION, 'مليون'], [1e9, 'مليار']]],
+  ['Simplified Chinese', '二|三|二十|四十五|一百|三百|三百四十五|九百九十九', [[THOUSAND, '千'], [1e4, '万'], [1e8, '亿']]],
+];
+let generated = 0;
+for (const [language, said, units] of large) {
+  const parts = said.split('|').map((words, i) => [PARTS[i], words] as const);
+  const join = (...words: string[]) => words.join(language === 'Simplified Chinese' ? '' : ' ');
+  const check = (words: string, value: number) => {
+    if (value < 1e4 || value > 1e10) return;
+    generated++;
+    assert.equal(cleanupChangesMeaning(words, String(value), language), false, `${language}: ${words} is ${value}`);
+    assert.equal(cleanupChangesMeaning(words, String(value + 1), language), true, `${language}: ${words} is not ${value + 1}`);
+  };
+  for (const [a, first] of parts) for (const [u, unit] of units) {
+    check(join(first, unit), a * u);
+    for (const [v, over] of units) if (v > u) check(join(first, unit, over), a * u * v); // 三千万, "two thousand crore"
+    for (const [b, second] of parts) for (const [v, under] of units) {
+      if (v >= u) continue;
+      check(join(first, unit, second, under), a * u + b * v);
+      for (const [w, over] of units) if (w > u) check(join(first, unit, second, under, over), (a * u + b * v) * w); // 三千二百万
+    }
+  }
+}
+assert.ok(generated > 1300, `${generated} large numbers checked`);
 assert.equal(cleanupChangesMeaning('it is .5', 'It is 0.5.', 'English'), false);
 
 // The page does not put a space inside a number when the line was tidied between "3." and "5".

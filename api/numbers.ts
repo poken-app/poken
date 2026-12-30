@@ -35,13 +35,13 @@ const NUMERALS: Record<string, Numerals> = {
     ...table('20:zwanzig 30:dreißig 40:vierzig 50:fünfzig 60:sechzig 70:siebzig 80:achtzig 90:neunzig 100:hundert 1000:tausend 1000000:million|millionen 1000000000:milliarde|milliarden')],
   'und', 'komma', 'ein eine einen einem einer eins'),
   Portuguese: numerals([...table('zero um|uma dois|duas três quatro cinco seis sete oito nove dez onze doze treze quatorze|catorze quinze dezesseis|dezasseis dezessete|dezassete dezoito dezenove|dezanove', 0),
-    ...table('20:vinte 30:trinta 40:quarenta 50:cinquenta 60:sessenta 70:setenta 80:oitenta 90:noventa 100:cem|cento 200:duzentos|duzentas 300:trezentos|trezentas 400:quatrocentos|quatrocentas 500:quinhentos|quinhentas 600:seiscentos|seiscentas 700:setecentos|setecentas 800:oitocentos|oitocentas 900:novecentos|novecentas 1000:mil 1000000:milhão|milhões')],
+    ...table('20:vinte 30:trinta 40:quarenta 50:cinquenta 60:sessenta 70:setenta 80:oitenta 90:noventa 100:cem|cento 200:duzentos|duzentas 300:trezentos|trezentas 400:quatrocentos|quatrocentas 500:quinhentos|quinhentas 600:seiscentos|seiscentas 700:setecentos|setecentas 800:oitocentos|oitocentas 900:novecentos|novecentas 1000:mil 1000000:milhão|milhões 1000000000:bilhão|bilhões|bilião|biliões')],
   'e', 'vírgula ponto', 'um uma'),
   Hindi: numerals([...table('शून्य एक दो तीन चार पांच|पाँच छह|छः|छे सात आठ नौ दस ग्यारह बारह तेरह चौदह पंद्रह सोलह सत्रह अठारह उन्नीस बीस इक्कीस बाईस तेईस चौबीस पच्चीस छब्बीस सत्ताईस अट्ठाईस उनतीस तीस इकतीस बत्तीस तैंतीस चौंतीस पैंतीस छत्तीस सैंतीस अड़तीस उनतालीस चालीस इकतालीस बयालीस तैंतालीस चौवालीस पैंतालीस छियालीस सैंतालीस अड़तालीस उनचास पचास इक्यावन बावन तिरपन चौवन पचपन छप्पन सत्तावन अट्ठावन उनसठ साठ इकसठ बासठ तिरसठ चौंसठ पैंसठ छियासठ सड़सठ अड़सठ उनहत्तर सत्तर इकहत्तर बहत्तर तिहत्तर चौहत्तर पचहत्तर छिहत्तर सतहत्तर अठहत्तर उन्यासी अस्सी इक्यासी बयासी तिरासी चौरासी पचासी छियासी सत्तासी अट्ठासी नवासी नब्बे इक्यानवे बानवे तिरानवे चौरानवे पचानवे छियानवे सत्तानवे अट्ठानवे निन्यानवे', 0),
     ...table('100:सौ 1000:हज़ार|हजार 100000:लाख 10000000:करोड़')],
   'और', 'दशमलव पॉइंट', 'एक'),
   Arabic: numerals([...table('صفر', 0), ...table(arabicUnits, 1),
-    ...table('10:عشرة|عشر 20:عشرون|عشرين 30:ثلاثون|ثلاثين 40:أربعون|أربعين 50:خمسون|خمسين 60:ستون|ستين 70:سبعون|سبعين 80:ثمانون|ثمانين 90:تسعون|تسعين 100:مئة|مائة 200:مئتان|مئتين|مائتان|مائتين 1000:ألف|آلاف 2000:ألفان|ألفين 1000000:مليون|ملايين'),
+    ...table('10:عشرة|عشر 20:عشرون|عشرين 30:ثلاثون|ثلاثين 40:أربعون|أربعين 50:خمسون|خمسين 60:ستون|ستين 70:سبعون|سبعين 80:ثمانون|ثمانين 90:تسعون|تسعين 100:مئة|مائة 200:مئتان|مئتين|مائتان|مائتين 1000:ألف|آلاف 2000:ألفان|ألفين 1000000:مليون|ملايين 1000000000:مليار|مليارات'),
     ...arabicHundreds],
   'و', 'فاصلة', 'واحد واحدة أحد إحدى'),
   'Simplified Chinese': numerals([...table('零|〇 一 二|两 三 四 五 六 七 八 九 十', 0), ...table('100:百 1000:千 10000:万 100000000:亿')],
@@ -131,6 +131,7 @@ export function readNumbers(words: string[], language: string): Token[] {
     let j = i, sign = 1;
     if (tokens[i].plain === '-' && tokens[i + 1] && (digits(tokens[i + 1]) || look(tokens[i + 1]) !== undefined)) { sign = -1; j++; }
     let total = 0, cur = 0, read = 0, end = j;
+    const groups: [sum: number, unit: number][] = []; // what each large unit has made so far; they add up to total
     let decimals = '';
     for (; j < tokens.length; j++) {
       const t = tokens[j];
@@ -149,8 +150,8 @@ export function readNumbers(words: string[], language: string): Token[] {
             let k = j + 1;
             for (decimals = '.'; k < tokens.length && (digits(tokens[k]) || look(tokens[k])! < 100); k++) decimals += digits(tokens[k]) ? tokens[k].plain : look(tokens[k]);
             end = k; read++;
-            // "three point five million"
-            if (look(tokens[k] ?? t)! >= THOUSAND) { total = (total + Number(cur + decimals)) * look(tokens[k])!; cur = 0; decimals = ''; end = k + 1; }
+            // "three point five million": the unit is read next, over the decimal.
+            if (look(tokens[k] ?? t)! >= THOUSAND) { cur = Number(cur + decimals); decimals = ''; j = k - 1; continue; }
           }
           if (read && !decimals && lang.join.includes(t.plain) && tokens[j + 1] && look(tokens[j + 1]) !== undefined) continue;
           break;
@@ -159,7 +160,11 @@ export function readNumbers(words: string[], language: string): Token[] {
         if (v === 0 && language === 'Simplified Chinese' && cur % 100 === 0 && (cur || total)) continue;
         if (v >= THOUSAND) {
           if (decimals) { cur = Number(Math.trunc(cur) + decimals); decimals = ''; }
-          total += (cur || 1) * v; cur = 0;
+          // A unit multiplies everything before it that is smaller than itself: 三千万, "two thousand crore".
+          let part = cur;
+          while (groups.length && groups[groups.length - 1][1] < v) part += groups.pop()![0];
+          groups.push([(part || 1) * v, v]);
+          total = groups.reduce((sum, [n]) => sum + n, 0); cur = 0;
         } else if (v === HUNDRED) {
           const low = cur % HUNDRED;
           cur += (low || 1) * HUNDRED - low;
