@@ -60,6 +60,9 @@ const reflectionSummary    = document.getElementById("reflectionSummary");
 const teachAgainBtn   = document.getElementById("teachAgainBtn");
 const changeTopicBtn  = document.getElementById("changeTopicBtn");
 const reflectionLoadingScreen = document.getElementById("reflection-loading-screen");
+const reflectionWords = document.querySelector("#reflection-loading-screen .reflection-loading-text");
+// The status line is behind this screen, so it says here when the connection is lost.
+const sayReflectionState = () => { if (reflectionWords) reflectionWords.textContent = handoverInProgress ? "Reconnecting…" : "Your student is writing up their reflection…"; };
 const transcriptPanel  = document.getElementById("transcriptPanel");
 const coachingPanel    = document.getElementById("coachingPanel");
 const resizerLeft      = document.getElementById("resizerLeft");
@@ -2452,6 +2455,7 @@ function endSessionForReflection() {
   stopTimer(); // the lesson is over; writing the reflection is not part of it
   stopPlayback();
   wsSend(REQUEST_REFLECTION);
+  sayReflectionState();
   stopBtn.disabled = true;
   sessionScreen.style.display = "none";
   reflectionLoadingScreen?.classList.add("visible");
@@ -3030,6 +3034,7 @@ function outageTimer(fire, ms) {
 function scheduleResume(reason) {
   if (resumeRetryTimer) return;
   handoverInProgress = true;
+  sayReflectionState();
   // Spread out: a class that loses its network together must not come back in step.
   const delay = Math.round(Math.min(1000 * Math.pow(2, Math.max(resumeFailures, shortSessions)), RESUME_MAX_DELAY_MS) * (0.5 + Math.random()));
   debugLog('warn', `Resuming in ${delay}ms: ${reason}`);
@@ -3289,6 +3294,7 @@ async function connect(opts = {}) {
         if (resuming) {
           if (oldWs) { oldWs.onclose = null; try { oldWs.close(); } catch (_) {} oldWs = null; }
           handoverInProgress = false;
+          sayReflectionState();
           // The rest of a reply that was cut off is not coming: the next one gets its own line, below what was typed.
           if (dropped) {
             if (currentStudentEntry) cleanupEntry(currentStudentEntry, false).catch(() => {});

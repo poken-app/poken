@@ -2243,6 +2243,20 @@ const checks = {
       assert.equal(p.el('debugPanel').style.display, 'none');
     }
   },
+  'the reflection screen says when the connection is lost, and takes it back when it returns': async () => {
+    const p = await droppable(), words = () => p.run(`document.querySelector('#reflection-loading-screen .reflection-loading-text').textContent`);
+    cfg.holdReflection = [];
+    try {
+      await p.el('stopBtn').click();
+      assert.match(words(), /writing/);
+      p.net.state = 'down'; p.sockets[0].terminate();
+      await until('the words', () => /Reconnecting/.test(words()));
+      p.net.state = 'up';
+      await until('the lesson back', () => !p.run('handoverInProgress'));
+      assert.match(words(), /writing/);
+    } finally { delete cfg.holdReflection; }
+    p.run('disconnect(true)');
+  },
   'a network drop much longer than three tries heals by itself, and keeps the line typed during it': async () => {
     const p = await droppable();
     p.net.state = 'down'; p.sockets[0].terminate();
