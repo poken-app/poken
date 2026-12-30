@@ -6,8 +6,6 @@ Append decisions here as they are made (date, decision, why).
   request rates instead. A script can fake the origin, so this slows abuse; only a Gemini quota caps the bill.
 - 2026-12-27: **Uploads: 5 files a lesson, 12 MB each, 30 MB in total**, because the server has 512 MB. This blocks
   videos over 12 MB. Bigger ones need direct-to-storage uploads.
-- 2026-12-30: **A shared file is joined only when its turn to be read comes.** 30 lessons sharing files at once peaked
-  about 90 MB lower, with no change to what is accepted or how long it takes.
 - 2026-12-27: **40 connections per address, 60 per instance**, and the per-minute rates in `api/server.ts`. They
   are sized so a class of 30 behind one school address can talk and upload at once. Adjust after watching real use.
   New connections are 120 per address per minute, so a class can lose its network twice and still get back in.
@@ -15,6 +13,8 @@ Append decisions here as they are made (date, decision, why).
   one first. Otherwise the dead connections of a class of 30 would hold most of the 40 places for up to a minute.
 - 2026-12-27: **No WebSocket message over 1 MB.** Files are sent in pieces, and Learn uploads are the file's own
   bytes. One 17 MB message could use up the server's memory before any other check ran.
+- 2026-12-30: **A shared file is joined only when its turn to be read comes.** 30 lessons sharing files at once peaked
+  about 90 MB lower, with no change to what is accepted or how long it takes.
 - 2026-12-27: **No lesson passes yet.** A guest could get one, so a bot could too. Add them with sign-in or a bot check.
 - 2026-12-28: **A Learn topic and its uploaded file never move to another account.** When someone else signs in on the
   same tab, unsaved work of the person before is dropped: losing it is better than showing it to a classmate.
