@@ -17,13 +17,13 @@ const numerals = (entries: [string, number][], join: string, point: string, one:
 
 const HUNDRED = 100, THOUSAND = 1000, MILLION = 1e6, BILLION = 1e9;
 
-const arabicUnits = 'واحد|واحدة اثنان|اثنين|اثنا|اثني|اثنتان|اثنتين|اثنتا ثلاثة|ثلاث أربعة|أربع خمسة|خمس ستة|ست سبعة|سبع ثمانية|ثمان|ثماني تسعة|تسع';
+const arabicUnits = 'واحد|واحدة|أحد|إحدى اثنان|اثنين|اثنا|اثني|اثنتان|اثنتين|اثنتا ثلاثة|ثلاث أربعة|أربع خمسة|خمس ستة|ست سبعة|سبع ثمانية|ثمان|ثماني تسعة|تسع';
 const arabicHundreds = arabicUnits.split(' ').slice(2).flatMap((forms, i) =>
   forms.split('|').flatMap(f => ['مئة', 'مائة'].map(h => [plainWord(f.replace(/ة$/, '') + h), (i + 3) * 100] as [string, number])));
 
 const NUMERALS: Record<string, Numerals> = {
   English: numerals([...table('zero|nought|naught one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen', 0),
-    ...table('20:twenty 30:thirty 40:forty 50:fifty 60:sixty 70:seventy 80:eighty 90:ninety 100:hundred 1000:thousand 1000000:million 1000000000:billion')],
+    ...table('20:twenty 30:thirty 40:forty 50:fifty 60:sixty 70:seventy 80:eighty 90:ninety 100:hundred 1000:thousand 100000:lakh|lakhs 10000000:crore|crores 1000000:million 1000000000:billion')],
   'and', 'point', 'one'),
   Spanish: numerals([...table('cero uno|un|una dos tres cuatro cinco seis siete ocho nueve diez once doce trece catorce quince dieciséis diecisiete dieciocho diecinueve veinte veintiuno|veintiún|veintiuna veintidós veintitrés veinticuatro veinticinco veintiséis veintisiete veintiocho veintinueve', 0),
     ...table('30:treinta 40:cuarenta 50:cincuenta 60:sesenta 70:setenta 80:ochenta 90:noventa 100:cien|ciento 200:doscientos|doscientas 300:trescientos|trescientas 400:cuatrocientos|cuatrocientas 500:quinientos|quinientas 600:seiscientos|seiscientas 700:setecientos|setecientas 800:ochocientos|ochocientas 900:novecientos|novecientas 1000:mil 1000000:millón|millones')],
@@ -43,7 +43,7 @@ const NUMERALS: Record<string, Numerals> = {
   Arabic: numerals([...table('صفر', 0), ...table(arabicUnits, 1),
     ...table('10:عشرة|عشر 20:عشرون|عشرين 30:ثلاثون|ثلاثين 40:أربعون|أربعين 50:خمسون|خمسين 60:ستون|ستين 70:سبعون|سبعين 80:ثمانون|ثمانين 90:تسعون|تسعين 100:مئة|مائة 200:مئتان|مئتين|مائتان|مائتين 1000:ألف|آلاف 2000:ألفان|ألفين 1000000:مليون|ملايين'),
     ...arabicHundreds],
-  'و', 'فاصلة', 'واحد واحدة'),
+  'و', 'فاصلة', 'واحد واحدة أحد إحدى'),
   'Simplified Chinese': numerals([...table('零|〇 一 二|两 三 四 五 六 七 八 九 十', 0), ...table('100:百 1000:千 10000:万 100000000:亿')],
   '', '点', '一'),
 };
@@ -155,6 +155,8 @@ export function readNumbers(words: string[], language: string): Token[] {
           if (read && !decimals && lang.join.includes(t.plain) && tokens[j + 1] && look(tokens[j + 1]) !== undefined) continue;
           break;
         }
+        // 一百零五: the 零 only says that there are no tens.
+        if (v === 0 && language === 'Simplified Chinese' && cur % 100 === 0 && (cur || total)) continue;
         if (v >= THOUSAND) {
           if (decimals) { cur = Number(Math.trunc(cur) + decimals); decimals = ''; }
           total += (cur || 1) * v; cur = 0;

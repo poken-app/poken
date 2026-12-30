@@ -493,20 +493,21 @@ function wordsOf(text: string, language: string): Token[] {
     .replace(/(?<!\p{L})(?:minus|menos|moins|negative|negativo)(?!\p{L})|माइनस|سالب|负/gu, '-');
   // 非常 and 特别 deny nothing.
   if (language === 'Simplified Chinese') s = s.replace(/非常|[特区分个级类性告]别|别的/g, ' ');
-  const words: string[] = [];
   // A dash after a number is a range or a subtraction ("3-5", "5 - 3"), not a sign.
-  for (const [match] of s.matchAll(/(?:(?<![a-z\d])(?<!\d )[-−] ?)?\d+(?:\.\d+)*|(?<![a-z\d])(?<!\d )[-−](?= ?\p{L})|\p{Script=Han}|[\p{L}\p{M}]+(?:['’]\p{L}+)*/gu)) {
-    const word = match.replace(' ', '').replace('−', '-');
-    if (HESITATION.test(word)) continue;
-    words.push(word);
+  const words = Array.from(s.matchAll(/(?:(?<![a-z\d])(?<!\d )[-−] ?)?\d+(?:\.\d+)*|(?<![a-z\d])(?<!\d )[-−](?= ?\p{L})|\p{Script=Han}|[\p{L}\p{M}]+(?:['’]\p{L}+)*/gu), ([match]) => match.replace(' ', '').replace('−', '-'))
+    // "um" is a hesitation everywhere but in Portuguese, where it is one.
+    .filter(word => !HESITATION.test(word) || (language === 'Portuguese' && word === 'um'));
+  // Numbers are read first, so that nothing is dropped from inside one: "nineteen nineteen", 二零一一.
+  const tokens: Token[] = [];
+  for (const token of readNumbers(words, language)) {
+    tokens.push(token);
     // Something said again straight away, up to four words of it, is said once: "I don't, I don't know".
-    // Not "twenty twenty", which is a year.
     for (let n = 1; n <= 4; n++) {
-      const end = words.length;
-      if (!(n === 1 && word === 'twenty') && end >= 2 * n && words.slice(end - n).every((w, i) => w === words[end - 2 * n + i])) { words.length -= n; break; }
+      const end = tokens.length;
+      if (end >= 2 * n && tokens.slice(end - n).every((t, i) => t.plain === tokens[end - 2 * n + i].plain)) { tokens.length -= n; break; }
     }
   }
-  return readNumbers(words, language);
+  return tokens;
 }
 
 /** A word of `to` that is the opposite of one only `from` had. */

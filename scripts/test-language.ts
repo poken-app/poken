@@ -149,6 +149,26 @@ const tidyings: [string, string, string, boolean][] = [ // language, heard, tidi
 ];
 for (const [language, heard, tidy, refused] of tidyings) assert.equal(cleanupChangesMeaning(heard, tidy, language), refused, `${language}: ${heard} -> ${tidy}`);
 
+// Number words against figures, in every language: the same value passes; the next one, a lost or a doubled digit do not.
+const spelled: Record<string, string> = {
+  English: '0:zero 7:seven 11:eleven 21:twenty one 105:one hundred and five 1000:one thousand 1919:nineteen nineteen 2024:two thousand and twenty four 9999:nine thousand nine hundred and ninety nine 100000:one lakh 3.11:three point one one',
+  Spanish: '7:siete 21:veintiuno 105:ciento cinco 1919:mil novecientos diecinueve 2024:dos mil veinticuatro 9999:nueve mil novecientos noventa y nueve 3.11:tres coma uno uno',
+  French: '7:sept 21:vingt et un 71:soixante et onze 99:quatre vingt dix neuf 1919:mille neuf cent dix neuf 9999:neuf mille neuf cent quatre vingt dix neuf 3.11:trois virgule un un',
+  German: '7:sieben 21:einundzwanzig 105:einhundertfünf 1919:neunzehnhundertneunzehn 2024:zweitausendvierundzwanzig 9999:neuntausendneunhundertneunundneunzig 3.11:drei komma eins eins',
+  Portuguese: '7:sete 21:vinte e um 31:trinta e um 101:cento e um 1919:mil novecentos e dezenove 10001:dez mil e um 1000000:um milhão 3.11:três vírgula um um',
+  Hindi: '7:सात 21:इक्कीस 105:एक सौ पाँच 1919:उन्नीस सौ उन्नीस 2024:दो हज़ार चौबीस 150000:एक लाख पचास हज़ार 3.11:तीन दशमलव एक एक',
+  Arabic: '7:سبعة 11:أحد عشر 21:واحد وعشرون 105:مئة وخمسة 1919:ألف وتسعمئة وتسعة عشر 2024:ألفين وأربعة وعشرين 3.8:ثلاثة فاصلة ثمانية',
+  'Simplified Chinese': '7:七 11:十一 101:一百零一 1111:一千一百一十一 2011:二零一一 9999:九千九百九十九 10001:一万零一 3.11:三点一一',
+};
+for (const [language, numbers] of Object.entries(spelled)) {
+  for (const [, figures, words] of numbers.matchAll(/([\d.]+):(\D+?)(?= [\d.]+:|$)/g)) {
+    assert.equal(cleanupChangesMeaning(words, figures, language), false, `${language}: ${words} -> ${figures}`);
+    const wrong = [String(Number(figures) + 1), figures.slice(0, -1), figures + figures.slice(-1)].filter(n => /\d$/.test(n) && Number(n) !== Number(figures));
+    for (const other of wrong) assert.equal(cleanupChangesMeaning(words, other, language), true, `${language}: ${words} -> ${other}`);
+  }
+}
+assert.equal(cleanupChangesMeaning('it is .5', 'It is 0.5.', 'English'), false);
+
 // The page does not put a space inside a number when the line was tidied between "3." and "5".
 const spaced = new Function(`return ${readFileSync(new URL('../public/app.js', import.meta.url), 'utf8').match(/const spaced = (.*);/)![1]}`)();
 assert.equal(spaced({ rawText: 'It is 3.' }, '5'), '5');
