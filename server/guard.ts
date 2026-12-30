@@ -95,7 +95,7 @@ const CP1252 = '€\x81‚ƒ„…†‡ˆ‰Š‹Œ\x8dŽ\x8f\x90‘’“”�
  *  Chinese sites) or Windows-1252. `charset` is what the sender declared, if anything.
  *  ponytail: a guess for two families; other legacy encodings (Cyrillic, Arabic) need a declared charset. */
 export function decodeText(buf: Buffer, charset = ''): string {
-  // Node 20 reads windows-1252 as Latin-1, which turns curly quotes and dashes into control characters.
+  // Some Node releases read windows-1252 as Latin-1, turning curly quotes and dashes into control characters.
   const decode = (label: string) => {
     const decoder = new TextDecoder(label), text = decoder.decode(buf);
     return decoder.encoding === 'windows-1252' ? text.replace(/[\x80-\x9f]/g, c => CP1252[c.charCodeAt(0) - 0x80]) : text;

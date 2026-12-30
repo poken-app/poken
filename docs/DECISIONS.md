@@ -6,6 +6,11 @@ Append decisions here as they are made (date, decision, why).
   request rates instead. A script can fake the origin, so this slows abuse; only a Gemini quota caps the bill.
 - 2026-12-27: **Uploads: 5 files a lesson, 12 MB each, 30 MB in total**, because the server has 512 MB. This blocks
   videos over 12 MB. Bigger ones need direct-to-storage uploads.
+- 2026-12-29: **Node 24 and `@hono/node-server` 2.** Node 20 no longer gets security updates, and 1.x of the adapter had a
+  moderate advisory. The adapter (2.2.0 needs Node 22.12 or later) now serves static files to `GET` and `HEAD` only;
+  other methods get 404. Memory is higher on Node 24: in the heaviest
+  test (30 lessons sharing files at once) both versions came within about 20 MB of 512 MB, on Windows. Server and PDF
+  helper run with a 1 MiB semi-space.
 - 2026-12-27: **40 connections per address, 60 per instance**, and the per-minute rates in `api/server.ts`. They
   are sized so a class of 30 behind one school address can talk and upload at once. Adjust after watching real use.
   New connections are 120 per address per minute, so a class can lose its network twice and still get back in.

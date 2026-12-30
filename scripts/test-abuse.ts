@@ -977,6 +977,16 @@ const checks: [string, () => Promise<void>][] = [
     assert.ok(prompts.slice(was).every(p => p.length < 50_000));
     c.ws.close();
   }],
+  ['page files are checked again on every visit, so a deploy shows at once', async () => {
+    const first = await fetch(H + '/app.js');
+    assert.equal(first.headers.get('cache-control'), 'no-cache');
+    await first.arrayBuffer();
+    const again = await fetch(H + '/app.js', { headers: { 'if-none-match': first.headers.get('etag')! } });
+    assert.equal(again.status, 304);
+    const big = await fetch(H + '/vendor/ort/ort.wasm.min.js');
+    assert.equal(big.headers.get('cache-control'), 'public, max-age=86400');
+    await big.arrayBuffer();
+  }],
   ['a PDF is read, and a small one that unpacks to 600 MB is stopped early', async () => {
     const pdf = (page: Buffer, blanks = 0) => {
       const stream = deflateSync(deflateSync(page));

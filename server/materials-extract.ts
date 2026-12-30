@@ -52,7 +52,7 @@ export async function pdfTextLayer(buf: Buffer, alive: () => boolean = () => tru
 function runPdfWorker(buf: Buffer): Promise<{ text: string; pages: number; blank: number[] }> {
   return new Promise((resolve, reject) => {
     // spawn, not fork: nothing of the parent's tsx loader flags is inherited.
-    const child = spawn(process.execPath, ['--max-old-space-size=256', PDF_WORKER], {
+    const child = spawn(process.execPath, ['--max-old-space-size=256', '--max-semi-space-size=1', PDF_WORKER], { // semi-space: ~60 MB less on big PDFs
       stdio: ['pipe', 'pipe', 'pipe'],
       // It parses untrusted files, so it gets none of the server's secrets.
       env: { ...process.env, NODE_OPTIONS: '', GEMINI_API_KEY: '', GOOGLE_API_KEY: '', LOGS_KEY: '' },

@@ -1,4 +1,4 @@
-FROM node:20-bookworm-slim
+FROM node:24-bookworm-slim
 
 WORKDIR /app
 
@@ -15,4 +15,5 @@ ENV NODE_ENV=production
 EXPOSE 8000
 
 # node directly: npm and the tsx command would stay running beside the server, on a 512 MB instance.
-CMD ["node", "--import", "tsx", "main.ts"]
+# A semi-space of 1 MiB is what Node documents for a 512 MB machine; set, so that it does not depend on detection.
+CMD ["node", "--max-semi-space-size=1", "--import", "tsx", "main.ts"]
