@@ -2086,6 +2086,26 @@ const checks = {
     await until('the reflection', () => got(p, 'reflection').length);
     p.run('disconnect(true)');
   },
+  'signing out during a drop ends the lesson rather than reconnect it, and the network coming back does nothing': async () => {
+    for (const whileRetrying of [true, false]) {
+      let auth;
+      const p = page(port); cfg.openDelay = 100;
+      p.ctx.pokenAuth = { onAuthChange: f => { auth = f; } };
+      p.fire('DOMContentLoaded');
+      auth({ id: 'a' });
+      await p.run('connect()'); await until('lesson', () => p.run('sessionReady'));
+      p.run(`wsSend(JSON.stringify({ type: 'text_input', text: 'hi' }))`); await until('token', () => p.run('!!resumeToken'));
+      p.net.state = 'down';
+      if (whileRetrying) { p.sockets[0].terminate(); await until('retrying', () => p.run('handoverInProgress')); auth(null); }
+      else { auth(null); p.sockets[0].terminate(); await until('ended', () => p.run('ws === null')); }
+      assert.equal(p.run('ws'), null);
+      assert.equal(p.run('resumeToken || resumeRetryTimer || loadStoredSession()'), null);
+      p.net.state = 'up'; auth({ id: 'b' }); p.fire('online');
+      await wait(100);
+      assert.equal(p.sockets.length, 1);
+      p.run('clearTimeout(setupTimer)');
+    }
+  },
   'a network drop much longer than three tries heals by itself, and keeps the line typed during it': async () => {
     const p = await droppable();
     p.net.state = 'down'; p.sockets[0].terminate();
