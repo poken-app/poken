@@ -2766,6 +2766,15 @@ window.addEventListener("DOMContentLoaded", () => {
       setupError.hidden = true;
       debugEvents.length = 0;
       clearDebugPanel();
+      // Nor the lesson itself: its screen stays up for some seconds after it ends, and a reflection stays longer.
+      if (sessionScreen.style.display === "flex" || reflectionScreen.style.display === "block" || reflectionLoadingScreen?.classList.contains("visible")) {
+        disconnect(true);
+        window.pokenSeedQuestion = null;
+        transcriptBody.innerHTML = chatInput.value = "";
+        transcriptContextHistory.length = 0;
+        reflectionLoadingScreen?.classList.remove("visible");
+        showSetup();
+      }
     }
     updateResumeButton();
     if (!before || before === accountId) return;

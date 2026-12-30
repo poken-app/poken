@@ -2243,6 +2243,24 @@ const checks = {
       assert.equal(p.el('debugPanel').style.display, 'none');
     }
   },
+  'another account never sees the lesson on screen, and its owner coming back keeps it': async () => {
+    for (const [next, dropped] of [['b', true], ['b', false], ['a', true]]) {
+      let auth;
+      const p = page(port); cfg.openDelay = 100;
+      p.ctx.pokenAuth = { onAuthChange: f => { auth = f; } };
+      p.fire('DOMContentLoaded'); auth({ id: 'a' });
+      await p.run('connect()'); await until('lesson', () => p.run('sessionReady'));
+      p.run(`wsSend(JSON.stringify({ type: 'text_input', text: 'hi' }))`); await until('token', () => p.run('!!resumeToken'));
+      p.el('transcriptBody').innerHTML = 'ALINE';
+      if (dropped) { p.net.state = 'down'; p.sockets[0].terminate(); await until('retrying', () => p.run('handoverInProgress')); }
+      auth(null);
+      auth({ id: next });   // while the ended lesson is still on screen
+      const [screen, words] = [p.run('sessionScreen.style.display'), p.el('transcriptBody').innerHTML];
+      if (next === 'a') assert.deepEqual([screen, words], ['flex', 'ALINE']);
+      else assert.deepEqual([screen, words, p.run('ws')], ['none', '', null]);
+      p.run('disconnect(true)');
+    }
+  },
   'a network drop much longer than three tries heals by itself, and keeps the line typed during it': async () => {
     const p = await droppable();
     p.net.state = 'down'; p.sockets[0].terminate();
