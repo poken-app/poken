@@ -596,8 +596,12 @@ const checks = {
     stuck.ctx.pokenStashForSignIn(); stuck.fire('pagehide'); stuck.ctx.pokenStayedAtSignIn(); stuck.fire('pageshow', { persisted: true });
     stuck.el('learnBackBtn').fire('click'); stuck.el('learnFirstBtn').fire('click'); await wait();
     assert.equal(there(stuck), kept);
+    // Signed in from the first page with nothing in Learn: nothing is said to be kept.
+    const none = page(db()); await wait(); none.ctx.pokenStashForSignIn();
+    const empty = page(db(), { stash: there(none) });
     await wait(4100);
-    assert.match(stuck.el('learnHint').textContent, /Your topic is kept/);
+    assert.match(stuck.el('learnHint').textContent, /is kept/);
+    assert.doesNotMatch(empty.el('learnHint').textContent || '', /is kept/);
     // Reloaded with the script working.
     const d2 = db(), back = page(d2, { stash: there(stuck) }); d2.auth(null); await wait();
     assert.equal(back.ctx.pokenLearnIndex('Cells').length, 1);

@@ -1681,8 +1681,8 @@
   let waiting = null;
   try { waiting = JSON.parse(sessionStorage.getItem(STASH_KEY)); } catch (_) {}
   const hintSaid = hintEl.textContent;
-  if (waiting) setTimeout(() => {
-    if (waiting) hintEl.textContent = "Your topic is kept and comes back once sign-in answers. If nothing happens, check your connection and reload.";
+  if (waiting?.rows?.length || waiting?.topic || waiting?.upload) setTimeout(() => {   // signing in from elsewhere stores an empty one
+    if (waiting) hintEl.textContent = "What you had here is kept and comes back once sign-in answers. If nothing happens, check your connection and reload.";
   }, 4000);
   let firstAuthEvent = true;
   store()?.onAuthChange((u) => {
