@@ -99,7 +99,7 @@ async function main() {
     while (queue.length) {
       const r = await run(queue.shift(), limit);
       // An unsplit test file that stops early with exit 0 never gets to its closing line.
-      if (!r.why && r.test && !r.part && !/(\bok|passed)$/i.test(tail(r.out, 1).trim())) r.why = 'exit 0 without its closing "ok" line';
+      if (!r.why && r.test && !r.part && !/(: ok| passed)$/.test(tail(r.out, 1).trim())) r.why = 'exit 0 without its closing "ok" line';
       results.push(r);
       if (r.why) explain(r);
     }

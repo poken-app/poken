@@ -105,4 +105,4 @@ async function said({ search = '', sb }) {
   assert.equal(theirs.signal.aborted, true, "the caller's own abort still works");
 }
 
-console.log('auth return-intent checks OK');
+console.log('auth return-intent: ok');
