@@ -325,6 +325,31 @@ export function silencePcmBase64(ms: number): string {
   return Buffer.alloc(Math.round(16000 * 2 * (ms / 1000))).toString('base64');
 }
 
+/** Cuts a chunk where the writing changes, so that two languages in one chunk are held or shown apart: "100度" is "100" and "度". */
+export function splitByScript(raw: string, language: string): string[] {
+  const pieces: string[] = [];
+  let piece = '', script = '';
+  for (const part of raw.match(/\s*\p{L}\p{M}*|\s*[^\p{L}\s]+|\s+/gu) ?? []) {
+    const letter = part.match(/\p{L}/u)?.[0];
+    if (letter) {
+      const next = /\p{Script=Han}/u.test(letter) ? 'Han' : /\p{Script=Devanagari}/u.test(letter) ? 'Devanagari'
+        : /\p{Script=Arabic}/u.test(letter) ? 'Arabic' : 'Latin';
+      // Digits with no letters before them count as the lesson's own.
+      if (piece && next !== (script || scriptOfLanguage(language))) { pieces.push(piece); piece = ''; }
+      script = next;
+    }
+    piece += part;
+  }
+  if (piece) pieces.push(piece);
+  return pieces;
+}
+
+/** Has a word, more than a symbol, of the lesson's own language (`own`) or of another one. */
+function hasWord(text: string, language: string, own: boolean): boolean {
+  return (text.match(/\p{Script=Latin}+|\p{Script=Greek}+|\p{L}/gu) ?? [])
+    .some(run => isAllowedCharForLanguage([...run][0], language) === own && !isSymbol(run));
+}
+
 /** Append a transcript chunk verbatim: Gemini streams sub-word fragments and puts a leading space on chunks that start a new word. */
 export function joinChunk(buf: string, chunk: string): string {
   return buf + chunk;
@@ -1094,8 +1119,8 @@ function buildServer(): http.Server {
     let language     = normalizeSessionLanguage(url.searchParams.get('language'));
     const spokenBefore = new Set<Script>(); // scripts of the languages this lesson has switched away from
     let rawTeacherWindow = '';   // last ~80 raw transcript chars: script detection across Gemini's one-character chunks
-    let foreignRun = false;      // the teacher's last chunk was held back as another language
-    let droppedRaw = '';         // raw text the language filter stripped this utterance; recovered if the language switches
+    let heldRaw = '';            // from the first foreign word on, not yet shown: put back in order if the language switches
+    let droppedRaw = '';         // all that was held back this utterance, for a spoken request to switch
     const video      = url.searchParams.get('video')     === '1';
     const model      = video ? VIDEO_MODEL : AUDIO_MODEL;
     const connectedAt = Date.now();
@@ -1337,6 +1362,7 @@ function buildServer(): http.Server {
     function beginHandover(reason: string, opts: { dropHandles?: boolean } = {}) {
       if (handoverStarted || tearingDown || socket.readyState !== WebSocket.OPEN) return;
       handoverStarted = true;
+      releaseHeld();
       logPendingWords(); // the token is all the next connection knows
       console.log(`[Poken] Handover (${reason}) | est tokens=${estimatedTokens()} | handles=${opts.dropHandles ? 0 : resumeHandles.size}`);
       sendDebug('warn', `Session handover: ${reason}`);
@@ -1509,15 +1535,25 @@ function buildServer(): http.Server {
       sendJson({ type: 'language_changed', language: next, source });
       pushSessionState();
       // Characters stripped before the switch was recognised belong to the teacher's sentence — put them back.
-      let recovered = transcriptChunk(droppedRaw, next);
+      let recovered = transcriptChunk(heldRaw, next);
       // Keep the word break after a Latin symbol that was already shown.
       if (!/\p{Script=Latin}$/u.test(teacherTranscriptBuf)) recovered = recovered.trimStart();
-      foreignRun = false;
-      droppedRaw = '';
-      if (recovered) {
-        teacherTranscriptBuf = joinChunk(teacherTranscriptBuf, recovered);
-        sendJson({ type: 'teacher_transcript', text: recovered });
-      }
+      heldRaw = droppedRaw = '';
+      showTeacherWords(recovered);
+    }
+
+    function showTeacherWords(text: string) {
+      if (!text) return;
+      teacherTranscriptBuf = joinChunk(teacherTranscriptBuf, text);
+      sendJson({ type: 'teacher_transcript', text });
+    }
+
+    /** No switch came: show what the lesson's language keeps of the held words, such as numbers. */
+    function releaseHeld() {
+      let kept = transcriptChunk(heldRaw, language);
+      heldRaw = '';
+      if (scriptOfLanguage(language) === 'Latin' && /^\p{N}/u.test(kept) && /[\p{L}\p{N}]$/u.test(teacherTranscriptBuf)) kept = ' ' + kept;
+      showTeacherWords(kept);
     }
 
     /** Script-level auto-detection over a rolling window of raw (unfiltered) transcript text. */
@@ -1539,14 +1575,17 @@ function buildServer(): http.Server {
         if (pendingTeacherTranscript.length > 20) pendingTeacherTranscript.shift();
         return;
       }
-      autoDetectLanguage(rawChunk); // before enforcement, which would strip a new script entirely
-      const chunk = transcriptChunk(rawChunk, language);
-      // "a" or "ma" right after held-back words is more of that sentence: kept with it, or a switch would reorder it.
-      const trailing = foreignRun && scriptOfLanguage(language) !== 'Latin' && /^\s*[A-Za-z][a-z]?\s*$/.test(rawChunk);
-      if (!chunk || trailing) { if (rawChunk.trim()) { droppedRaw += rawChunk; foreignRun = true; } return; }
-      foreignRun = false;
-      teacherTranscriptBuf = joinChunk(teacherTranscriptBuf, chunk);
-      sendJson({ type: 'teacher_transcript', text: chunk });
+      for (const piece of splitByScript(rawChunk, language)) {
+        autoDetectLanguage(piece); // before enforcement, which would strip a new script entirely
+        const chunk = transcriptChunk(piece, language);
+        // Once a word is held, what follows waits behind it, or a switch would put it out of order.
+        if (!chunk || hasWord(piece, language, false) || (heldRaw && !hasWord(piece, language, true))) {
+          if (heldRaw || piece.trim()) { heldRaw += piece; droppedRaw += piece; }
+          continue;
+        }
+        releaseHeld();
+        showTeacherWords(chunk);
+      }
       // Words held back by a new session are transcribed after speech_end has already settled: settle again.
       // Every word restarts the wait, or a slow transcript is logged in two pieces, with a word cut in half.
       if (!teacherSpeaking && !reflectionRequested) {
@@ -1623,6 +1662,7 @@ function buildServer(): http.Server {
       // "Please speak English" in a Chinese lesson is filtered out of the transcript, so read what was held back.
       const asked = droppedRaw && detectLanguageSwitchRequest(droppedRaw);
       if (asked) switchLanguage(asked, 'request'); // puts the held words back
+      releaseHeld();
       const text = teacherTranscriptBuf.trim();
       teacherTranscriptBuf = '';
       droppedRaw = '';
