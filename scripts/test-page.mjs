@@ -1249,15 +1249,6 @@ const checks = {
     assert.deepEqual([b.el('materials').value, b.run('uploadedFiles.length')], ['MY NOTES', 0]);
     assert.match(said.join(), /too big to keep/);
   },
-  'a CSV that Windows calls an Excel file is accepted': async () => {
-    const p = await lesson(), csv = { name: 'Class.CSV', type: 'application/vnd.ms-excel', size: 9 };
-    p.ctx.csv = csv; p.run('readFileBase64 = async () => "YQ=="; URL.createObjectURL = b => { globalThis.shown = b.type; return "blob:x"; }; sessionDocs.length = 0');
-    await p.run('processFiles([csv])'); assert.deepEqual([...p.run('uploadedFiles.map(f => f.mimeType)')], ['text/csv']);
-    p.ctx.Blob = class { constructor(_, o) { this.type = o.type; } };
-    await p.run('sendSessionMaterialFile(csv)'); assert.equal(p.run('sessionDocs[0]?.mimeType'), 'text/csv');
-    assert.match(p.run('shown'), /^text\/plain/, 'a browser would download a CSV instead of showing it');
-    p.run('disconnect(true)');
-  },
   'a file dropped or pasted outside the drop zone is taken or refused, never opened': async () => {
     const p = await lesson();
     p.run(`var heard = {}; window.addEventListener = (type, f) => { heard[type] = f; }`);
@@ -1276,6 +1267,15 @@ const checks = {
     p.run(`stopped = 0; send('dragover', ['text/plain'], []); send('drop', ['text/uri-list'], []); send('paste', ['Files'], file, 'words')`);
     p.run(`heard.dragstart(); send('drop', ['Files'], file); heard.dragend()`);
     assert.deepEqual([p.run('stopped'), p.run('got.length')], [0, 0], 'text, links and the page\'s own drags are left alone');
+    p.run('disconnect(true)');
+  },
+  'a CSV that Windows calls an Excel file is accepted': async () => {
+    const p = await lesson(), csv = { name: 'Class.CSV', type: 'application/vnd.ms-excel', size: 9 };
+    p.ctx.csv = csv; p.run('readFileBase64 = async () => "YQ=="; URL.createObjectURL = b => { globalThis.shown = b.type; return "blob:x"; }; sessionDocs.length = 0');
+    await p.run('processFiles([csv])'); assert.deepEqual([...p.run('uploadedFiles.map(f => f.mimeType)')], ['text/csv']);
+    p.ctx.Blob = class { constructor(_, o) { this.type = o.type; } };
+    await p.run('sendSessionMaterialFile(csv)'); assert.equal(p.run('sessionDocs[0]?.mimeType'), 'text/csv');
+    assert.match(p.run('shown'), /^text\/plain/, 'a browser would download a CSV instead of showing it');
     p.run('disconnect(true)');
   },
   'a font or formula host that never answers cannot leave the page blank': () => {
