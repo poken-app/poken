@@ -1127,13 +1127,24 @@ const checks = {
     assert.equal(marked, 0);
     assert.doesNotMatch(p.el('reflectionGapsEmpty').textContent + p.el('reflectionPokeyLine').textContent, /Mastery|get it/);
   },
+  'questions lost by one account are still reported after another loses some': async () => {
+    const b = browser(), c = b.ctx; let user = 'a', reset;
+    const query = { upsert: async () => ({ error: new Error('offline') }) };
+    c.pokenAuth = { client: async () => ({ auth: { getSession: async () => ({ data: { session: { user: { id: user } } } }) }, from: () => query }), onAuthReset: f => { reset = f; } };
+    b.load('learn-store.js');
+    const lose = () => c.pokenStore.saveOpenQuestions({ title: 'Cells' }, [{ id: user, question: 'Why?', reason: 'wrong' }], []);
+    await lose(); user = 'b'; reset(); await lose();
+    assert.deepEqual([...c.pokenQuestionsLost], ['a', 'b']);
+  },
   'a reflection with a question left unanswered does not claim mastery': async () => {
     const p = await lesson();
     const shown = data => (p.run(`showReflection(${JSON.stringify(data)})`), p.el('reflectionCardGap').style.display !== 'none');
     const open = { openQuestions: [{ question: 'Why?', reason: 'unanswered' }] };
     assert.equal(shown({ gaps: [], ...open }), false, 'no praise and no lonely heading');
+    assert.match(p.el('reflectionPokeyLine').textContent, /followed most of that/);
     assert.equal(shown({ gaps: [], openQuestions: [] }), true, 'drawn again with nothing open');
     assert.match(p.el('reflectionGapsEmpty').textContent, /Mastery/);
+    assert.match(p.el('reflectionPokeyLine').textContent, /really get it/);
     assert.equal(shown({ gaps: ['the Sun'], ...open }), true);
     assert.equal(shown({ failed: true, ...open }), true);
     p.run('disconnect(true)');
