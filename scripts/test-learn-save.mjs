@@ -543,6 +543,27 @@ const checks = {
     answer({ ok: false, status: 400, json: async () => ({ error: 'That file is damaged.' }) }); await wait(20);
     assert.match(p.el('learnNotice').textContent, /"notes\.pdf": That file is damaged\./);
   },
+  'the notice keeps an earlier failure beside a later one, and goes when the account changes': async () => {
+    const all = e => [e, ...(e.children || []).flatMap(all)];
+    for (const next of ['B', null]) {
+      const { d, p } = await signedIn(); p.ctx.pokenConfirm = async () => true;
+      for (const [id, title] of [['a', 'Diary'], ['b', 'Cells'], ['c', 'Atoms']]) d.t.learn_topics.push({ id, user_id: 'A', title, language: 'English' });
+      await p.el('learnTopicsBtn').click(); await wait(20);
+      const del = all(p.el('learnTopics')).filter(e => e.className === 'learn-topic-delete'), said = () => p.el('learnNotice').textContent;
+      d.net.fail = (t, o) => o === 'delete'; d.net.delay = (t, o) => o === 'delete' ? 40 : 0;
+      const two = [del[0].fire('click'), del[1].fire('click')]; await wait(10);
+      p.el('learnBackBtn').fire('click'); await Promise.all(two); await wait(100);
+      assert.match(said(), /"Diary", "Cells"/);
+      let answer; p.ctx.fetch = () => new Promise(r => answer = r);
+      p.el('learnFile').files = [{ name: 'notes.pdf', size: 9, type: 'application/pdf' }];
+      p.el('learnFile').fire('change'); answer({ ok: false, status: 400, json: async () => ({ error: 'Damaged.' }) }); await wait(20);
+      assert.match(said(), /"Diary", "Cells".*"notes\.pdf": Damaged\./);
+      await del[2].fire('click'); await wait(100);
+      assert.match(said(), /delete 3 topics.*"notes\.pdf"/);
+      d.auth(next); await wait(20);
+      assert.equal(said(), '', `still up for ${next}`);
+    }
+  },
   'a list that fails to load says so, and what could not be deleted or closed stays': async () => {
     const all = e => [e, ...(e.children || []).flatMap(all)], text = e => all(e).map(c => c.textContent).join(' ');
     const { d, p } = await signedIn(); p.load('open-questions.js'); d.auth('A'); await wait(); p.ctx.pokenConfirm = async () => true;

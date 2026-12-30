@@ -504,7 +504,7 @@
       const why = err.name === "TimeoutError" || (err.name === "TypeError" && Date.now() - began > 100_000) ? "Took too long, try a smaller file" : err.name === "TypeError" ? "No connection, try again" : err.message || "Couldn't read that";
       failUpload(why, 8000);
       // The label is back to "Upload" in eight seconds: away from Learn, nobody would know.
-      if (screen.style.display !== "block") notice(`Couldn't read "${shorten(file.name)}": ${why}`, user?.id);
+      if (screen.style.display !== "block") notice(user?.id, [], `Couldn't read "${shorten(file.name)}": ${why}`);
     }
   }
 
@@ -1464,12 +1464,22 @@
   // one is up; never to whoever signed in since it was asked for.
   const noticeEl = document.getElementById("learnNotice");
   let noticeTimer;
-  function notice(text, who) {
+  const lostDeletes = new Map(), lostReads = [];   // all that the notice is saying: a later one must not wipe an earlier one
+  function clearNotice() {
+    clearTimeout(noticeTimer);
+    lostDeletes.clear(); lostReads.length = 0;
+    noticeEl.classList.remove("visible"); noticeEl.textContent = "";
+  }
+  function notice(who, topics = [], read = "") {
     if (user?.id !== who) return;
-    noticeEl.textContent = text;
+    for (const t of topics) lostDeletes.set(t.id, `"${shorten(t.title)}"`);
+    if (read) lostReads.push(read);
+    const n = lostDeletes.size;
+    noticeEl.textContent = [n && `Couldn't delete ${n > 2 ? `${n} topics` : [...lostDeletes.values()].join(", ")}. Check your connection and try again.`,
+      ...lostReads].filter(Boolean).join(" ");
     noticeEl.classList.add("visible");
     clearTimeout(noticeTimer);
-    noticeTimer = setTimeout(() => { noticeEl.classList.remove("visible"); noticeEl.textContent = ""; }, 10_000);
+    noticeTimer = setTimeout(clearNotice, 10_000);
   }
   const listOnScreen = () => screen.style.display === "block" && !nodes.length;
 
@@ -1477,7 +1487,7 @@
   async function sayNotDeleted(topics, who) {
     if (user?.id !== who) return;
     if (listOnScreen() && await showTopics(topics.map(t => t.id)) && listOnScreen()) return;
-    notice(`Couldn't delete ${topics.map(t => `"${shorten(t.title)}"`).join(", ")}. Check your connection and try again.`, who);
+    notice(who, topics);
   }
 
   let topicsRun = 0;
@@ -1707,7 +1717,7 @@
   let firstAuthEvent = true;
   store()?.onAuthChange((u) => {
     const wasSignedIn = !!user;
-    if (user?.id !== u?.id) { topicAsked++; topicsRun++; topicsEl.replaceChildren(); window.dropQuestion?.(); }   // all were the last person's
+    if (user?.id !== u?.id) { topicAsked++; topicsRun++; topicsEl.replaceChildren(); clearNotice(); window.dropQuestion?.(); }   // all were the last person's
     if (wasSignedIn && user?.id !== u?.id) followInput.value = "";   // and so is a question typed but not sent
     user = u;
     renderAccount();
