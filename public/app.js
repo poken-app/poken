@@ -205,6 +205,7 @@ let handoverQueue      = [];
 let resumeFailures     = 0;    // failed attempts since the lesson was last ready: how long to wait before the next
 let refusals           = 0;    // those the server answered with a refusal, which more waiting will not change
 let outageSince        = 0;    // when the connection was lost; 0 while there is one
+let outageDue          = 0;    // when the latest timer of a lesson or a retry was due
 let abandonAttempt     = null; // ends the reconnect now being made, as if it had closed
 let shortSessions      = 0;    // sessions in a row that the server gave up on soon after they were ready, or asks for one reflection lost
 let stableTimer        = null; // running while a new connection is too young to count as recovered
@@ -3010,14 +3011,19 @@ function disconnect(keepScreen = false) {
 
 const typedLines = () => [...unheard, ...handoverQueue].filter(f => typeof f === "string" && f.includes('"type":"text_input"'));
 
-/** setTimeout for a wait that is part of an outage. Firing far later than asked means the computer slept: that time
- *  was not spent trying, and Wi-Fi may still be coming up, so the outage is counted from now. */
+/** Far past a timer's due time means the computer slept: that time was not spent trying, and Wi-Fi may still be
+ *  coming up, so the outage counts from now. Asked when a timer fires and when a socket closes, as either can come
+ *  first on waking. Forgiven once: the same due time never excuses a later wait. */
+function forgiveSleep() {
+  if (!outageSince || Date.now() - outageDue <= 30_000) return;
+  outageSince = Date.now();
+  outageDue = Infinity;
+}
+
+/** setTimeout for a wait that is part of an outage. */
 function outageTimer(fire, ms) {
-  const due = Date.now() + ms;
-  return setTimeout(() => {
-    if (outageSince && Date.now() - due > 30_000) outageSince = Date.now();
-    fire();
-  }, ms);
+  outageDue = Date.now() + ms;
+  return setTimeout(() => { forgiveSleep(); fire(); }, ms);
 }
 
 /** Reconnect with the resume token after a backoff. Idempotent while a retry is pending. */
@@ -3213,6 +3219,7 @@ async function connect(opts = {}) {
       resumeFailures++;
       if (sock.refused) refusals++;
     }
+    forgiveSleep();
     outageSince ||= Date.now();
     if (Math.max(refusals, shortSessions) >= RESUME_MAX_FAILURES || Date.now() - outageSince >= RESUME_WINDOW_MS) {
       lastError = lastError || (awaitingReflection ? "The connection was lost before your reflection was written." : "Could not reconnect to the session.");
