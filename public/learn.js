@@ -473,6 +473,7 @@
       failUpload(`Too big (max ${MAX_UPLOAD_MB} MB)`, 4000);
       return;
     }
+    if (waiting) delete waiting.upload;   // a file picked meanwhile is the newer one
     setUpload("busy", "Reading…");
     const mine = ++uploads, began = Date.now();
     try {
@@ -1606,6 +1607,7 @@
   const STASH_KEY = "poken_learn_stash";
 
   function stashTree() {
+    if (waiting) return;   // the last one is not on screen yet: there is nothing here to put in its place
     // Only the tree's contents; app.js decides which screen the return from Google opens.
     // Not one still being written: it would come back looking finished, and be saved that way.
     const rows = nodes.filter(n => !n.streaming && worthSaving(n)).sort((a, b) => a.seq - b.seq).map(n => ({
@@ -1629,12 +1631,9 @@
     }
   }
 
-  function takeStash() {
-    try {
-      const raw = sessionStorage.getItem(STASH_KEY);
-      sessionStorage.removeItem(STASH_KEY);
-      return raw ? JSON.parse(raw) : null;
-    } catch (_) { return null; }
+  function dropStash() {
+    waiting = null;
+    try { sessionStorage.removeItem(STASH_KEY); } catch (_) {}
   }
 
   async function signIn() {
@@ -1648,7 +1647,7 @@
   let askedToSignIn = false;
   window.pokenStashForSignIn = () => { stashTree(); leavingForSignIn = askedToSignIn = true; };
   // Didn't leave after all: the tree is still on screen, and closing the tab must warn again.
-  window.pokenStayedAtSignIn = () => { leavingForSignIn = false; takeStash(); };
+  window.pokenStayedAtSignIn = () => { leavingForSignIn = false; if (!waiting) dropStash(); };
 
   // The control itself is rendered by app.js for every [data-poken-account] mount.
   function renderAccount() {
@@ -1670,14 +1669,21 @@
   });
 
   // Back from Google's page without signing in, restored as it was: warn about leaving again.
-  window.addEventListener("pageshow", (e) => { if (e.persisted) { leavingForSignIn = false; takeStash(); } });
+  window.addEventListener("pageshow", (e) => { if (e.persisted) window.pokenStayedAtSignIn(); });
 
   // Stash again on the way out: a slow sign-in leaves later than the click, and the failure message says to reload.
   window.addEventListener("pagehide", () => { if (askedToSignIn && !user) stashTree(); });
 
   window.pokenScreens?.register("learn", () => show());
 
-  const stash = takeStash();
+  // Left in storage until it is on screen, which takes the sign-in script: if that fails or hangs, a reload
+  // still finds it.
+  let waiting = null;
+  try { waiting = JSON.parse(sessionStorage.getItem(STASH_KEY)); } catch (_) {}
+  const hintSaid = hintEl.textContent;
+  if (waiting) setTimeout(() => {
+    if (waiting) hintEl.textContent = "Your topic is kept and comes back once sign-in answers. If nothing happens, check your connection and reload.";
+  }, 4000);
   let firstAuthEvent = true;
   store()?.onAuthChange((u) => {
     const wasSignedIn = !!user;
@@ -1688,6 +1694,9 @@
     topicsBtn.hidden = !user;
     if (firstAuthEvent) {
       firstAuthEvent = false;
+      const stash = waiting;
+      waiting = null;
+      if (stash) hintEl.textContent = hintSaid;
       // Back from Google: rebuild the tree that was on screen. Which screen to open is the
       // return intent's job (app.js), so a sign-in started elsewhere doesn't land in Learn Mode.
       if (stash?.rows?.length) { rebuild(stash.topic, stash.language, stash.rows); owner = stash.owner ?? null; topicId = stash.topicId ?? null; topicReady = topicId && Promise.resolve(topicId); }
@@ -1697,6 +1706,7 @@
         setUpload("ready", stash.upload.label);
         uploadEl.title = stash.upload.title;
       }
+      if (stash) dropStash();   // on screen now: it must not come up again
     }
     if (user) {
       if (owner && owner !== user.id) { reset(); clearUpload(); topic = ""; topicEl.value = ""; }
@@ -1724,6 +1734,7 @@
     else startTopic(t);
   });
   function startTopic(t) {
+    if (waiting) { dropStash(); hintEl.textContent = hintSaid; }   // they started again: the kept one must not come back
     topic = t; topicLang = langEl.value;
     reset();
     topicsEl.replaceChildren();

@@ -587,6 +587,27 @@ const checks = {
     assert.equal(rows().at(-1).children.filter(e => e.textContent === 'Mitosis').length, 1);
     assert.deepEqual([...d.t.learn_nodes.find(n => !n.parent_id).extras.suggestions], ['Mitosis'], 'and saved as unused');
   },
+  'what is kept through sign-in stays until it is on screen, and never comes up twice': async () => {
+    const d = db(), away = page(d); d.auth(null); await wait(); await away.learn('Cells');
+    away.ctx.pokenStashForSignIn();
+    const KEY = 'poken_learn_stash', kept = away.ctx.sessionStorage.getItem(KEY), there = p => p.ctx.sessionStorage.getItem(KEY);
+    // The sign-in script hangs: nothing puts it on screen, and nothing done meanwhile may lose it.
+    const stuck = page(db(), { stash: kept }); await wait();
+    stuck.ctx.pokenStashForSignIn(); stuck.fire('pagehide'); stuck.ctx.pokenStayedAtSignIn(); stuck.fire('pageshow', { persisted: true });
+    stuck.el('learnBackBtn').fire('click'); stuck.el('learnFirstBtn').fire('click'); await wait();
+    assert.equal(there(stuck), kept);
+    await wait(4100);
+    assert.match(stuck.el('learnHint').textContent, /Your topic is kept/);
+    // Reloaded with the script working.
+    const d2 = db(), back = page(d2, { stash: there(stuck) }); d2.auth(null); await wait();
+    assert.equal(back.ctx.pokenLearnIndex('Cells').length, 1);
+    assert.equal(there(back), null);
+    // They start something else while it hangs: the kept one is over, also when sign-in answers late.
+    const d3 = db(), other = page(d3, { stash: kept }); await other.learn('Atoms');
+    assert.equal(there(other), null);
+    d3.auth(null); await wait();
+    assert.equal(other.ctx.pokenLearnIndex('Atoms').length, 1);
+  },
   'a topic whose first explanation failed is still typed in after sign-in': async () => {
     const d = db(), p = page(d); d.auth(null); await wait();
     p.ctx.fetch = async () => ({ ok: false, status: 429, json: async () => ({ error: 'Too many requests.' }) });
