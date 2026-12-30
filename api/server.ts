@@ -1380,7 +1380,6 @@ function buildServer(): http.Server {
     function logPendingWords() {
       if (speechEndSettleTimer) { clearTimeout(speechEndSettleTimer); speechEndSettleTimer = null; }
       flushTeacherCut();
-      releaseHeld();
       flushStudentCut();
       const teacher = teacherTranscriptBuf.trim(), student = studentTranscriptBuf.trim();
       teacherTranscriptBuf = studentTranscriptBuf = '';
@@ -1477,6 +1476,7 @@ function buildServer(): http.Server {
       rejoining = true;
       console.log(`[Poken] Reopening Gemini session in place (${reason}) | handle=${resumeHandles.has('solo')} | est tokens=${estimatedTokens()}`);
       sendDebug('warn', `Reopening Gemini session: ${reason}`);
+      if (studentTranscriptBuf || studentCut) flushTeacherCut();
       flushStudentCut();
       const cut = studentTranscriptBuf.trim(); // a reply cut off here will never get its turn_complete
       if (cut) {
@@ -1560,9 +1560,10 @@ function buildServer(): http.Server {
     }
 
     /** No switch came: show what the lesson's language keeps of the held words, such as numbers. */
-    function releaseHeld() {
-      let kept = transcriptChunk(heldRaw, language);
+    function releaseHeld(as = language) {
+      let kept = transcriptChunk(heldRaw, as);
       heldRaw = '';
+      if (as !== language && !/\p{Script=Latin}$/u.test(teacherTranscriptBuf)) kept = kept.trimStart();
       if (scriptOfLanguage(language) === 'Latin' && /^\p{N}/u.test(kept) && /[\p{L}\p{N}]$/u.test(teacherTranscriptBuf)) kept = ' ' + kept;
       showTeacherWords(kept);
     }
@@ -1597,11 +1598,13 @@ function buildServer(): http.Server {
       }
     }
 
-    /** No more of a held-back word is coming. */
+    /** No more of the teacher's line is coming: shows all that is still held of it, so that nothing of the
+     *  student's gets ahead of it. A spoken request to switch shows in the language asked for. */
     function flushTeacherCut() {
       const rest = teacherCut;
       teacherCut = '';
       takeTeacherWords(rest);
+      releaseHeld((droppedRaw && detectLanguageSwitchRequest(droppedRaw)) || language);
     }
 
     function takeTeacherWords(text: string) {
@@ -1699,8 +1702,7 @@ function buildServer(): http.Server {
       flushTeacherCut();
       // "Please speak English" in a Chinese lesson is filtered out of the transcript, so read what was held back.
       const asked = droppedRaw && detectLanguageSwitchRequest(droppedRaw);
-      if (asked) switchLanguage(asked, 'request'); // puts the held words back
-      releaseHeld();
+      if (asked) switchLanguage(asked, 'request');
       const text = teacherTranscriptBuf.trim();
       teacherTranscriptBuf = '';
       droppedRaw = '';
@@ -1933,9 +1935,12 @@ function buildServer(): http.Server {
               ingestTeacherTranscript(message.serverContent.inputTranscription.text);
             }
             if (replaced) return;
+            // Before the reply's first audio, its first words and its end, the teacher's line has to be out.
+            const reply = message.serverContent;
+            if ((reply?.modelTurn && !replyOpen)
+              || (reply?.outputTranscription && !studentTranscriptBuf && !studentCut)
+              || (reply?.turnComplete && !teacherSpeaking)) flushTeacherCut();
             if (message.serverContent?.outputTranscription?.text) {
-              // The reply has begun: the teacher's line is over, and its last word must not come after the reply.
-              if (!replyOpen && !teacherSpeaking) flushTeacherCut();
               const [ready, cut] = splitCutWord(studentCut + message.serverContent.outputTranscription.text, language);
               studentCut = cut;
               showStudentWords(ready);

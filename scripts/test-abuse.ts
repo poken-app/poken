@@ -855,6 +855,45 @@ const checks: [string, () => Promise<void>][] = [
     await until('the number', () => e.of('teacher_transcript').map((m: any) => m.text).join('') === 'The number is 100');
     e.ws.close();
   }],
+  ['nothing of the student reaches the page ahead of what is still held of the line the teacher spoke', async () => {
+    const audio = { modelTurn: { parts: [{ inlineData: { data: 'AAAA' } }] } }, words = { outputTranscription: { text: 'अच्छा ' } };
+    const signs: [string, object[]][] = [['audio first', [audio, words]], ['words first', [words]], ['the end alone', [{ turnComplete: true }]],
+      ['a word of the line after the audio', [audio, { inputTranscription: { text: ' pH' } }, words]]];
+    for (const [name, reply] of signs) {
+      const { c, gem } = await lesson({ query: 'topic=x&language=Hindi' });
+      const say = (serverContent: object) => gem.socket.send(JSON.stringify({ serverContent }));
+      c.send({ type: 'speech_start' });
+      c.ws.send(Buffer.alloc(320));
+      say({ inputTranscription: { text: 'यह है DNA' } });
+      await until('the first words', () => c.of('teacher_transcript').length);
+      c.send({ type: 'speech_end' });
+      await wait(100);
+      for (const part of reply) say(part);
+      const late = name.startsWith('a word') ? 'pH' : 'DNA';
+      await until(name, () => c.of('teacher_transcript').some(m => m.text.includes(late)) && c.got.some(m => /^(transcript|turn_complete)$/.test(m.type)), 600);
+      const order = c.got.filter(m => /^(teacher_transcript|transcript|audio|turn_complete)$/.test(m.type)).map(m => ({ teacher_transcript: 'T', transcript: 's', audio: 'a', turn_complete: 'e' } as any)[m.type]).join('');
+      assert.ok((late === 'pH' ? /^TTaTs/ : /^TT[^T]*$/).test(order), `${name}: ${order}`);
+      c.ws.close();
+    }
+    // A number held behind a foreign word, and a session that is reopened in the middle of a reply.
+    const { c, gem } = await lesson();
+    const say = (serverContent: object) => gem.socket.send(JSON.stringify({ serverContent }));
+    c.send({ type: 'speech_start' });
+    c.ws.send(Buffer.alloc(320));
+    for (const text of ['The number is', ' 水', ' 100']) say({ inputTranscription: { text } });
+    say(audio);
+    await until('the number', () => c.of('teacher_transcript').map(m => m.text).join('') === 'The number is 100', 600);
+    say({ outputTranscription: { text: 'Good ' } });
+    say({ inputTranscription: { text: ' 水 200' } });
+    await wait(50);
+    const sessions = live.length;
+    gem.socket.close();
+    await until('the second number', () => c.of('teacher_transcript').some(m => m.text.includes('200')), 600);
+    await until('the new session', () => live.length > sessions); // or the next lesson takes it for its own
+    const types = c.got.map(m => m.type);
+    assert.ok(types.lastIndexOf('teacher_transcript') < types.indexOf('turn_complete'));
+    c.ws.close();
+  }],
   ['oversized audio is ignored; normal messages pass', async () => {
     const { c, gem } = await lesson();
     c.ws.send(Buffer.alloc(0.9 * MB));
