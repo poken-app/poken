@@ -11,7 +11,7 @@ import { part } from './verify.mjs';
 const say = console.log.bind(console);
 const wait = (ms) => new Promise(r => setTimeout(r, ms));
 async function until(what, ok, ms = 8000) { for (const end = Date.now() + ms; !ok(); await wait(10)) if (Date.now() > end) throw new Error('timeout: ' + what); }
-setTimeout(() => { say('TIMEOUT'); process.exit(2); }, 300000).unref();   // the whole file, as CI runs it, takes one to two minutes
+setTimeout(() => { say('TIMEOUT'); process.exit(2); }, 300_000).unref();   // the whole file takes about two minutes
 
 const live = [], prompts = [];
 const cfg = { openDelay: 150 };
