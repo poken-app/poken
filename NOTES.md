@@ -362,6 +362,8 @@ future model swap goes quiet:
 - `npm run verify` runs `scripts/test-abuse.ts`, which attacks a local server backed by a fake Gemini, and
   `scripts/test-page.mjs`, which runs the page's own code through reconnects, uploads and leaving. Add a check with
   any new message type or paid route.
+- The three slow test files run in parts (`scripts/verify.mjs`), so a check must not count on one far above it, and
+  their check loop must stay `of part(checks)`. `VERIFY_PART=2/3` in front of a file's `Run:` line runs one part.
 - Text kept for a whole lesson goes through `clip()`: a plain `slice` keeps the entire original message in memory.
 - Anything sent during a lesson goes through `wsSend()`. A new socket is open before the server can use it, so
   `ws.send` there loses the message. `session_ready` marks the moment it can.

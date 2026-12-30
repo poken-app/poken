@@ -9,6 +9,7 @@ import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
 import JSZip from 'jszip';
 import { WebSocket, WebSocketServer } from 'ws';
+import { part } from './verify.mjs';
 
 const MB = 1024 * 1024;
 const say = console.log.bind(console); // the server wraps console.log into its log ring
@@ -1266,7 +1267,7 @@ const checks: [string, () => Promise<void>][] = [
 ];
 
 let failed = 0;
-for (const [name, run] of checks) {
+for (const [name, run] of part(checks)) {
   try { await run(); say(`  ok   ${name}`); }
   catch (e: any) { failed++; say(`  FAIL ${name}\n       ${String(e?.message ?? e).split('\n').slice(0, 6).join('\n       ')}`); }
 }
