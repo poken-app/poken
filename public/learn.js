@@ -473,12 +473,17 @@
       failUpload(`Too big (max ${MAX_UPLOAD_MB} MB)`, 4000);
       return;
     }
+    const { type, ok } = window.pokenLearnFile?.(file) ?? { type: file.type, ok: true };
+    if (!ok) {
+      failUpload("Learn reads a PDF, slides, Word, an image or text", 8000);
+      return;
+    }
     setUpload("busy", "Reading…");
     const mine = ++uploads, began = Date.now();
     try {
       const res = await fetch("/api/learn/material", {
         method: "POST",
-        headers: { "Content-Type": file.type || "application/octet-stream", "X-File-Name": encodeURIComponent(file.name) },
+        headers: { "Content-Type": type || "application/octet-stream", "X-File-Name": encodeURIComponent(file.name) },
         body: file,
         signal: AbortSignal.timeout?.(180_000),   // Learn waits for this, so a stalled upload has to end
       });
@@ -488,7 +493,7 @@
       materialText = data.text;
       revokeMaterialUrl();
       materialUrl = URL.createObjectURL(/\.csv$/i.test(file.name) ? new Blob([file], { type: "text/plain;charset=utf-8" }) : file);   // a CSV would download, not show
-      mediaMeta = { name: file.name, mimeType: file.type || "" };
+      mediaMeta = { name: file.name, mimeType: type || "" };
       showMedia(mediaMeta.name, mediaMeta.mimeType);
       const short = file.name.length > 22 ? file.name.slice(0, 20) + "…" : file.name;
       // A long file is cut on the server. Said on the control itself: a tooltip is not seen on a touch screen.

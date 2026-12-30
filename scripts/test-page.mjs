@@ -1258,6 +1258,19 @@ const checks = {
     assert.match(p.run('shown'), /^text\/plain/, 'a browser would download a CSV instead of showing it');
     p.run('disconnect(true)');
   },
+  'the pickers offer what the page reads, videos too': async () => {
+    const p = await lesson(), offered = id => p.el(id).accept.split(',');
+    for (const id of ['fileInput', 'sessionFileInput']) {
+      for (const ext of ['.pdf', '.pptx', '.docx', '.txt', '.png', '.mp4', '.mov', '.webm']) assert.ok(offered(id).includes(ext), `${id} leaves out ${ext}`);
+      for (const ext of offered(id)) assert.equal(p.run(`fileProblem({ name: 'a${ext}', size: 9 }, fileType({ name: 'a${ext}', type: '' }))`), '', `${id} offers ${ext}`);
+    }
+    assert.deepEqual(offered('learnFile'), offered('fileInput').filter(e => !['.mp4', '.mov', '.webm', '.avi', '.mpg', '.mpeg', '.3gp'].includes(e)));
+    assert.equal(p.run("window.pokenLearnFile({ name: 'a.mp4', type: 'video/mp4' }).ok"), false);
+    p.ctx.clip = { name: 'clip.MOV', type: '', size: 9 };   // some systems give a video no type
+    p.run('readFileBase64 = async () => "YQ=="; URL.createObjectURL = () => "blob:x"; sessionDocs.length = 0');
+    await p.run('sendSessionMaterialFile(clip)'); assert.equal(p.run('sessionDocs[0]?.mimeType'), 'video/quicktime');
+    p.run('disconnect(true)');
+  },
   'a font or formula host that never answers cannot leave the page blank': () => {
     const html = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
     const outside = (html.match(/<link[^>]*>/g) || []).filter(l => /rel="stylesheet"/.test(l) && /href="https:/.test(l));

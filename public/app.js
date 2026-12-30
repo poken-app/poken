@@ -706,28 +706,33 @@ function getSessionLanguage() {
 }
 
 // ── File upload handling ──────────────────────────────────────────────────────
-const ACCEPTED_TYPES = new Set([
-  "application/pdf",
-  "image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp",
-  "text/plain", "text/markdown", "text/csv",
-  "video/mp4", "video/quicktime", "video/webm", "video/x-msvideo", "video/mpeg",
-  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-]);
 // api/server.ts enforces the same limits; these are here so the teacher gets a clear reason.
 const MAX_FILES = 5;
 const MAX_FILE_SIZE = 12 * 1024 * 1024;
 const MAX_TOTAL_FILE_SIZE = 30 * 1024 * 1024;
+// What a lesson can read, and the one list behind the three pickers and both pages' checks.
 // By file ending, before the browser's word for it: that can be empty, and a CSV is an Excel file to
 // Firefox on a Windows PC with Office, which would be refused.
 const EXT_MIME_TYPES = {
   md: "text/markdown", txt: "text/plain", csv: "text/csv", pdf: "application/pdf",
   jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif", webp: "image/webp",
   mp4: "video/mp4", mov: "video/quicktime", webm: "video/webm", avi: "video/x-msvideo",
+  mpg: "video/mpeg", mpeg: "video/mpeg", "3gp": "video/3gpp",
   pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 };
+const ACCEPTED_TYPES = new Set([...Object.values(EXT_MIME_TYPES), "image/jpg"]);
 const fileExt = (name) => name.split(".").pop().toLowerCase();
+const fileType = (file) => EXT_MIME_TYPES[fileExt(file.name)] || file.type;
+
+// Learn reads no video: server/learn.ts has no video path.
+const readsOnLearn = (type) => ACCEPTED_TYPES.has(type) && !type.startsWith("video/");
+window.pokenLearnFile = (file) => ({ type: fileType(file), ok: readsOnLearn(fileType(file)) });
+const pickerList = (reads) => Object.keys(EXT_MIME_TYPES).filter(ext => reads(EXT_MIME_TYPES[ext])).map(ext => "." + ext).join(",");
+for (const [id, reads] of [["fileInput", () => true], ["sessionFileInput", () => true], ["learnFile", readsOnLearn]]) {
+  const input = document.getElementById(id);
+  if (input) input.accept = pickerList(reads);
+}
 
 /** Base64 payload of a File (the data URL with its prefix stripped). */
 function readFileBase64(file) {
@@ -755,7 +760,7 @@ function formatFileSize(bytes) {
 
 /** Why `file` can't be added next to `others`, or "" when it can. */
 function fileProblem(file, mimeType, others = []) {
-  if (!ACCEPTED_TYPES.has(mimeType)) return `Your student can't read "${file.name}". Try a PDF, slides, Word, an image or text.`;
+  if (!ACCEPTED_TYPES.has(mimeType)) return `Your student can't read "${file.name}". Try a PDF, slides, Word, an image, text or a video.`;
   if (!file.size) return `"${file.name}" is empty.`;
   if (file.size > MAX_FILE_SIZE) return `"${file.name}" is too big (${formatFileSize(file.size)}). The limit is ${formatFileSize(MAX_FILE_SIZE)}.`;
   if (others.length >= MAX_FILES) return `"${file.name}" wasn't added. A lesson can take ${MAX_FILES} files.`;
@@ -823,7 +828,7 @@ async function processFiles(files) {
   updateStartButton();
   for (const file of files) {
     if (uploadedFiles.some(f => f.name === file.name && f.size === file.size)) continue;
-    const mimeType = EXT_MIME_TYPES[fileExt(file.name)] || file.type;
+    const mimeType = fileType(file);
     const why = fileProblem(file, mimeType, uploadedFiles);
     if (why) { problem ||= why; continue; }
     const base64 = await readFileBase64(file);
@@ -1867,14 +1872,11 @@ function resetMaterialAnalyses(lessonGoesOn = false) {
 }
 
 // In-session uploads only infer document types from the extension; other untyped files are refused.
-const SESSION_EXT_MIME = new Set(["md", "txt", "csv", "pdf", "pptx", "docx"]);
-
 // A browser downloads a CSV instead of showing it in the viewer; as plain text it shows.
 const viewable = (file, type) => type === "text/csv" ? new Blob([file], { type: "text/plain;charset=utf-8" }) : file;
 
 async function sendSessionMaterialFile(file) {
-  const ext = fileExt(file.name);
-  const mimeType = (SESSION_EXT_MIME.has(ext) && EXT_MIME_TYPES[ext]) || file.type || "application/octet-stream";
+  const mimeType = fileType(file) || "application/octet-stream";
   // The server counts files across the lesson and answers for the count and total limits.
   const problem = fileProblem(file, mimeType);
   const lesson = mediaGeneration;

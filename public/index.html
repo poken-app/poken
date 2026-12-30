@@ -1826,8 +1826,8 @@
           </select>
           <button type="submit" id="learnGoBtn">Learn</button>
         </form>
-        <label class="learn-upload" id="learnUploadLabel" tabindex="0" role="button" title="Upload slides, a PDF or a photo to learn from">
-          <input type="file" id="learnFile" accept=".pdf,.pptx,.docx,.txt,.md,.csv,image/*" hidden />
+        <label class="learn-upload" id="learnUploadLabel" tabindex="0" role="button" title="Upload a PDF, slides, Word, an image or text to learn from, up to 8 MB">
+          <input type="file" id="learnFile" hidden />
           <span id="learnUploadText">Upload</span>
           <span class="pk-progress" aria-hidden="true"></span>
         </label>
@@ -2006,9 +2006,9 @@
             <div class="materials-section">
               <label class="field-label">Study materials <span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--poken-text-secondary)">(optional)</span></label>
               <div class="file-drop-zone" id="fileDropZone">
-                <input type="file" class="file-drop-input" id="fileInput" multiple accept=".pdf,.pptx,.docx,.png,.jpg,.jpeg,.gif,.webp,.txt,.md,.csv" />
+                <input type="file" class="file-drop-input" id="fileInput" multiple />
                 <div class="file-drop-icon">&#x1F4CE;</div>
-                <div class="file-drop-label">Drop files here or <span>browse</span><br>PDF, slides, Word, images or text, up to 12 MB each</div>
+                <div class="file-drop-label">Drop files here or <span>browse</span><br>PDF, slides, Word, images, text or video, up to 12 MB each</div>
               </div>
               <div class="materials-divider">or paste notes</div>
               <textarea id="materials" placeholder="Paste notes or a reading you'd expect your students to have studied&hellip;"></textarea>
@@ -2226,7 +2226,7 @@
         <input type="text" id="chatInput" dir="auto" placeholder="Type a message&hellip;" maxlength="8000" />
         <button id="chatSendBtn" type="button">Send</button>
       </div>
-      <input type="file" id="sessionFileInput" class="file-drop-input" multiple accept=".pdf,.pptx,.docx,.png,.jpg,.jpeg,.gif,.webp,.txt,.md,.csv" />
+      <input type="file" id="sessionFileInput" class="file-drop-input" multiple />
     </div>
     <div class="session-toast" id="sessionToast" role="status" aria-live="polite"></div>
   </div>

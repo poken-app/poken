@@ -6,6 +6,8 @@ Append decisions here as they are made (date, decision, why).
   request rates instead. A script can fake the origin, so this slows abuse; only a Gemini quota caps the bill.
 - 2026-12-27: **Uploads: 5 files a lesson, 12 MB each, 30 MB in total**, because the server has 512 MB. This blocks
   videos over 12 MB. Bigger ones need direct-to-storage uploads.
+- 2026-12-30: **One list says what a file may be** (`EXT_MIME_TYPES` in `public/app.js`): the three pickers and both
+  pages' checks come from it. A lesson reads videos; Learn does not (the server has no video path for it).
 - 2026-12-27: **40 connections per address, 60 per instance**, and the per-minute rates in `api/server.ts`. They
   are sized so a class of 30 behind one school address can talk and upload at once. Adjust after watching real use.
   New connections are 120 per address per minute, so a class can lose its network twice and still get back in.
