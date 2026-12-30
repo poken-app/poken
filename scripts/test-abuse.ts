@@ -796,6 +796,22 @@ const checks: [string, () => Promise<void>][] = [
     await until('the number', () => c.of('teacher_transcript').map(m => m.text).join('') === 'The number is 100');
     c.ws.close();
   }],
+  ['a Latin word cut across chunks is removed whole or kept whole, and the last one comes out at the end of the turn', async () => {
+    const { c, gem } = await lesson({ query: 'topic=x&language=Hindi' });
+    const say = (serverContent: object) => gem.socket.send(JSON.stringify({ serverContent }));
+    const of = (type: string) => c.of(type).map(m => m.text).join('');
+    c.send({ type: 'speech_start' });
+    for (const text of ['हम Py', 'thon में D', 'N', 'A पढ़ते हैं D', 'NA']) say({ inputTranscription: { text } });
+    for (const text of ['ठीक Py', 'thon और p', 'H']) say({ outputTranscription: { text } });
+    say({ interrupted: true });
+    say({ turnComplete: true });
+    await wait(50);
+    c.send({ type: 'speech_end' });
+    await until('the last word', () => of('teacher_transcript').endsWith('DNA'));
+    assert.equal(of('teacher_transcript'), 'हम में DNA पढ़ते हैं DNA');
+    assert.equal(of('transcript'), 'ठीक और pH');
+    c.ws.close();
+  }],
   ['oversized audio is ignored; normal messages pass', async () => {
     const { c, gem } = await lesson();
     c.ws.send(Buffer.alloc(0.9 * MB));
