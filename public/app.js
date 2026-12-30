@@ -451,6 +451,7 @@ compositeCanvas.height = 720;
 // Transcript
 let transcriptEntryId = 0;
 let currentTeacherEntry = null;
+let unfinishedLine = null; // the teacher's last spoken line, handed back on resume in case the server had not logged it
 let currentStudentEntry = null;
 let lastTeacherFinalizedAt = 0;
 let lastStudentFinalizedAt = 0;
@@ -2961,7 +2962,7 @@ function disconnect(keepScreen = false) {
   refusals = 0;
   outageSince = 0;
   shortSessions = 0;
-  resumeToken = null;
+  resumeToken = unfinishedLine = null;
   materialsContext = "";
   clearStoredSession();
   cameraStream?.getTracks().forEach(t => t.stop());
@@ -3161,7 +3162,7 @@ async function connect(opts = {}) {
     try {
       if (resuming) {
         // The analyzed materials ride along so the new invocation never re-runs vision.
-        sock.send(JSON.stringify({ type: "resume", token: resumeToken, materialsContext }));
+        sock.send(JSON.stringify({ type: "resume", token: resumeToken, materialsContext, unfinished: unfinishedLine }));
       } else if (sessionMaterials) {
         // Pasted notes go over the socket, not the URL (URLs are logged and length-capped).
         // The server reads the first 60,000 characters, and says so when it gets one more.
@@ -3415,6 +3416,8 @@ async function connect(opts = {}) {
 
       // Teacher transcript: new teacher turn — close any open student entry first.
       if (msg.type === "teacher_transcript" && msg.text) {
+        const before = unfinishedLine?.line === msg.line ? unfinishedLine.text : "";
+        unfinishedLine = { line: msg.line, text: (before + msg.text).slice(-8000) };
         lastWordsHeardAt = Date.now();
         resetIdleTimer();
         if (!currentTeacherEntry) {

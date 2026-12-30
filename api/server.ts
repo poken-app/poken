@@ -1111,6 +1111,7 @@ function buildServer(): http.Server {
       while (sessionLogChars > MAX_REFLECTION_CHARS) sessionLogChars -= sessionLog.shift()!.text.length;
     }
     let teacherTranscriptBuf = '';
+    let saidLines = 0; // spoken lines logged; the page's unfinished line carries its number
     let coachingCooldown     = 0;
     let reflectionRequested  = false;
     let teacherHasSpoken     = false;
@@ -1225,6 +1226,7 @@ function buildServer(): http.Server {
       try {
         if (socket.bufferedAmount > MAX_UNSENT_BYTES) return socket.terminate();
         if (socket.readyState !== WebSocket.OPEN) return;
+        if ((data as { type?: string }).type === 'teacher_transcript') data = { ...data, line: saidLines };
         const text = JSON.stringify(data);
         sent += text.length;
         socket.send(text);
@@ -1307,9 +1309,6 @@ function buildServer(): http.Server {
         chars += text.length;
         logTail.unshift({ ...sessionLog[i], text });
       }
-      // Words still being said are on the teacher's screen: a drop now must not lose them.
-      const saying = teacherTranscriptBuf.trim().slice(0, MAX_TEXT_INPUT_CHARS);
-      if (saying) logTail.push({ role: 'teacher', name: 'Teacher', text: saying, time: Date.now() });
       // What the teacher typed or shared that no session has received yet. Notes about language, persona
       // and media are left out: the next connection sets those up itself.
       const held: string[] = [];
@@ -1324,6 +1323,7 @@ function buildServer(): http.Server {
         held,
         links: [...pendingLinks],
         v: 1,
+        said: saidLines,
         key,
         topic, persona, language, video,
         handles,
@@ -1340,10 +1340,6 @@ function buildServer(): http.Server {
       sendJson({ type: 'session_state', resumeToken: buildResumeToken() });
     }
 
-    // ponytail: at most one token a second, so the last second before a drop can still be lost
-    let sayingPush: NodeJS.Timeout | null = null;
-    const pushSayingSoon = () => { sayingPush ??= setTimeout(() => { sayingPush = null; if (!handoverStarted) pushSessionState(); }, 1_000); };
-
     /** Ask the client to reconnect with a resume token. Idempotent. */
     function beginHandover(reason: string, opts: { dropHandles?: boolean } = {}) {
       if (handoverStarted || tearingDown || socket.readyState !== WebSocket.OPEN) return;
@@ -1359,6 +1355,7 @@ function buildServer(): http.Server {
       if (speechEndSettleTimer) { clearTimeout(speechEndSettleTimer); speechEndSettleTimer = null; }
       const teacher = teacherTranscriptBuf.trim(), student = studentTranscriptBuf.trim();
       teacherTranscriptBuf = studentTranscriptBuf = '';
+      if (teacher) saidLines++;
       if (teacher) logTurn('teacher', 'Teacher', teacher);
       if (student) logTurn('student', 'Student', student);
     }
@@ -1635,6 +1632,7 @@ function buildServer(): http.Server {
       const asked = droppedRaw && detectLanguageSwitchRequest(droppedRaw);
       if (asked) switchLanguage(asked, 'request'); // puts the held words back
       const text = teacherTranscriptBuf.trim();
+      if (teacherTranscriptBuf) saidLines++;
       teacherTranscriptBuf = '';
       droppedRaw = '';
       if (!text) return;
@@ -1864,7 +1862,6 @@ function buildServer(): http.Server {
             if (!replaced) handleSessionMeta('solo', message);
             if (message.serverContent?.inputTranscription?.text) {
               ingestTeacherTranscript(message.serverContent.inputTranscription.text);
-              pushSayingSoon();
             }
             if (replaced) return;
             if (message.serverContent?.outputTranscription?.text) {
@@ -1981,6 +1978,10 @@ function buildServer(): http.Server {
           }
           const links = (Array.isArray(t.links) ? t.links : []).slice(0, 4).map(u => clip(u, MAX_TEXT_INPUT_CHARS)).join(' ');
           for (const u of sharedUrls(links, 4)) pendingLinks.add(u);
+          // A line the page saw and this token lacks: its speaker's words were still being said at the drop.
+          saidLines = Number(t.said) || 0;
+          const cut = parsed.unfinished, said = clip(cut?.text, MAX_TEXT_INPUT_CHARS).trim();
+          if (said && cut.line >= saidLines) { logTurn('teacher', 'Teacher', said); saidLines = Number(cut.line) + 1; }
           teacherHasSpoken = true; // mid-lesson: never gate transcription on resume
           console.log(`[Poken] Resume requested | handles=${resumeHandles.size} | log=${sessionLog.length} | elapsed=${Math.round((t.elapsedMs || 0) / 1000)}s`);
           sendDebug('info', `Resuming session (${resumeHandles.size} Gemini handle${resumeHandles.size === 1 ? '' : 's'})`);

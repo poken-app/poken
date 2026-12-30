@@ -133,7 +133,8 @@ because the token is whatever the page sends.
 Every Live session also sets `contextWindowCompression: { slidingWindow: {} }` — Gemini's own
 fix for the `code 1007` overflow that used to kill sessions around the 10-minute mark. Token
 estimates are logged per teacher turn (`[Poken][Tokens]`).
-Words of a sentence still being spoken go in the token's `logTail` too, pushed at most once a second.
+A spoken line still unlogged at a drop is not in the token: the page sends it with `resume` (`unfinished`),
+numbered by `teacher_transcript.line`; the server logs it unless the token's `said` is already past it.
 
 ## Design decisions (deliberate)
 

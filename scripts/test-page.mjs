@@ -671,18 +671,24 @@ const checks = {
     assert.equal(p.run('sessionDocs.length'), 0);
   },
   'words on screen survive a drop in the middle of the sentence, once': async () => {
-    const p = await lesson();
-    const times = () => p.run('JSON.stringify(resumeToken?.logTail || [])').split('MIDWORDS').length - 1;
-    p.run('beginTeacherTurn(); wsSend(new Int16Array(2048).buffer)');
-    await wait(200);
+   for (const logged of [false, true]) {
+    const p = await droppable();
+    p.run('beginTeacherTurn(); wsSend(new Int16Array(2048).buffer)'); await wait(200);
     p.gem.say({ inputTranscription: { text: 'MIDWORDS' } });
-    await until('the token', () => times());
-    assert.equal(times(), 1);
-    p.run('endTeacherTurn()');
-    p.gem.say({ outputTranscription: { text: 'ok' } }); p.gem.say({ turnComplete: true });
-    await until('the answer in the token', () => p.run('JSON.stringify(resumeToken.logTail)').includes('"ok"'));
-    assert.equal(times(), 1);
+    await until('on screen', () => got(p, 'teacher_transcript').length);
+    if (logged) {
+      const n = got(p, 'session_state').length;
+      p.run('endTeacherTurn()'); await wait(2_000);
+      p.gem.say({ outputTranscription: { text: 'ok' } }); p.gem.say({ turnComplete: true });
+      await until('the token', () => got(p, 'session_state').length > n && p.run('JSON.stringify(resumeToken.logTail)').includes('MIDWORDS'));
+    }
+    p.sockets[0].terminate();
+    await until('ready again', () => p.sockets[1]?.got.some(m => m.type === 'session_ready'));
+    const told = () => JSON.stringify(live.at(-1).got);
+    await until('the student told', () => told().includes('MIDWORDS'));
+    assert.equal(told().split('MIDWORDS').length - 1, 1, `logged ${logged}`);
     p.run('disconnect(true)');
+   }
   },
   'a handover waits for the sentence to end, and for its answer': async () => {
     const p = await lesson();
