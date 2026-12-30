@@ -111,12 +111,18 @@ const port = await startServer();
 const silent = (await import('node:net')).createServer(() => {});
 await new Promise(r => silent.listen(0, '127.0.0.1', r));
 /** A lesson whose reconnect waits are 10 ms (`wait` for the first), with no spread. */
-async function droppable({ first = 10, open = 15_000 } = {}) {
+async function droppable({ first = 10, open = 15_000, ready = 45_000, stable = 60_000 } = {}) {
+  let unstable = 0;   // stable timers whose time has not passed yet, cleared or not
   const p = await lesson(p => {
     p.run('Math.random = () => 0.5');
     const real = p.ctx.setTimeout;
-    p.ctx.setTimeout = (f, ms) => real(f, ms === 1000 ? first : [2000, 4000, 8000, 10_000].includes(ms) ? 10 : ms === 15_000 ? open : ms);
+    p.ctx.setTimeout = (f, ms) => {
+      const t = real(f, ms === 1000 ? first : [2000, 4000, 8000, 10_000].includes(ms) ? 10 : ms === 15_000 ? open : ms === 45_000 ? ready : ms === 60_000 ? stable : ms);
+      if (ms === 60_000 && stable !== ms) { unstable++; real(() => unstable--, stable); }
+      return t;
+    };
   });
+  p.stablePassed = () => !unstable;
   p.type('hi'); await until('token', () => p.run('!!resumeToken'));
   return p;
 }
@@ -2139,7 +2145,7 @@ const checks = {
   },
   'a reflection is asked for three times at most, and a network that stays down uses up none': async () => {
     for (const [word, drops] of [['LOSTTHRICE', 3], ['LOSTTWICE', 2]]) {
-      const p = await droppable();
+      const p = await droppable({ stable: 1500 });
       let skew = 0; p.ctx.skew = () => skew;
       p.run('{ const real = Date.now; Date.now = () => real() + skew(); }');
       p.type(word); await until('token', () => p.run(`JSON.stringify(resumeToken.logTail).includes('${word}')`));
@@ -2152,6 +2158,7 @@ const checks = {
           skew += 120_000;
           p.net.state = 'down'; const n = p.sockets.length; p.sockets.at(-1).terminate();
           if (ask === 3) break;
+          await until('the stable time to pass', p.stablePassed);   // however far apart the asks are
           await until('tries with no network', () => p.sockets.length > n + 5);
           if (ask === drops) delete cfg.holdReflection;   // this one gets written
           p.net.state = 'up';
@@ -2336,6 +2343,18 @@ const checks = {
     await until('resumed', () => p.run('sessionReady'));
     assert.doesNotMatch(JSON.stringify(p.sockets.at(-1).sent), /FORTHESECONDLESSON/);
     assert.equal(p.el('transcriptBody').innerHTML, '');
+    p.run('disconnect(true)');
+  },
+  // Last: the connections to Gemini it holds back arrive late.
+  'a reconnect that opens but is never ready is ended and tried again': async () => {
+    const p = await droppable({ ready: 300 });
+    cfg.openDelay = 4000;   // the server accepts the page, and waits for Gemini
+    try {
+      p.sockets[0].terminate();
+      await until('a try that opened', () => p.sockets[1]?.readyState === 1);
+      await until('another try', () => p.sockets.length > 2, 2_000);
+    } finally { cfg.openDelay = 100; }
+    await until('the lesson back', () => !p.run('handoverInProgress'), 3_000);
     p.run('disconnect(true)');
   },
 };
