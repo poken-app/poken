@@ -641,7 +641,9 @@ const checks: [string, () => Promise<void>][] = [
   ['a reconnect tells the student each line once', async () => {
     let { c } = await lesson();
     c.send({ type: 'text_input', text: 'ONLYFACT about water' });
-    await until('the token', () => c.of('session_state').length);
+    // A token also comes as a lesson becomes ready: wait for one that holds the line.
+    const held = () => JSON.stringify(c.of('session_state').at(-1)?.resumeToken.logTail ?? []).includes('ONLYFACT');
+    await until('the token', held);
     for (let i = 0; i < 2; i++) {
       const token = c.of('session_state').at(-1).resumeToken, n = live.length;
       c.ws.terminate();
@@ -651,7 +653,7 @@ const checks: [string, () => Promise<void>][] = [
       await until('the resume note', () => live[n]?.got.length >= 2);
       assert.equal(live[n].got.map(m => m.realtimeInput?.text ?? '').find(t => t.startsWith('[RESUME]'))!.split('ONLYFACT').length - 1, 1);
       c.send({ type: 'set_persona', persona: 'skeptic' }); // pushes a fresh token
-      await until('the next token', () => c.of('session_state').length);
+      await until('the next token', held);
     }
     c.ws.terminate();
   }],
@@ -950,8 +952,8 @@ const checks: [string, () => Promise<void>][] = [
     const { c, gem } = await lesson({}, c => { c.send(token('first', 'handle-1')); c.send(token('second', 'handle-2')); });
     assert.equal(gem.got[0].setup.sessionResumption.handle, 'handle-1');
     c.send({ type: 'text_input', text: 'hi' });
-    await until('session_state', () => c.of('session_state').length);
-    const log = c.of('session_state')[0].resumeToken.logTail;
+    await until('session_state', () => c.of('session_state').at(-1)?.resumeToken.logTail.length === 2);
+    const log = c.of('session_state').at(-1).resumeToken.logTail;
     assert.equal(log.length, 2);
     assert.match(log[0].text, /^first/);
     c.ws.close();

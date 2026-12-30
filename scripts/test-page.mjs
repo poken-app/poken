@@ -108,6 +108,8 @@ function page(port) {
 
 // ── Checks ───────────────────────────────────────────────────────────────────
 const port = await startServer();
+// A token comes as soon as a lesson is ready; this is one that holds what was said since.
+const TAKEN = 'resumeToken?.logTail?.length > 0';
 const silent = (await import('node:net')).createServer(() => {});
 await new Promise(r => silent.listen(0, '127.0.0.1', r));
 /** A lesson whose reconnect waits are 10 ms (`wait` for the first), with no spread. */
@@ -123,7 +125,7 @@ async function droppable({ first = 10, open = 15_000, ready = 45_000, stable = 6
     };
   });
   p.stablePassed = () => !unstable;
-  p.type('hi'); await until('token', () => p.run('!!resumeToken'));
+  p.type('hi'); await until('token', () => p.run(TAKEN));
   return p;
 }
 /** A page with a lesson running. `before` runs ahead of connect(). */
@@ -145,7 +147,7 @@ const streamOf = (video, audio) => ({ getTracks: () => [...video, ...audio], get
 const checks = {
   'what is said while reconnecting reaches the student, in order': async () => {
     const p = await lesson();
-    p.type('first'); await until('token', () => p.run('!!resumeToken'));
+    p.type('first'); await until('token', () => p.run(TAKEN));
     cfg.openDelay = 600;
     p.run('beginClientHandover(null, "test")');
     p.type('while connecting');
@@ -201,7 +203,7 @@ const checks = {
   'after a reload and Resume, open questions still belong to the Learn topic': async () => {
     const p = await lesson(); let saved;
     p.run("window.pokenLearnTopicId = () => 't9'");
-    p.type('hi'); await until('token', () => p.run('!!resumeToken'));
+    p.type('hi'); await until('token', () => p.run(TAKEN));
     p.run('outageSince = 1; beginClientHandover(null, "test")');
     await until('new socket', () => p.sockets[1]?.readyState === 1); p.sockets[1].terminate();
     await until('giving up', () => p.run('ws === null'));
@@ -298,7 +300,7 @@ const checks = {
   },
   'End or Back pressed after a failed reconnect keeps the Resume': async () => {
     const p = await lesson();
-    p.type('hi'); await until('token', () => p.run('!!resumeToken'));
+    p.type('hi'); await until('token', () => p.run(TAKEN));
     p.run('outageSince = 1; beginClientHandover(null, "test")');
     await until('new socket', () => p.sockets[1]?.readyState === 1); p.sockets[1].terminate();
     await until('giving up', () => p.run('ws === null'));
@@ -312,7 +314,7 @@ const checks = {
   },
   'an error the lesson got over is not shown for a later ending': async () => {
     const p = await lesson();
-    p.type('hi'); await until('token', () => p.run('!!resumeToken'));
+    p.type('hi'); await until('token', () => p.run(TAKEN));
     p.run('lastError = "Live session ended (code 1007)"; beginClientHandover(null, "test")');
     await until('back', () => p.run('!handoverInProgress'));
     assert.equal(p.run('lastError'), null);
@@ -366,7 +368,7 @@ const checks = {
   },
   'a wait that never ends can be left, and the lesson resumed': async () => {
     const p = await lesson();
-    p.type('hi'); await until('token', () => p.run('!!resumeToken'));
+    p.type('hi'); await until('token', () => p.run(TAKEN));
     p.run('ws.onmessage = null'); await p.el('stopBtn').click();
     await p.el('reflectionGiveUpBtn').click();
     assert.equal(spinner(p), false);
@@ -388,7 +390,7 @@ const checks = {
   'a line typed while the connection was down outlives a wait that was given up': async () => {
     for (const id of ['setupGiveUpBtn', 'reflectionGiveUpBtn']) {
       const p = await lesson();
-      p.type('hi'); await until('token', () => p.run('!!resumeToken'));
+      p.type('hi'); await until('token', () => p.run(TAKEN));
       p.run('handoverInProgress = true'); p.type('zebra');
       await p.el(id).click();
       assert.equal(p.run('ws'), null);
@@ -533,7 +535,7 @@ const checks = {
   'End while reconnecting still brings the reflection': async () => {
     for (const early of [true, false]) {
       const p = await lesson();
-      p.type('taught this'); await until('token', () => p.run('!!resumeToken'));
+      p.type('taught this'); await until('token', () => p.run(TAKEN));
       cfg.openDelay = 500;
       p.run('beginClientHandover(null, "test")');
       if (!early) await until('new socket', () => p.sockets[1]?.readyState === 1);
@@ -546,7 +548,7 @@ const checks = {
   },
   'End in mid-sentence during a reconnect keeps that sentence': async () => {
     const p = await lesson();
-    p.type('midsentence lesson'); await until('token', () => p.run('!!resumeToken'));
+    p.type('midsentence lesson'); await until('token', () => p.run(TAKEN));
     p.run('beginTeacherTurn(); wsSend(new Int16Array(2048).buffer); beginClientHandover(null, "test"); wsSend(new Int16Array(2048).buffer)');
     const n = live.length;
     await p.el('stopBtn').click();
@@ -558,7 +560,7 @@ const checks = {
   },
   'a full reconnect queue drops old audio, never a message': async () => {
     const p = await lesson();
-    p.type('queue lesson'); await until('token', () => p.run('!!resumeToken'));
+    p.type('queue lesson'); await until('token', () => p.run(TAKEN));
     p.run('beginClientHandover(null, "test")');
     p.type('keepthis');
     p.run('for (let i = 0; i < 1700; i++) wsSend(new Int16Array(512).buffer)'); // 54 s of speech in 32 ms pieces
@@ -570,7 +572,7 @@ const checks = {
   },
   'a drop, or a handover, while the reflection is written': async () => {
     const p = await lesson();
-    p.type('dropped later'); await until('token', () => p.run('!!resumeToken'));
+    p.type('dropped later'); await until('token', () => p.run(TAKEN));
     await p.el('stopBtn').click(); p.sockets[0].terminate();
     await until('reflection', () => got(p, 'reflection').length); await wait(20);
     assert.ok(!spinner(p));
@@ -582,7 +584,7 @@ const checks = {
   },
   'a page names the connection it lost, but not one that still plays': async () => {
     const p = await lesson();
-    p.type('hi'); await until('token', () => p.run('!!resumeToken'));
+    p.type('hi'); await until('token', () => p.run(TAKEN));
     const first = p.run('resumeToken.key'); assert.ok(first);
     p.run('beginClientHandover(null, "test")');
     await until('the handover', () => !p.run('handoverInProgress'));
@@ -605,7 +607,7 @@ const checks = {
   },
   'when the server stays away, the page says so and offers to resume': async () => {
     const p = await lesson();
-    p.type('kept'); await until('token', () => p.run('!!resumeToken'));
+    p.type('kept'); await until('token', () => p.run(TAKEN));
     p.run('outageSince = 1'); // the network has been down too long already
     await p.el('stopBtn').click();
     p.sockets[0].terminate();
@@ -617,7 +619,7 @@ const checks = {
   },
   'failed attempts from an outage that is over do not count against the next one': async () => {
     const p = await lesson();
-    p.type('hi'); await until('token', () => p.run('!!resumeToken'));
+    p.type('hi'); await until('token', () => p.run(TAKEN));
     p.run('resumeFailures = 5; refusals = RESUME_MAX_FAILURES - 1; outageSince = 1; beginClientHandover(null, "test")');
     await until('reconnected', () => !p.run('handoverInProgress'));
     assert.deepEqual([p.run('resumeFailures'), p.run('refusals'), p.run('outageSince')], [0, 0, 0]);
@@ -625,7 +627,7 @@ const checks = {
   },
   'giving up on a reconnect keeps what was typed, and the transcript, for "Resume last session"': async () => {
     const p = await lesson();
-    p.type('hi'); await until('token', () => p.run('!!resumeToken'));
+    p.type('hi'); await until('token', () => p.run(TAKEN));
     cfg.openDelay = 800;
     p.run('outageSince = 1; beginClientHandover(null, "test")');
     p.type('TYPEDANSWER');
@@ -643,7 +645,7 @@ const checks = {
   '"Resume last session" keeps the open question, and leaves the Learn notes out of the notes box': async () => {
     const p = await lesson();
     p.run("sessionMaterials = 'LEARNNOTES'; window.pokenSeedQuestion = { id: 'q1', question: 'WHYWALLS' }");
-    p.type('hi'); await until('token', () => p.run('!!resumeToken'));
+    p.type('hi'); await until('token', () => p.run(TAKEN));
     p.run('outageSince = 1; beginClientHandover(null, "test")');
     await until('new socket', () => p.sockets[1]?.readyState === 1); p.sockets[1].terminate();
     await until('giving up', () => p.run('ws === null'));
@@ -894,7 +896,7 @@ const checks = {
   'a line typed as the server hands over, or lost in a drop, goes again; link notices do not wait': async () => {
     for (const how of ['handover', 'drop']) {
       const p = await lesson();
-      p.type('hi'); await until('token', () => p.run('!!resumeToken'));
+      p.type('hi'); await until('token', () => p.run(TAKEN));
       const type = text => { p.el('chatInput').value = text; p.run('sendChatMessage()'); };
       const n = live.length, sock = p.sockets[0];
       if (how === 'drop') {
@@ -921,7 +923,7 @@ const checks = {
   'speech that went unanswered when the connection dropped is said': async () => {
     for (const [answered, spoke, unheard] of [[true, 5000, true], [true, 0, false], [false, 0, true]]) {   // the last: typed, taken, not answered
       const p = await lesson();
-      p.type('hi'); await until('token', () => p.run('!!resumeToken'));
+      p.type('hi'); await until('token', () => p.run(TAKEN));
       if (answered) { p.gem.say({ outputTranscription: { text: 'oh' } }); p.gem.say({ turnComplete: true }); await until('the answer', () => !p.run('typedUnanswered') && got(p, 'transcript').length); }
       p.run(`hideSessionToast(); lastWordsHeardAt = Date.now(); lastSpeechFrameTime = lastWordsHeardAt + ${spoke}`);
       p.sockets[0].terminate();
@@ -937,7 +939,7 @@ const checks = {
   },
   'noise long before a drop is not called lost speech': async () => {
     const p = await lesson();
-    p.type('hi'); await until('token', () => p.run('!!resumeToken'));
+    p.type('hi'); await until('token', () => p.run(TAKEN));
     p.run('hideSessionToast(); typedUnanswered = lastWordsHeardAt = Date.now() - 600_000; lastSpeechFrameTime = Date.now() - 590_000');
     p.sockets[0].terminate();
     await until('the lesson back', () => p.sockets[1]?.got.some(m => m.type === 'session_ready'));
@@ -957,7 +959,7 @@ const checks = {
   },
   'a file the student had not read when the connection dropped is reported': async () => {
     const p = await lesson();
-    p.type('hi'); await until('token', () => p.run('!!resumeToken'));
+    p.type('hi'); await until('token', () => p.run(TAKEN));
     p.run('sessionDocs.push({ name: "read.txt", url: "blob:1" }, { name: "slides.txt", url: "blob:2", reading: true }); materialAnalysesInFlight = 1');
     p.sockets[0].terminate();
     await until('the message', () => /slides\.txt/.test(p.el('sessionToast').textContent));
@@ -975,7 +977,7 @@ const checks = {
       p.el('useCamera').checked = true;
       p.ctx.navigator.mediaDevices.getUserMedia = () => new Promise(r => grants.push(() => { cams.push(track()); mics.push(track()); r(streamOf([cams.at(-1)], [mics.at(-1)])); }));
     });
-    p.type('hi'); await until('token', () => p.run('!!resumeToken'));
+    p.type('hi'); await until('token', () => p.run(TAKEN));
     p.sockets[0].terminate();
     await until('ready again', () => p.sockets[1]?.got.some(m => m.type === 'session_ready')); await wait(50);
     assert.equal(grants.length, 1);
@@ -1122,7 +1124,7 @@ const checks = {
   },
   'the lesson clock stops at End': async () => {
     const p = await lesson();
-    p.type('timed'); await until('token', () => p.run('!!resumeToken'));
+    p.type('timed'); await until('token', () => p.run(TAKEN));
     await p.el('stopBtn').click();
     assert.equal(p.run('timerInterval'), null);
     p.run('disconnect(true)');
@@ -1713,7 +1715,7 @@ const checks = {
   },
   'repeated network drops never end a lesson': async () => {
     const p = await lesson();
-    p.type('flaky wifi'); await until('token', () => p.run('!!resumeToken'));
+    p.type('flaky wifi'); await until('token', () => p.run(TAKEN));
     for (let i = 1; i <= 4; i++) {
       p.sockets.at(-1).terminate();
       await until(`reconnect ${i}`, () => p.sockets.length === i + 1 && p.sockets[i].got.some(m => m.type === 'session_ready'));
@@ -1723,7 +1725,7 @@ const checks = {
   },
   'a Gemini that closes a session and then refuses the reopen, over and over, is given up on': async () => {
     const p = await lesson();
-    p.type('outage lesson'); await until('token', () => p.run('!!resumeToken'));
+    p.type('outage lesson'); await until('token', () => p.run(TAKEN));
     const from = live.length;
     let done = false, refuse = false;
     cfg.refuse = () => { const r = refuse; refuse = false; return r; };
@@ -1750,7 +1752,7 @@ const checks = {
   },
   'a Gemini that accepts and then closes every session is given up on': async () => {
     const p = await lesson();
-    p.type('quota lesson'); await until('token', () => p.run('!!resumeToken'));
+    p.type('quota lesson'); await until('token', () => p.run(TAKEN));
     const from = live.length;
     let done = false;
     // Close each session as soon as it has been set up.
@@ -2027,7 +2029,7 @@ const checks = {
         const later = p.ctx.setTimeout; p.ctx.setTimeout = (f, ms) => later(f, ms === 25_000 ? 400 : ms);
       });
     } finally { globalThis.setInterval = real; }
-    p.type('hi'); await until('token', () => p.run('!!resumeToken'));
+    p.type('hi'); await until('token', () => p.run(TAKEN));
     await wait(600);   // longer than the silence allowed: the pings keep it
     assert.equal(p.sockets.length, 1);
     p.sockets[0].onmessage = null;   // nothing more arrives, and no close event
@@ -2062,7 +2064,7 @@ const checks = {
       p.fire('DOMContentLoaded');
       auth({ id: 'a' });
       await p.run('connect()'); await until('lesson', () => p.run('sessionReady'));
-      p.run(`wsSend(JSON.stringify({ type: 'text_input', text: 'hi' }))`); await until('token', () => p.run('!!resumeToken'));
+      p.run(`wsSend(JSON.stringify({ type: 'text_input', text: 'hi' }))`); await until('token', () => p.run(TAKEN));
       p.net.state = 'down';
       if (whileRetrying) { p.sockets[0].terminate(); await until('retrying', () => p.run('handoverInProgress')); auth(null); }
       else { auth(null); p.sockets[0].terminate(); await until('ended', () => p.run('ws === null')); }
@@ -2096,7 +2098,7 @@ const checks = {
     p.ctx.pokenAuth = { onAuthChange: f => { auth = f; } };
     p.fire('DOMContentLoaded'); auth({ id: 'a' });
     await p.run('connect()'); await until('lesson', () => p.run('sessionReady'));
-    p.run(`wsSend(JSON.stringify({ type: 'text_input', text: 'hi' }))`); await until('token', () => p.run('!!resumeToken'));
+    p.run(`wsSend(JSON.stringify({ type: 'text_input', text: 'hi' }))`); await until('token', () => p.run(TAKEN));
     auth(null);
     p.run('beginClientHandover(null, "test")');
     await wait(100);
@@ -2139,7 +2141,7 @@ const checks = {
     const p = await lesson(p => {   // the server's own pings stay 10 s apart here
       const later = p.ctx.setTimeout; p.ctx.setTimeout = (f, ms) => later(f, ms === 25_000 ? 400 : ms);
     });
-    p.type('hi'); await until('token', () => p.run('!!resumeToken'));
+    p.type('hi'); await until('token', () => p.run(TAKEN));
     for (const n of [1, 2]) {
       p.sockets.at(-1).onmessage = null;
       await until(`reconnect ${n}`, () => p.sockets.length === n + 1 && !p.run('handoverInProgress'), 4_000);
@@ -2192,7 +2194,7 @@ const checks = {
         const p = await lesson(() => { globalThis.setInterval = (f, ms) => { const t = set(f, ms); if (ms === 10_000) beats.add(t); return t; }; });
         globalThis.setInterval = set;
         assert.equal(beats.size, 1);
-        p.type('hi'); await until('token', () => p.run('!!resumeToken'));
+        p.type('hi'); await until('token', () => p.run(TAKEN));
         if (how === 'leave') p.run('disconnect(true)'); else await p.el('stopBtn').click();
         await until(`the timer to be cleared after ${how}`, () => !beats.size, 3_000);
       }
@@ -2238,7 +2240,7 @@ const checks = {
       const later = p.ctx.setTimeout; p.ctx.setTimeout = (f, ms) => later(f, ms === 4000 ? 100 : ms);
       p.fire('DOMContentLoaded'); auth({ id: 'a' });
       await p.run('connect()'); await until('lesson', () => p.run('sessionReady'));
-      p.run(`wsSend(JSON.stringify({ type: 'text_input', text: 'hi' }))`); await until('token', () => p.run('!!resumeToken'));
+      p.run(`wsSend(JSON.stringify({ type: 'text_input', text: 'hi' }))`); await until('token', () => p.run(TAKEN));
       p.net.state = 'down'; p.sockets[0].terminate();
       await until('retrying', () => p.run('handoverInProgress'));
       auth(null);
