@@ -812,6 +812,49 @@ const checks: [string, () => Promise<void>][] = [
     assert.equal(of('transcript'), 'ठीक और pH');
     c.ws.close();
   }],
+  ['a held-back word stays on its side of a reply and of a typed line, and is not lost to a reflection or a reopened session', async () => {
+    const hindi = { query: 'topic=x&language=Hindi' };
+    const say = (gem: any, serverContent: object) => gem.socket.send(JSON.stringify({ serverContent }));
+    const hear = (gem: any, text: string) => say(gem, { inputTranscription: { text } });
+    const reply = (gem: any, text: string) => say(gem, { outputTranscription: { text } });
+    const start = (c: any) => { c.send({ type: 'speech_start' }); c.ws.send(Buffer.alloc(320)); }; // words are shown only once there is audio
+    const lines = (c: any) => c.got.filter((m: any) => /transcript$/.test(m.type)).map((m: any) => `${m.type[0]}:${m.text.trim()}`).join('|');
+    for (const next of [(c: any, gem: any) => reply(gem, 'अच्छा '), (c: any) => c.send({ type: 'text_input', text: 'आगे' })]) {
+      const { c, gem } = await lesson(hindi);
+      start(c);
+      hear(gem, 'यह है DNA');
+      await until('the first words', () => lines(c));
+      c.send({ type: 'speech_end' });
+      await wait(100);
+      next(c, gem);
+      await until('the term', () => lines(c).includes('DNA'), 500);
+      assert.ok(lines(c).startsWith('t:यह है|t:DNA'), lines(c));
+      c.ws.close();
+    }
+    const { c, gem } = await lesson(hindi);
+    start(c);
+    hear(gem, 'यह है DNA'); reply(gem, 'ठीक pH');
+    await until('both begun', () => c.of('transcript').length && c.of('teacher_transcript').length);
+    c.send({ type: 'request_reflection' });
+    await until('both ended', () => lines(c).includes('DNA') && lines(c).includes('pH'));
+    c.ws.close();
+    const { c: d, gem: g } = await lesson(hindi);
+    reply(g, 'ठीक pH');
+    await until('the reply', () => d.of('transcript').length);
+    const sessions = live.length;
+    g.socket.close();
+    await until('its last word', () => lines(d).includes('pH'));
+    await until('the new session', () => live.length > sessions); // or the next lesson takes it for its own
+    d.ws.close();
+    // In English: numbers held behind a foreign word, with no space of their own.
+    const { c: e, gem: h } = await lesson();
+    start(e);
+    for (const text of ['The number is', '水100']) hear(h, text);
+    await until('the first words', () => lines(e));
+    e.send({ type: 'request_reflection' });
+    await until('the number', () => e.of('teacher_transcript').map((m: any) => m.text).join('') === 'The number is 100');
+    e.ws.close();
+  }],
   ['oversized audio is ignored; normal messages pass', async () => {
     const { c, gem } = await lesson();
     c.ws.send(Buffer.alloc(0.9 * MB));

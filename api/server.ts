@@ -1477,7 +1477,6 @@ function buildServer(): http.Server {
       rejoining = true;
       console.log(`[Poken] Reopening Gemini session in place (${reason}) | handle=${resumeHandles.has('solo')} | est tokens=${estimatedTokens()}`);
       sendDebug('warn', `Reopening Gemini session: ${reason}`);
-      flushTeacherCut();
       flushStudentCut();
       const cut = studentTranscriptBuf.trim(); // a reply cut off here will never get its turn_complete
       if (cut) {
@@ -1592,7 +1591,7 @@ function buildServer(): http.Server {
       takeTeacherWords(ready);
       // Words held back by a new session are transcribed after speech_end has already settled: settle again.
       // Every word restarts the wait, or a slow transcript is logged in two pieces, with a word cut in half.
-      if (rawChunk.trim() && !teacherSpeaking && !reflectionRequested) {
+      if (!teacherSpeaking && !reflectionRequested) {
         if (speechEndSettleTimer) speechEndSettleTimer.refresh();
         else speechEndSettleTimer = setTimeout(() => { speechEndSettleTimer = null; onTeacherSpeechEnd(); }, SPEECH_END_SETTLE_MS);
       }
@@ -1770,6 +1769,7 @@ function buildServer(): http.Server {
     }
 
     function onTextInput(userText: string) {
+      if (!teacherSpeaking) flushTeacherCut(); // the spoken line ends before the typed one
       // With a reply under way, or one owed and not yet begun, the next turnComplete may be for that one.
       if (replyOpen || replyOwed) interrupted = true;
       replyOwed = true;
@@ -1934,6 +1934,8 @@ function buildServer(): http.Server {
             }
             if (replaced) return;
             if (message.serverContent?.outputTranscription?.text) {
+              // The reply has begun: the teacher's line is over, and its last word must not come after the reply.
+              if (!replyOpen && !teacherSpeaking) flushTeacherCut();
               const [ready, cut] = splitCutWord(studentCut + message.serverContent.outputTranscription.text, language);
               studentCut = cut;
               showStudentWords(ready);
