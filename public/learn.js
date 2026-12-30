@@ -465,8 +465,7 @@
     setTimeout(() => { if (!materialText && !fileInput.disabled) setUpload("empty", "Upload"); }, ms);
   }
 
-  async function onFilePicked() {
-    const file = fileInput.files?.[0];
+  async function onFilePicked(_event, file = fileInput.files?.[0]) {
     if (!file) return;
     // Fails fast here; the server check is the one that actually enforces it.
     if (file.size > MAX_UPLOAD_MB * 1024 * 1024) {
@@ -506,6 +505,7 @@
   }
 
   fileInput?.addEventListener("change", onFilePicked);
+  window.pokenLearnTake = (file) => { if (file && !fileInput.disabled) onFilePicked(null, file); }; // disabled: one is being read
   // Once a file is attached the control becomes its own remove button.
   uploadEl?.addEventListener("click", (e) => {
     if (!materialText) return;              // no file yet: let the label open the picker

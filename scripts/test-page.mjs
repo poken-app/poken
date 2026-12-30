@@ -1258,6 +1258,26 @@ const checks = {
     assert.match(p.run('shown'), /^text\/plain/, 'a browser would download a CSV instead of showing it');
     p.run('disconnect(true)');
   },
+  'a file dropped or pasted outside the drop zone is taken or refused, never opened': async () => {
+    const p = await lesson();
+    p.run(`var heard = {}; window.addEventListener = (type, f) => { heard[type] = f; }`);
+    const src = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+    p.run('{' + src.slice(src.indexOf('// A file dropped or pasted anywhere else'), src.indexOf('// A file dropped or pasted: end')) + '}'); // in a block: the page already has these names
+    p.run(`var got = []; sendSessionMaterialFile = f => got.push('lesson ' + f.name); processFiles = fs => got.push('setup ' + fs[0].name);
+      window.pokenLearnTake = f => got.push('learn ' + f.name); var stopped = 0;
+      var send = (type, types, files, words = '') => { const data = { types, files, getData: () => words };
+        heard[type]({ preventDefault() { stopped++; }, dataTransfer: data, clipboardData: data }); };
+      var file = [{ name: 'a.png' }];
+      var show = (session, setup, learn) => { sessionScreen.style.display = session; setupScreen.style.display = setup; document.getElementById('learn-screen').style.display = learn; };`);
+    for (const screen of [`'flex','none','none'`, `'none','block','none'`, `'none','none','block'`]) p.run(`show(${screen}); send('drop', ['Files'], file); send('paste', ['Files'], file)`);
+    assert.deepEqual([...p.run('got')], ['lesson a.png', 'lesson a.png', 'setup a.png', 'setup a.png', 'learn a.png', 'learn a.png']);
+    p.run(`show('none','none','none'); got = []; stopped = 0; send('dragover', ['Files'], []); send('drop', ['Files'], file)`);
+    assert.equal(p.run('stopped'), 2, 'the browser may still open the file');
+    p.run(`stopped = 0; send('dragover', ['text/plain'], []); send('drop', ['text/uri-list'], []); send('paste', ['Files'], file, 'words')`);
+    p.run(`heard.dragstart(); send('drop', ['Files'], file); heard.dragend()`);
+    assert.deepEqual([p.run('stopped'), p.run('got.length')], [0, 0], 'text, links and the page\'s own drags are left alone');
+    p.run('disconnect(true)');
+  },
   'a font or formula host that never answers cannot leave the page blank': () => {
     const html = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
     const outside = (html.match(/<link[^>]*>/g) || []).filter(l => /rel="stylesheet"/.test(l) && /href="https:/.test(l));
