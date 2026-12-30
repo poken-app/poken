@@ -1971,6 +1971,10 @@ function buildServer(): http.Server {
           for (const e of (Array.isArray(t.logTail) ? t.logTail : []).slice(-RESUME_TAIL_ENTRIES)) {
             if (e && typeof e.text === 'string') logTurn(e.role === 'teacher' ? 'teacher' : 'student', clip(e.name, 100), clip(e.text, MAX_TEXT_INPUT_CHARS), Number(e.time) || Date.now());
           }
+          // A line the page saw and this token lacks: its speaker's words were still being said at the drop.
+          saidLines = Number(t.said) || 0;
+          const cut = parsed.unfinished, said = clip(cut?.text, MAX_TEXT_INPUT_CHARS).trim();
+          if (said && cut.line >= saidLines) { logTurn('teacher', 'Teacher', said); saidLines = Number(cut.line) + 1; }
           // The token is whatever the page sends, so the limits apply again on the way in. A file note cut here
           // loses nothing: the file's text is in materialsContext.
           for (let i = 0, chars = 0, list = (Array.isArray(t.held) ? t.held : []).slice(-50); i < list.length; i++) {
@@ -1979,10 +1983,6 @@ function buildServer(): http.Server {
           }
           const links = (Array.isArray(t.links) ? t.links : []).slice(0, 4).map(u => clip(u, MAX_TEXT_INPUT_CHARS)).join(' ');
           for (const u of sharedUrls(links, 4)) pendingLinks.add(u);
-          // A line the page saw and this token lacks: its speaker's words were still being said at the drop.
-          saidLines = Number(t.said) || 0;
-          const cut = parsed.unfinished, said = clip(cut?.text, MAX_TEXT_INPUT_CHARS).trim();
-          if (said && cut.line >= saidLines) { logTurn('teacher', 'Teacher', said); saidLines = Number(cut.line) + 1; }
           teacherHasSpoken = true; // mid-lesson: never gate transcription on resume
           console.log(`[Poken] Resume requested | handles=${resumeHandles.size} | log=${sessionLog.length} | elapsed=${Math.round((t.elapsedMs || 0) / 1000)}s`);
           sendDebug('info', `Resuming session (${resumeHandles.size} Gemini handle${resumeHandles.size === 1 ? '' : 's'})`);
