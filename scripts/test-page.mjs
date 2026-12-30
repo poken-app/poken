@@ -1970,6 +1970,8 @@ const checks = {
   'a line whose typed_ok was lost reaches the student once, and the same words typed again are new': async () => {
     const p = await droppable();
     const heard = () => live.flatMap(e => e.got).filter(m => JSON.stringify(m).includes('"text":"ONCEONLY"')).length;
+    await until('the greeting asked for', () => JSON.stringify(p.gem.got).includes('realtimeInput'));   // until then a line is held, another case
+    p.run('typedUnanswered = 0'); p.el('sessionToast').textContent = '';   // no notice owed for anything earlier
     const before = heard(), send = () => { p.el('chatInput').value = 'ONCEONLY'; p.run('sendChatMessage()'); };
     const sock = p.sockets[0], deliver = sock.onmessage;
     sock.onmessage = e => (JSON.parse(e.data).type === 'typed_ok' ? sock.terminate() : deliver(e));
@@ -1978,7 +1980,18 @@ const checks = {
     await until('the repeat answered', () => !p.run('unheard.length'));
     p.type('NEXTLINE'); await until('the next line', () => JSON.stringify(live.at(-1).got).includes('NEXTLINE'));   // in order, so a repeat would be there too
     assert.equal(heard() - before, 1);
+    assert.match(p.el('sessionToast').textContent, /missed what you just said/);   // its reply went with the old connection
     send(); await until('typed again', () => heard() - before === 2);
+    p.run('disconnect(true)');
+  },
+  'a line asking for another language, cut off at the switch, still reaches the student': async () => {
+    const p = await droppable(), line = 'SWITCHLINE. Please speak Spanish';
+    await until('the greeting asked for', () => JSON.stringify(p.gem.got).includes('realtimeInput'));
+    const sock = p.sockets[0], deliver = sock.onmessage;
+    sock.onmessage = e => { deliver(e); if (JSON.parse(e.data).type === 'session_state') { sock.onmessage = null; sock.terminate(); } };
+    p.el('chatInput').value = line; p.run('sendChatMessage()');
+    await until('the lesson back', () => p.sockets.length === 2 && !p.run('handoverInProgress'));
+    await until('the line', () => live.at(-1).got.some(m => JSON.stringify(m).includes(`"text":"${line}"`)));
     p.run('disconnect(true)');
   },
   'a typed line the server did not take is marked in the transcript': async () => {

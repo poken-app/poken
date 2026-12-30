@@ -1697,7 +1697,7 @@ function buildServer(): http.Server {
       if (urls.length) pushSessionState(); // the page's token must not have them fetched again
     }
 
-    function onTextInput(userText: string) {
+    function onTextInput(userText: string, line = '') {
       // With a reply under way, or one owed and not yet begun, the next turnComplete may be for that one.
       if (replyOpen || replyOwed) interrupted = true;
       replyOwed = true;
@@ -1706,6 +1706,10 @@ function buildServer(): http.Server {
       if (requested) switchLanguage(requested, 'request');
       sendText(userText);
       logTurn('teacher', 'Teacher', userText);
+      // Counted as taken only from here, where it has gone to the student or is held in the token to be sent: a
+      // token that goes out before this must let the page send it again. Too much held text for the token: not counted.
+      if (line && ((session && primed) || (heldTexts.includes(userText) && heldTexts.join('').length <= RESUME_HELD_CHARS))
+          && takenLines.push(line) > TYPED_PER_MIN) takenLines.shift();
       lastExchangeAt = Date.now();
       if (++teacherTurns % 10 === 0) refreshDigestSummary().catch(() => {}); // a typed lesson needs its summary too
       const all = sharedUrls(userText, Infinity), urls = all.slice(0, 2);
@@ -2035,11 +2039,11 @@ function buildServer(): http.Server {
           if (typeof msg.text !== 'string' || !msg.text.trim()) return;
           // A drop between the new token and typed_ok has the page send a line that the token already holds.
           const line = clip(msg.id, 40);   // empty from a page that does not number its lines
-          if (line && takenLines.includes(line)) { /* answered below */ }
-          else if (allow(`typed:${id}`, TYPED_PER_MIN)) {
-            if (line && takenLines.push(line) > TYPED_PER_MIN) takenLines.shift();   // before the token goes out
-            onTextInput(clip(msg.text.trim(), MAX_TEXT_INPUT_CHARS));
-          } else sendJson({ type: 'notice', message: 'That message was not sent. Wait a minute, then try again.', refused: clip(msg.text.trim(), MAX_TEXT_INPUT_CHARS) });
+          if (line && takenLines.includes(line)) {
+            // The reply to it may have gone with the old connection. One still held will be answered.
+            if (!heldTexts.includes(clip(msg.text.trim(), MAX_TEXT_INPUT_CHARS))) sendJson({ type: 'notice', message: 'The connection dropped. Your student may have missed what you just said.' });
+          } else if (allow(`typed:${id}`, TYPED_PER_MIN)) onTextInput(clip(msg.text.trim(), MAX_TEXT_INPUT_CHARS), line);
+          else sendJson({ type: 'notice', message: 'That message was not sent. Wait a minute, then try again.', refused: clip(msg.text.trim(), MAX_TEXT_INPUT_CHARS) });
           // After a handover has begun the next connection does not know this line, so the page sends it again.
           if (!handoverStarted) sendJson({ type: 'typed_ok' });
           return;
