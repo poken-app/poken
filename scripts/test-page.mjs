@@ -2214,6 +2214,16 @@ const checks = {
     } finally { cfg.refuse = undefined; }
     p.run('clearTimeout(setupTimer)');
   },
+  'a line typed while preparing survives a drop right as the lesson becomes ready': async () => {
+    const p = page(port); cfg.openDelay = 400;
+    await p.run('connect()'); await until('preparing', () => p.run('wsOpen() && !sessionReady'));
+    p.run(`wsSend(JSON.stringify({ type: 'text_input', text: 'TYPEDEARLY' }))`);
+    const sock = p.sockets[0], deliver = sock.onmessage;
+    sock.onmessage = e => { deliver(e); if (JSON.parse(e.data).type === 'session_state') { sock.onmessage = null; sock.terminate(); } };   // the first token, and no more
+    await until('the lesson back', () => p.sockets.length === 2 && p.run('sessionReady && !handoverInProgress'));
+    await until('the line', () => JSON.stringify(live.at(-1).got).includes('"text":"TYPEDEARLY"'));
+    cfg.openDelay = 100; p.run('disconnect(true)');
+  },
   'a drop or a silence before anything is said starts the same lesson again, greeted once': async () => {
     for (const how of ['drop', 'silence']) {
       const n = live.length;
