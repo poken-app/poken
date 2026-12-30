@@ -872,7 +872,7 @@ const checks: [string, () => Promise<void>][] = [
       const late = name.startsWith('a word') ? 'pH' : 'DNA';
       await until(name, () => c.of('teacher_transcript').some(m => m.text.includes(late)) && c.got.some(m => /^(transcript|turn_complete)$/.test(m.type)), 600);
       const order = c.got.filter(m => /^(teacher_transcript|transcript|audio|turn_complete)$/.test(m.type)).map(m => ({ teacher_transcript: 'T', transcript: 's', audio: 'a', turn_complete: 'e' } as any)[m.type]).join('');
-      assert.ok((late === 'pH' ? /^TTaTs/ : /^TT[^T]*$/).test(order), `${name}: ${order}`);
+      assert.ok(!/[se].*T/.test(order), `${name}: ${order}`);
       c.ws.close();
     }
     // A number held behind a foreign word, and a session that is reopened in the middle of a reply.
@@ -881,9 +881,10 @@ const checks: [string, () => Promise<void>][] = [
     c.send({ type: 'speech_start' });
     c.ws.send(Buffer.alloc(320));
     for (const text of ['The number is', ' 水', ' 100']) say({ inputTranscription: { text } });
+    c.send({ type: 'speech_end' });
     say(audio);
-    await until('the number', () => c.of('teacher_transcript').map(m => m.text).join('') === 'The number is 100', 600);
     say({ outputTranscription: { text: 'Good ' } });
+    await until('the number', () => c.of('teacher_transcript').map(m => m.text).join('') === 'The number is 100', 600);
     say({ inputTranscription: { text: ' 水 200' } });
     await wait(50);
     const sessions = live.length;
@@ -893,6 +894,29 @@ const checks: [string, () => Promise<void>][] = [
     const types = c.got.map(m => m.type);
     assert.ok(types.lastIndexOf('teacher_transcript') < types.indexOf('turn_complete'));
     c.ws.close();
+    await until('the new session', () => live.length > sessions + 1).catch(() => {});
+    // The reply's first audio, then the rest of the line: held words still come with the switch, a half word stays hidden.
+    for (const [query, first, ended, late, want] of [
+      ['topic=x', ['水在'], true, '100度沸腾，很重要', '水在100度沸腾，很重要'],
+      ['topic=x&language=Hindi', ['हम', ' Py'], false, 'thon में', 'हम में'],
+    ] as const) {
+      const { c: d, gem: g } = await lesson({ query });
+      const tell = (serverContent: object) => g.socket.send(JSON.stringify({ serverContent }));
+      const shown = () => d.of('teacher_transcript').map(m => m.text).join('').replace(/\s/g, '');
+      d.send({ type: 'speech_start' });
+      d.ws.send(Buffer.alloc(320));
+      for (const text of first) tell({ inputTranscription: { text } });
+      await wait(100);
+      if (ended) d.send({ type: 'speech_end' });
+      await wait(100);
+      tell(audio);
+      tell({ outputTranscription: { text: 'Good ' } });
+      tell({ inputTranscription: { text: late } });
+      const line = want.replace(/\s/g, '');
+      await until(`the whole line, not ${shown()}`, () => shown().length >= line.length);
+      assert.equal([...shown()].sort().join(''), [...line].sort().join(''));
+      d.ws.close();
+    }
   }],
   ['oversized audio is ignored; normal messages pass', async () => {
     const { c, gem } = await lesson();

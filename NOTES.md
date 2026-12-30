@@ -249,7 +249,7 @@ estimates are logged per teacher turn (`[Poken][Tokens]`).
   the lesson's own language (or the end of the turn) shows what the lesson keeps of it.
 - A lesson outside the Latin script judges a Latin word only when it is whole: a chunk's last Latin run waits for the
   next chunk, or for the end of the turn, a handover or a reopen (`splitCutWord`), for teacher and student alike. All that is held of the
-  teacher's line (`flushTeacherCut`) also comes out before the reply's first audio, first words and end, and before a
+  teacher's line (`flushTeacherCut`) also comes out before the reply's first words and end (never while the teacher is speaking), and before a
   typed line, or it would open a second line after them.
 - Transcript buffers concatenate Gemini's chunks verbatim (`joinChunk()` is plain `buf + chunk`):
   the chunks are sub-word fragments ("pho", "tos", "yn", "the", "sis"…) and Gemini already puts

@@ -1604,7 +1604,12 @@ function buildServer(): http.Server {
       const rest = teacherCut;
       teacherCut = '';
       takeTeacherWords(rest);
-      releaseHeld((droppedRaw && detectLanguageSwitchRequest(droppedRaw)) || language);
+      const as = (droppedRaw && detectLanguageSwitchRequest(droppedRaw)) || language, held = heldRaw;
+      releaseHeld(as);
+      // A late chunk may still switch the lesson: the words that could not be shown are kept for that.
+      heldRaw = held.replace(/\p{Script=Latin}+|\p{Script=Greek}+|\p{N}+|\p{L}/gu,
+        run => isAllowedCharForLanguage([...run][0], as) || isSymbol(run) ? '' : run);
+      if (!/\p{L}/u.test(heldRaw)) heldRaw = '';
     }
 
     function takeTeacherWords(text: string) {
@@ -1705,7 +1710,7 @@ function buildServer(): http.Server {
       if (asked) switchLanguage(asked, 'request');
       const text = teacherTranscriptBuf.trim();
       teacherTranscriptBuf = '';
-      droppedRaw = '';
+      heldRaw = droppedRaw = '';
       if (!text) return;
       console.log(`[Poken][SpeechEnd] Teacher said ${text.length} chars`);
       console.log(`[Poken][Tokens] est≈${estimatedTokens()} (audio ${tokenEstimate.audioSec.toFixed(1)}s, text ${tokenEstimate.textChars} chars, frames ${tokenEstimate.frames}) | handles=${resumeHandles.size}`);
@@ -1935,11 +1940,11 @@ function buildServer(): http.Server {
               ingestTeacherTranscript(message.serverContent.inputTranscription.text);
             }
             if (replaced) return;
-            // Before the reply's first audio, its first words and its end, the teacher's line has to be out.
+            // Before the reply's first words and its end, the teacher's line has to be out. Not at its audio, which puts
+            // nothing on the page: the rest of the teacher's word may still be on its way.
             const reply = message.serverContent;
-            if ((reply?.modelTurn && !replyOpen)
-              || (reply?.outputTranscription && !studentTranscriptBuf && !studentCut)
-              || (reply?.turnComplete && !teacherSpeaking)) flushTeacherCut();
+            // Not while the teacher is still speaking: the word may be half said.
+            if (!teacherSpeaking && ((reply?.outputTranscription && !studentTranscriptBuf && !studentCut) || reply?.turnComplete)) flushTeacherCut();
             if (message.serverContent?.outputTranscription?.text) {
               const [ready, cut] = splitCutWord(studentCut + message.serverContent.outputTranscription.text, language);
               studentCut = cut;
