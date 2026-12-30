@@ -1769,10 +1769,10 @@ function buildServer(): http.Server {
     }
 
     function onTextInput(userText: string) {
-      if (!teacherSpeaking) flushTeacherCut(); // the spoken line ends before the typed one
       // With a reply under way, or one owed and not yet begun, the next turnComplete may be for that one.
       if (replyOpen || replyOwed) interrupted = true;
       replyOwed = true;
+      if (!teacherSpeaking) flushTeacherCut(); // the spoken line ends before the typed one
       markTeacherSpoken('text input');
       const requested = detectLanguageSwitchRequest(userText);
       if (requested) switchLanguage(requested, 'request');
