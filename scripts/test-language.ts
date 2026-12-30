@@ -113,9 +113,12 @@ const tidyings: [string, string, string, boolean][] = [ // language, heard, tidi
   ['English', 'do not move', "Don't move.", false], ['English', "its not not true", "It's not true.", false], ['English', 'um no no it is', 'No, it is.', false],
   ['English', 'it isnot hard', 'It is not hard.', false], ['French', 'je sais pas', 'Je ne sais pas.', false], ['Hindi', '३.५ है', '3.5 है।', false],
   ['Simplified Chinese', '看下这个', '看一下这个。', false],
-  ['English', 'it is 3.5', 'it is 35', true], ['English', 'minus -5', 'minus 5', true], ['English', 'water is not a metal', 'water is a metal', true],
+  ['English', 'it is 3.5', 'it is 35', true], ['English', 'it is -5', 'it is 5', true], ['English', 'water is not a metal', 'water is a metal', true],
   ['English', 'water is a metal', 'water is not a metal', true], ['English', 'it isnot hard', 'It is hard.', true], ['English', "i can't", 'I can', true],
   ['English', 'three point five', '3.5', true], // converted against the prompt: the raw line stays
+  ['English', 'it is minus 3 degrees', 'It is -3 degrees.', false], ['English', 'negative 3', '- 3', false], ['English', '5 minus 3', '5 - 3', false],
+  ['English', 'pages 3 to 5', 'Pages 3 to 5.', false], ['English', 'it is minus 3 degrees', 'It is 3 degrees.', true], ['Spanish', 'menos 3', '3', true],
+  ['Simplified Chinese', '负3度', '3度', true],
   ['Spanish', 'no es 5', 'Es 5.', true], ['French', "ce n'est pas vrai", "C'est vrai.", true], ['German', 'das ist kein Metall', 'Das ist ein Metall.', true],
   ['Portuguese', 'não é', 'É.', true], ['Hindi', 'यह नहीं है', 'यह है', true], ['Arabic', 'لا يمكن', 'يمكن', true],
   ['Simplified Chinese', '这不是金属', '这是金属。', true], ['Arabic', 'هو ٢٥', 'هو 52', true],

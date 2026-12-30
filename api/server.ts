@@ -397,8 +397,10 @@ function numbersAndNegations(text: string, language: string): string {
   let s = text.normalize('NFKC').toLowerCase()
     .replace(/[٠-٩۰-۹०-९]/g, d => { const code = d.charCodeAt(0); return String(code >= 0x966 && code <= 0x96f ? code - 0x966 : code & 15); })
     .replace(/(?<=\d)[,٬](?=\d{3}(?!\d))/g, '')
-    .replace(/(\d)(?:[,.٫]| \. )(?=\d)/g, '$1.'); // "3 . 5" is one number, "3, 5" two
-  const numbers = s.match(/(?:(?<![a-z\d])[-−])?\d+(?:\.\d+)*/g) ?? [];
+    .replace(/(\d)(?:[,.٫]| \. )(?=\d)/g, '$1.') // "3 . 5" is one number, "3, 5" two
+    .replace(/(?<!\p{L})(?:minus|menos|moins|negative|negativo)(?!\p{L})|माइनस|سالب|负/gu, '-');
+  // A dash after a number is a range or a subtraction ("3-5", "5 - 3"), not a sign.
+  const numbers = (s.match(/(?:(?<![a-z\d])(?<!\d )[-−] ?)?\d+(?:\.\d+)*/g) ?? []).map(n => n.replace(' ', '').replace('−', '-'));
   // 非常 and 特别 deny nothing.
   if (language === 'Simplified Chinese') s = s.replace(/非常|[特区分个级类性告]别|别的/g, ' ');
   let negations = 0, last = '';
