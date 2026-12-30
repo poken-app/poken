@@ -120,7 +120,8 @@ and elapsed time; `session_state` (a fresh token) is pushed after every teacher 
 Gemini issues a new handle, and mirrored to `sessionStorage` — so unexpected socket closes
 reconnect by themselves, and a reloaded tab gets **Resume last session**.
 `public/app.js` gives up after 90 s without a connection (`outageSince`), or after three refusals (`refusals`: the
-server answered with an error) or three sessions the server gave up on within a minute (`shortSessions`). With one
+server answered with an error) or three sessions the server gave up on within a minute (`shortSessions`). While a
+reflection is awaited, `shortSessions` counts instead the ready connections lost, so it is asked for three times at most. With one
 counter for drops and refusals, either Gemini closing every session reconnected forever, or two short Wi-Fi drops ended
 a lesson. `resumeFailures` only sets how long to wait. Each attempt ends itself if the socket has not opened in 15 s,
 or the lesson is not ready 45 s after that.
