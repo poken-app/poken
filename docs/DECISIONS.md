@@ -42,3 +42,6 @@ Append decisions here as they are made (date, decision, why).
 - 2026-12-28: **A Learn topic keeps its ids through a sign-out.** The same person coming back saves over the same rows.
   Nobody else can: the topic has an owner, and it is cleared from the screen when a different account signs in. Giving it
   new ids at sign-out, as before, saved the whole topic twice.
+- 2026-12-29: **Node 24 and `@hono/node-server` 2.** Node 20 no longer gets security updates, and 1.x of the adapter had a
+  moderate advisory. The adapter (2.2.0 needs Node 22.12 or later) now serves static files to `GET` and `HEAD` only;
+  other methods get 404. Memory is higher on Node 24, still well under 512 MB.

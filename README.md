@@ -86,6 +86,6 @@ main.ts              process entry — listens on $PORT
 api/server.ts        HTTP (Hono) + WebSocket + Gemini Live + prompts
 server/              materials extraction, vision and video analysis
 public/              index.html, app.js, logo.svg — served by the same process
-Dockerfile           node:20-slim, tsx runtime (no build step)
+Dockerfile           node:24-slim, tsx runtime (no build step)
 cloudbuild.yaml      build → push → gcloud run deploy poken
 ```
