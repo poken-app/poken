@@ -42,7 +42,8 @@ Append decisions here as they are made (date, decision, why).
   step: 30 laptops coming back together are 30 connections against a limit of 120 a minute and 40 open at once. The
   browser's `online` event tries at once and starts the 90 seconds again. A connection that goes silent without closing
   is given up on after 25 seconds without the server's 10-second ping. Once the lesson's owner has signed out it is not
-  reconnected: the computer may be someone else's by then.
+  reconnected: the computer may be someone else's by then. A reflection is asked for at most three times, however far
+  apart: each ask is a paid model call, and writing it may be what ends the connection.
 - 2026-12-28: **"You taught this" goes only to explanations the lesson was given** (in its notes and in the index of the
   first 60). Which of them were really covered would need a change to the reflection prompt.
 - 2026-12-28: **A lesson stored in the browser carries its owner**, checked when it is read. A lesson started signed out

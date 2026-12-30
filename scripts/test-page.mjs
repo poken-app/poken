@@ -19,6 +19,7 @@ async function startServer() {
     let body = '';
     req.on('data', d => { body += d; }).on('end', () => {
       prompts.push(body);
+      if (cfg.holdReflection && body.includes('topicsCovered')) return cfg.holdReflection.push(res);   // still being written
       res.setHeader('content-type', 'application/json');
       res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: body.includes('topicsCovered') ? '{"summary":"ok"}' : 'fine' }] } }] }));
     });
@@ -2096,6 +2097,36 @@ const checks = {
     assert.equal(p.sockets.length, 1);
     assert.equal(p.run('ws || resumeToken'), null);
     p.run('clearTimeout(setupTimer)');
+  },
+  'a reflection is asked for three times at most, and a network that stays down uses up none': async () => {
+    for (const [word, drops] of [['LOSTTHRICE', 3], ['LOSTTWICE', 2]]) {
+      const p = await droppable();
+      let skew = 0; p.ctx.skew = () => skew;
+      p.run('{ const real = Date.now; Date.now = () => real() + skew(); }');
+      p.type(word); await until('token', () => p.run(`JSON.stringify(resumeToken.logTail).includes('${word}')`));
+      const asked = () => prompts.filter(b => b.includes('topicsCovered') && b.includes(word)).length;
+      cfg.holdReflection = [];
+      try {
+        await p.el('stopBtn').click();
+        for (let ask = 1; ask <= drops; ask++) {
+          await until(`ask ${ask}`, () => asked() === ask && !p.run('handoverInProgress'));
+          skew += 120_000;
+          p.net.state = 'down'; const n = p.sockets.length; p.sockets.at(-1).terminate();
+          if (ask === 3) break;
+          await until('tries with no network', () => p.sockets.length > n + 5);
+          if (ask === drops) delete cfg.holdReflection;   // this one gets written
+          p.net.state = 'up';
+        }
+        if (drops === 3) {
+          await until('giving up', () => p.run('ws === null'));
+          assert.match(p.run('lastError'), /reflection/);
+          assert.ok(p.run('loadStoredSession()?.token'));
+          await wait(200);
+        } else await until('the reflection', () => got(p, 'reflection').length);
+        assert.equal(asked(), 3);
+      } finally { delete cfg.holdReflection; }
+      p.run('clearTimeout(setupTimer); disconnect(true)');
+    }
   },
   'a network drop much longer than three tries heals by itself, and keeps the line typed during it': async () => {
     const p = await droppable();

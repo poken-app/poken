@@ -206,7 +206,7 @@ let resumeFailures     = 0;    // failed attempts since the lesson was last read
 let refusals           = 0;    // those the server answered with a refusal, which more waiting will not change
 let outageSince        = 0;    // when the connection was lost; 0 while there is one
 let abandonAttempt     = null; // ends the reconnect now being made, as if it had closed
-let shortSessions      = 0;    // sessions in a row that the server gave up on soon after they were ready
+let shortSessions      = 0;    // sessions in a row that the server gave up on soon after they were ready, or asks for one reflection lost
 let stableTimer        = null; // running while a new connection is too young to count as recovered
 let resumeRetryTimer   = null;
 let oldWs              = null; // socket being replaced; kept open until the new one is ready
@@ -2445,6 +2445,9 @@ function endSessionForReflection() {
   dropQuestion();
   if (screenEnabled) turnOffScreenShare();
   awaitingReflection = true;
+  clearTimeout(stableTimer); // from here shortSessions counts the asks for this reflection, however far apart
+  stableTimer = null;
+  shortSessions = 0;
   stopTimer(); // the lesson is over; writing the reflection is not part of it
   stopPlayback();
   wsSend(REQUEST_REFLECTION);
@@ -3183,7 +3186,9 @@ async function connect(opts = {}) {
       return;
     }
     // The server gave up on a session soon after it was ready. A bare network drop does not count.
-    const brief = !!stableTimer && sock.refused;
+    // Each ask for a reflection is a paid model call, and writing it may be what ends the connection. An ask is
+    // lost only with a connection that was ready, so a network that stays down uses up none.
+    const brief = awaitingReflection ? sessionReady && !handoverInProgress : !!stableTimer && sock.refused;
     clearTimeout(stableTimer);
     stableTimer = null;
     if (brief) shortSessions++;
@@ -3251,7 +3256,7 @@ async function connect(opts = {}) {
         clearTimeout(stableTimer);
         // Ready is the end of an outage, reflection or not: the next drop is a new one.
         resumeFailures = refusals = outageSince = 0;
-        stableTimer = setTimeout(() => { stableTimer = null; shortSessions = 0; }, STABLE_SESSION_MS);
+        if (!awaitingReflection) stableTimer = setTimeout(() => { stableTimer = null; shortSessions = 0; }, STABLE_SESSION_MS);
         if (!resuming && sessionLearnNotes) {
           showSessionToast("Your student has read your Learn notes on this topic", "success");
           hideSessionToastIn(4000);
