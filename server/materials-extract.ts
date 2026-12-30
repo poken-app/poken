@@ -277,6 +277,6 @@ export async function extractFromBuffer(
 
   return {
     text: '',
-    error: `Unsupported type (${mime || 'unknown'}). Use a PDF, slides (.pptx), Word (.docx), an image or text.`,
+    error: `Unsupported type (${mime || 'unknown'}). Use a PDF, slides (.pptx), Word (.docx), an image or text, or in a lesson a video.`,
   };
 }

@@ -1261,7 +1261,7 @@ const checks = {
   'the pickers offer what the page reads, videos too': async () => {
     const p = await lesson(), offered = id => p.el(id).accept.split(',');
     for (const id of ['fileInput', 'sessionFileInput']) {
-      for (const ext of ['.pdf', '.pptx', '.docx', '.txt', '.png', '.mp4', '.mov', '.webm']) assert.ok(offered(id).includes(ext), `${id} leaves out ${ext}`);
+      for (const ext of ['.pdf', '.pptx', '.docx', '.txt', '.png', '.mp4', '.mov', '.webm', '.mpg', '.mpeg', '.3gp']) assert.ok(offered(id).includes(ext), `${id} leaves out ${ext}`);
       for (const ext of offered(id)) assert.equal(p.run(`fileProblem({ name: 'a${ext}', size: 9 }, fileType({ name: 'a${ext}', type: '' }))`), '', `${id} offers ${ext}`);
     }
     assert.deepEqual(offered('learnFile'), offered('fileInput').filter(e => !['.mp4', '.mov', '.webm', '.avi', '.mpg', '.mpeg', '.3gp'].includes(e)));
@@ -1290,6 +1290,7 @@ const checks = {
     assert.equal(p.el('learnUploadText').textContent, 'Learn reads a PDF, slides, Word, an image or text');
     await pick('marks.csv', 'application/vnd.ms-excel'); await pick('photo.PNG', '');
     assert.deepEqual(sent, ['text/csv', 'image/png']);
+    assert.equal(p.el('learnMediaBody').children.at(-1).tagName, 'IMG', 'the preview goes by the same type');
     p.run('disconnect(true)');
   },
   'the screen and the refusals name everything a file may be': async () => {
@@ -1298,6 +1299,7 @@ const checks = {
     assert.match(html, /PDF, slides, Word, images, text or video, up to 12 MB each/);
     assert.match(html, /PDF, slides, Word, images, text, video • links via chat supported/);
     assert.match(html, /title="Upload a PDF, slides, Word, an image or text to learn from, up to 8 MB"/);
+    assert.match(html, /title="Allowed: [^"]*MP4, MOV, WEBM/);
     p.run('disconnect(true)');
   },
   'a font or formula host that never answers cannot leave the page blank': () => {
