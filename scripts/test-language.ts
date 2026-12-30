@@ -107,7 +107,7 @@ assert.equal(Buffer.from(silencePcmBase64(0), 'base64').length, 0);
 assert.equal(transcriptChunk('光 合 作 用 需 要 阳 光 , 水 。', 'Simplified Chinese'), '光合作用需要阳光,水。');
 assert.equal(transcriptChunk('叶 绿 素 absorbs 光', 'Simplified Chinese'), '叶绿素光'); // Latin stripped, Han joined
 assert.equal(transcriptChunk(' water and carbon dioxide', 'English'), ' water and carbon dioxide');
-// A tidied line never changes a number or gains or loses a negation.
+// A tidied line never changes a number, moves, gains or loses a negation, or turns a word into its opposite.
 const tidyings: [string, string, string, boolean][] = [ // language, heard, tidied, refused
   ['English', '3 . 5 metres', '3.5 metres.', false], ['English', '1000 people', '1,000 people', false], ['English', 'i cant', "I can't.", false],
   ['English', 'do not move', "Don't move.", false], ['English', "its not not true", "It's not true.", false], ['English', 'um no no it is', 'No, it is.', false],
@@ -115,7 +115,14 @@ const tidyings: [string, string, string, boolean][] = [ // language, heard, tidi
   ['Simplified Chinese', '看下这个', '看一下这个。', false],
   ['English', 'it is 3.5', 'it is 35', true], ['English', 'it is -5', 'it is 5', true], ['English', 'water is not a metal', 'water is a metal', true],
   ['English', 'water is a metal', 'water is not a metal', true], ['English', 'it isnot hard', 'It is hard.', true], ['English', "i can't", 'I can', true],
-  ['English', 'three point five', '3.5', true], // converted against the prompt: the raw line stays
+  ['English', 'three point five', '3.5', false], ['English', 'nineteen forty five', '1945.', false], ['English', 'two cats', 'Three cats.', true],
+  ['Spanish', 'mil novecientos cuarenta y cinco', '1945', false], ['German', 'fünfundzwanzig prozent', '25%.', false],
+  ['French', 'quatre vingt dix neuf', '99', false], ['Hindi', 'पच्चीस प्रतिशत', '25%', false], ['Arabic', 'خمسة وعشرون', '25', false],
+  ['Simplified Chinese', '一九四九年', '1949年。', false], ['Simplified Chinese', '一百二十五', '125', false],
+  ['English', 'three no four', 'Four.', false], ['English', 'twenty twenty four', '2024.', false], ['German', 'zweitausendvierundzwanzig', '2024.', false],
+  ['Spanish', 'no es un metal sino un gas', 'Es un metal, no un gas.', true], ['English', 'the leaves no i mean the roots', 'The roots.', false], ['English', 'three no four', 'Three.', true],
+  ['English', 'the arteries carry it', 'The veins carry it.', true], ['English', 'fotosynthesis needs light', 'Photosynthesis needs light.', false],
+  ['Simplified Chinese', '温度增加', '温度减少。', true],
   ['English', 'it is minus 3 degrees', 'It is -3 degrees.', false], ['English', 'negative 3', '- 3', false], ['English', '5 minus 3', '5 - 3', false],
   ['English', 'pages 3 to 5', 'Pages 3 to 5.', false], ['English', 'it is minus 3 degrees', 'It is 3 degrees.', true], ['Spanish', 'menos 3', '3', true],
   ['Simplified Chinese', '负3度', '3度', true],
@@ -125,6 +132,14 @@ const tidyings: [string, string, string, boolean][] = [ // language, heard, tidi
   ['Spanish', 'no es 5', 'Es 5.', true], ['French', "ce n'est pas vrai", "C'est vrai.", true], ['German', 'das ist kein Metall', 'Das ist ein Metall.', true],
   ['Portuguese', 'não é', 'É.', true], ['Hindi', 'यह नहीं है', 'यह है', true], ['Arabic', 'لا يمكن', 'يمكن', true],
   ['Simplified Chinese', '这不是金属', '这是金属。', true], ['Arabic', 'هو ٢٥', 'هو 52', true],
+  ['English', 'the plant is not dead it is dormant', 'The plant is dead, it is not dormant.', true],
+  ['English', 'acids do not taste sweet they taste sour', 'Acids do taste sweet, they do not taste sour.', true],
+  ['German', 'er ist nicht tot er ruht', 'Er ist tot, er ruht nicht.', true], ['English', 'this is irreversible', 'This is reversible.', true],
+  ['Hindi', 'यह संभव है', 'यह असंभव है।', true], ['Arabic', 'ما رأيت شيئا', 'رأيت شيئا.', true], ['German', 'er kommt nimmer', 'Er kommt.', true],
+  ['English', 'it is 25% salt', 'It is 25 salt.', true], ['English', 'the area is 5²', 'The area is 52.', true],
+  ['English', 'add 1,50,000 to 1\'500', 'Add 150000 to 1500.', false], ['Spanish', 'al menos, eh, 5 cosas', 'Al menos 5 cosas.', false],
+  ['English', 'I dont I dont know', "I don't know.", false], ['Spanish', 'sin sinoxígeno se apaga', 'Sin oxígeno se apaga.', false],
+  ['English', 'we put it in to the beaker', 'We put it into the beaker.', false],
 ];
 for (const [language, heard, tidy, refused] of tidyings) assert.equal(cleanupChangesMeaning(heard, tidy, language), refused, `${language}: ${heard} -> ${tidy}`);
 

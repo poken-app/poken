@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { plainWord, readNumbers, sameNumbers, type Token } from './numbers.ts';
 import type { IncomingMessage } from 'node:http';
 import { format } from 'node:util';
 import { getRequestListener } from '@hono/node-server';
@@ -381,43 +382,160 @@ export function cleanupLooksBroken(input: string, output: string): boolean {
 
 // French leaves out "ne": speech drops it and tidying puts it back. "isnot" is "is not" with the space missing.
 const NEGATIONS: Record<string, RegExp> = {
-  English: /^(?:no|not|never|nothing|none|nor|without|cannot|(?:is|are|was|were|do|does|did|will|would|should|could|must|has|have|had)(?:not|nt)|cant|wont|.*n['’]t)$/,
+  English: /^(?:no|not|never|nothing|none|nor|without|cannot|(?:is|are|was|were|do|does|did|will|would|should|could|must|has|have|had)(?:not|nt)|cant|wont|neither|.*n['’]t)$/,
   Spanish: /^(?:no|noes|nunca|jamás|ni|nada|nadie|sin|ningún|ninguna?|tampoco)$/,
-  French: /^(?:pas|jamais|rien|aucune?|non|sans|ni)$/,
-  German: /^(?:nicht\p{L}*|nie|niemals|niemand|nein|ohne|kein(?:e[nmrs]?)?)$/u,
+  French: /^(?:pas|jamais|rien|aucune?|non|sans|ni|personne)$/,
+  German: /^(?:nicht\p{L}*|nie|niemals|nimmer|niemand|nein|ohne|kein(?:e[nmrs]?)?)$/u,
   Portuguese: /^(?:não|nao|nunca|jamais|nem|nada|ninguém|nenhuma?|sem)$/,
   Hindi: /^(?:नहीं|नही|न|ना|मत|बिना)$/,
-  Arabic: /^[وف]?(?:لا|لم|لن|ليس|ليست|بدون|غير)$/,
+  Arabic: /^[وف]?(?:ما|لا|لم|لن|ليس|ليست|بدون|غير)$/,
   'Simplified Chinese': /^[不没沒无無未非别勿]$/,
 };
 
-/** The digit numbers in the order written, and how many negations. Number words are left to the prompt. */
-function numbersAndNegations(text: string, language: string): string {
+// Said while thinking, and nothing else: a tidy-up takes these out.
+const HESITATION = /^(?:u+[hm]+|er+m?|e+h+|e+u+h+|hum+|h+m+|ä+h+m*|अ|अम्|آه|嗯|呃)$/;
+// "irreversible" tidied to "reversible" denies the opposite without a word for "not".
+const NEGATING_PREFIXES = ['un', 'in', 'im', 'il', 'ir', 'dis', 'non', 'a', 'अ', 'अन'];
+const NEGATION_CONTEXT = 8; // characters after a negation that say what it denies
+
+// "Three, no, four" and "the leaves, no, I mean the roots": a tidy-up may keep only what was meant.
+const NO_WORDS = new Set('no nein non nao नही नहीं لا 不'.split(' ').map(plainWord));
+const TAKING_BACK = new Set('sorry mean wait perdon digo decir pardon dire meine quatsch desculpa dizer melhor मतलब माफ اقصد عفوا'.split(' ').map(plainWord));
+const AROUND_IT = new Set('i rather actually quiero bueno enfin plutot je veux ich quero ou मेरा 个'.split(' ').map(plainWord));
+
+/** What was heard, with what the speaker took back taken out. */
+function corrected(tokens: Token[]): Token[] {
+  const out: Token[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const number = tokens[i].value !== undefined;
+    let j = i + (number ? 1 : 0), no = false, back = false;
+    while (j < tokens.length && j - i < 5) {
+      const word = tokens[j].plain;
+      if (NO_WORDS.has(word)) no = true;
+      else if (TAKING_BACK.has(word)) back = true;
+      else if (!AROUND_IT.has(word)) break;
+      j++;
+    }
+    // A number taken back for another one; or "no, I mean", "no, sorry" with no number about it.
+    if (number ? (no || back) && tokens[j]?.value !== undefined : no && back && NO_WORDS.has(tokens[i].plain)) i = j - 1;
+    else out.push(tokens[i]);
+  }
+  return out;
+}
+
+type Marks = { numbers: Token[]; denied: { word: string; after: string }[]; tokens: Token[]; text: string; starts: Set<number> };
+
+/** What a tidy-up must not change: the numbers in order, what follows each negation, and the words said. */
+function meaningMarks(tokens: Token[], language: string): Marks {
   const negation = NEGATIONS[language] ?? NEGATIONS.English;
+  const denied: Marks['denied'] = [];
+  tokens.forEach((token, i) => {
+    if (!negation.test(token.word)) return;
+    let after = '';
+    for (let j = i + 1; j < tokens.length && after.length < NEGATION_CONTEXT; j++) after += tokens[j].plain;
+    denied.push({ word: token.plain, after: after.slice(0, NEGATION_CONTEXT) });
+  });
+  let text = '';
+  const starts = new Set<number>(); // where each word begins in the joined text
+  for (const t of tokens) { starts.add(text.length); text += t.plain; }
+  return { numbers: tokens.filter(t => t.value !== undefined), denied, tokens, text, starts };
+}
+
+function wordsOf(text: string, language: string): Token[] {
   // In these "," is the decimal sign and "." or a space sets off thousands: German "3,141" is pi, "3.141" is not.
+  // Elsewhere "," sets off thousands, or lakhs as in 1,50,000.
   const thousands = /^(?:Spanish|French|German|Portuguese)$/.test(language)
-    ? /(?<![\d.,])[1-9]\d{0,2}(?:[. ]\d{3})+(?!\d)/g : /(?<![\d.])\d+(?:[,٬]\d{3})+(?!\d)/g;
-  let s = text.normalize('NFKC').toLowerCase()
+    ? /(?<![\d.,])[1-9]\d{0,2}(?:[. '’]\d{3})+(?!\d)/g : /(?<![\d.])\d+(?:[,٬'’]\d{2})*(?:[,٬'’]\d{3})+(?!\d)/g;
+  let s = text.replace(/(\d)(?=[²³⁰¹⁴-⁹])/g, '$1 ') // 5² is not 52
+    .normalize('NFKC').toLowerCase()
     .replace(/[٠-٩۰-۹०-९]/g, d => { const code = d.charCodeAt(0); return String(code >= 0x966 && code <= 0x96f ? code - 0x966 : code & 15); })
     .replace(thousands, n => n.replace(/\D/g, ''))
     .replace(/(\d)(?:[,.٫]| \. )(?=\d)/g, '$1.') // "3 . 5" is one number, "3, 5" two
+    // Percent said in words, some of which hold a word for a hundred.
+    .replace(/百分之|per ?cent\b|por ciento|pour[ -]cent|prozent|por cento|प्रतिशत|(?:بال|في ال)(?:مئة|مائة)/g, ' ')
+    // "at least 5" has no minus in it.
+    .replace(/(?<!\p{L})(?:al menos|por lo menos|m[aá]s o menos|au moins|plus ou moins|pelo menos|mais ou menos)(?!\p{L})/gu, ' ')
     .replace(/(?<!\p{L})(?:minus|menos|moins|negative|negativo)(?!\p{L})|माइनस|سالب|负/gu, '-');
-  // A dash after a number is a range or a subtraction ("3-5", "5 - 3"), not a sign.
-  const numbers = (s.match(/(?:(?<![a-z\d])(?<!\d )[-−] ?)?\d+(?:\.\d+)*/g) ?? []).map(n => n.replace(' ', '').replace('−', '-'));
   // 非常 and 特别 deny nothing.
   if (language === 'Simplified Chinese') s = s.replace(/非常|[特区分个级类性告]别|别的/g, ' ');
-  let negations = 0, last = '';
-  for (const [word] of s.matchAll(/\p{Script=Han}|[\p{L}\p{M}]+(?:['’]\p{L}+)*/gu)) {
-    if (/^(?:um+|uh+|er+|erm)$/.test(word)) continue;
-    if (negation.test(word) && word !== last) negations++; // "no no it is" is one
-    last = word;
+  const words: string[] = [];
+  // A dash after a number is a range or a subtraction ("3-5", "5 - 3"), not a sign.
+  for (const [match] of s.matchAll(/(?:(?<![a-z\d])(?<!\d )[-−] ?)?\d+(?:\.\d+)*|(?<![a-z\d])(?<!\d )[-−](?= ?\p{L})|\p{Script=Han}|[\p{L}\p{M}]+(?:['’]\p{L}+)*/gu)) {
+    const word = match.replace(' ', '').replace('−', '-');
+    if (HESITATION.test(word)) continue;
+    words.push(word);
+    // Something said again straight away, up to four words of it, is said once: "I don't, I don't know".
+    // Not "twenty twenty", which is a year.
+    for (let n = 1; n <= 4; n++) {
+      const end = words.length;
+      if (!(n === 1 && word === 'twenty') && end >= 2 * n && words.slice(end - n).every((w, i) => w === words[end - 2 * n + i])) { words.length -= n; break; }
+    }
   }
-  return `${numbers.join(' ')}|${negations}`;
+  return readNumbers(words, language);
 }
 
-/** A tidied line that changes a number, or gains or loses a negation, teaches something else. */
+/** A word of `to` that is a word only `from` had, with a negating prefix put on. */
+function gainsPrefix(from: Set<string>, to: Set<string>): boolean {
+  return [...to].some(word => !from.has(word) && NEGATING_PREFIXES.some(prefix => {
+    const stem = word.slice(prefix.length);
+    // Not when the prefix was a word of its own: "in deed" joined up.
+    return stem.length >= 4 && word.startsWith(prefix) && from.has(stem) && !to.has(stem) && !from.has(prefix);
+  }));
+}
+
+/** Whether `word` is in `text`, joined or split, give or take `slips` letters. */
+function soundsIn(word: string, text: string, slips: number): boolean {
+  let row = Array.from({ length: word.length + 1 }, (_, i) => i);
+  for (const ch of text) {
+    let diagonal = 0; // a match may start anywhere
+    for (let i = 1; i <= word.length; i++) {
+      const above = row[i];
+      row[i] = Math.min(diagonal + (word[i - 1] === ch ? 0 : 1), above + 1, row[i - 1] + 1);
+      diagonal = above;
+    }
+    if (row[word.length] <= slips) return true;
+  }
+  return false;
+}
+
+/**
+ * A word that was never said, and is nothing like what was: one term put for another. A slip of the recogniser is
+ * close in spelling ("fotosynthesis"). Chinese homophones are single characters, a swapped term is two in a row.
+ */
+function swapsWords(heard: Marks, tidy: Marks): boolean {
+  const han = /^\p{Script=Han}$/u;
+  const unsaid = (t?: Token) => !!t && han.test(t.plain) && t.value === undefined && !heard.text.includes(t.plain);
+  if (tidy.tokens.some((t, i) => unsaid(t) && unsaid(tidy.tokens[i + 1]))) return true;
+  const novel = [...new Set(tidy.tokens.filter(t => t.value === undefined && t.plain.length >= 4 && !han.test(t.plain) && !heard.text.includes(t.plain)).map(t => t.plain))];
+  // ponytail: more than 20 new words is a rewrite, and comparing each against a long line costs too much
+  return novel.length > 20 || novel.some(word => word.length > 40 || !soundsIn(word, heard.text, Math.floor(word.length * 0.3)));
+}
+
+/** Whether `run` is in the text, beginning where a word does: the "no" of "sino" is not one. */
+function saidInARow({ text, starts }: Marks, run: string): boolean {
+  for (let at = text.indexOf(run); at >= 0; at = text.indexOf(run, at + 1)) if (starts.has(at)) return true;
+  return false;
+}
+
+function differs(heard: Marks, tidy: Marks, language: string): boolean {
+  const denied = new Set(heard.denied.map(d => d.after));
+  // Each negation is followed by what one was followed by before, or the two stand together somewhere in what was
+  // heard ("without withoutoxygen" tidied to "without oxygen").
+  const moved = tidy.denied.some(({ word, after }) => !denied.has(after) && !(after.length >= 4 && saidInARow(heard, word + after)));
+  const said = (m: Marks) => new Set(m.tokens.map(t => t.plain));
+  return !sameNumbers(heard.numbers, tidy.numbers)
+    || heard.denied.length !== tidy.denied.length || moved
+    || gainsPrefix(said(heard), said(tidy)) || gainsPrefix(said(tidy), said(heard))
+    || swapsWords(heard, tidy);
+}
+
+/** A tidied line that changes a number, moves, adds or loses a negation, or puts in another word, teaches something else. */
 export function cleanupChangesMeaning(input: string, output: string, language: string): boolean {
-  return numbersAndNegations(input, language) !== numbersAndNegations(output, language);
+  if (input.split(/[%٪％]/).length > output.split(/[%٪％]/).length) return true; // a percent sign gone
+  const heard = wordsOf(input, language), tidy = meaningMarks(wordsOf(output, language), language);
+  if (!differs(meaningMarks(heard, language), tidy, language)) return false;
+  const meant = corrected(heard);
+  return meant.length === heard.length || differs(meaningMarks(meant, language), tidy, language);
 }
 
 function languageInstruction(language: string): string {

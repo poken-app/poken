@@ -42,8 +42,18 @@ Append decisions here as they are made (date, decision, why).
 - 2026-12-28: **A Learn topic keeps its ids through a sign-out.** The same person coming back saves over the same rows.
   Nobody else can: the topic has an owner, and it is cleared from the screen when a different account signs in. Giving it
   new ids at sign-out, as before, saved the whole topic twice.
-- 2026-12-29: **A tidied transcript line that changes a digit number, or gains or loses a negation, is dropped** and the
-  line as heard stays. The prompt asks the model not to convert between number words and digits; a conversion is refused.
-  A spoken minus directly before a digit counts as the sign. In
-  Spanish, French, German and Portuguese "," is the decimal sign and "." or a space sets off thousands. It knowingly misses: a number word changed to another number
-  word, a negation moved to another clause, "not" swapped for "never", "un-"/"ir-" words, Arabic ما, units.
+- 2026-12-29: **A tidied transcript line is dropped, and the line as heard stays, when it changes a number, moves, gains
+  or loses a negation, or puts in another word.** Numbers are compared by value: api/numbers.ts reads number words in the
+  eight lesson languages, so "nineteen forty five" may become 1945 (a lone "one" may come or go). A negation has moved
+  when the 8 characters after it were not after a negation before. Another word means one that sounds like nothing that
+  was heard (over 30% of its letters differ; in Chinese, two new characters in a row), or an opposite made with a prefix
+  (irreversible, असंभव). What the speaker took back ("three, no, four", "no, I mean") may be left out. Hesitations and
+  immediate repeats are ignored, and a percent sign may not disappear. Rejected: a full word-by-word diff (merged words,
+  compounds and Chinese make honest tidy-ups look different, and it is slow on long lines). It knowingly misses: a term
+  swapped for a similar-looking one (mitosis to meiosis) or for one already in the line, one swapped Chinese character
+  (氧气 to 氮气), a negation that changes place only by punctuation (四不是五 to 四，不，是五), moves where the next 8
+  characters read the same, "not" swapped for "never", 100 200 to 100200, units. It knowingly refuses, at the cost of
+  showing the line as heard: fractions and formulas written as symbols (1/2, x², H2O), "nineteen oh five", two Chinese
+  homophones fixed side by side, and a spelling fix or a dropped "like" right after a negation. A chunk "10 people"
+  arriving unspaced after a closed "in 2020." is still shown as 2020.10: by the text it cannot be told from "3." + "5",
+  and the server sends nothing else to go by.

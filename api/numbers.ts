@@ -1,0 +1,161 @@
+// Number words read as values, so "nineteen forty five" and "1945" compare equal and "two" and "three" do not.
+// Words are looked up as the tidy-up check spells them: lower case, without accents or Arabic hamza.
+
+export const plainWord = (word: string): string => word.normalize('NFD').replace(/[\u0300-\u036f\u064b-\u065f'’]/g, '');
+
+/** "0:zero 1:one|a" or a list counted up from a start. */
+function table(spec: string, start?: number): [string, number][] {
+  return spec.split(' ').flatMap((entry, i) => {
+    const [value, words] = start === undefined ? entry.split(':') : [String(start + i), entry];
+    return words.split('|').map(w => [plainWord(w), Number(value)] as [string, number]);
+  });
+}
+
+type Numerals = { values: Map<string, number>; join: string[]; point: string[]; one: string[] };
+const numerals = (entries: [string, number][], join: string, point: string, one: string): Numerals =>
+  ({ values: new Map(entries), join: join.split(' '), point: point.split(' ').map(plainWord), one: one.split(' ').map(plainWord) });
+
+const HUNDRED = 100, THOUSAND = 1000, MILLION = 1e6, BILLION = 1e9;
+
+const arabicUnits = 'واحد|واحدة اثنان|اثنين|اثنا|اثني|اثنتان|اثنتين|اثنتا ثلاثة|ثلاث أربعة|أربع خمسة|خمس ستة|ست سبعة|سبع ثمانية|ثمان|ثماني تسعة|تسع';
+const arabicHundreds = arabicUnits.split(' ').slice(2).flatMap((forms, i) =>
+  forms.split('|').flatMap(f => ['مئة', 'مائة'].map(h => [plainWord(f.replace(/ة$/, '') + h), (i + 3) * 100] as [string, number])));
+
+const NUMERALS: Record<string, Numerals> = {
+  English: numerals([...table('zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen', 0),
+    ...table('20:twenty 30:thirty 40:forty 50:fifty 60:sixty 70:seventy 80:eighty 90:ninety 100:hundred 1000:thousand 1000000:million 1000000000:billion')],
+  'and', 'point', 'one'),
+  Spanish: numerals([...table('cero uno|un|una dos tres cuatro cinco seis siete ocho nueve diez once doce trece catorce quince dieciséis diecisiete dieciocho diecinueve veinte veintiuno|veintiún|veintiuna veintidós veintitrés veinticuatro veinticinco veintiséis veintisiete veintiocho veintinueve', 0),
+    ...table('30:treinta 40:cuarenta 50:cincuenta 60:sesenta 70:setenta 80:ochenta 90:noventa 100:cien|ciento 200:doscientos|doscientas 300:trescientos|trescientas 400:cuatrocientos|cuatrocientas 500:quinientos|quinientas 600:seiscientos|seiscientas 700:setecientos|setecientas 800:ochocientos|ochocientas 900:novecientos|novecientas 1000:mil 1000000:millón|millones')],
+  'y', 'coma punto', 'uno un una'),
+  French: numerals([...table('zéro un|une deux trois quatre cinq six sept huit neuf dix onze douze treize quatorze quinze seize', 0),
+    ...table('20:vingt|vingts 30:trente 40:quarante 50:cinquante 60:soixante 70:septante 80:huitante 90:nonante 100:cent|cents 1000:mille 1000000:million|millions 1000000000:milliard|milliards')],
+  'et', 'virgule point', 'un une'),
+  German: numerals([...table('null eins|ein|eine|einen|einem|einer zwei|zwo drei vier fünf sechs sieben acht neun zehn elf zwölf dreizehn vierzehn fünfzehn sechzehn siebzehn achtzehn neunzehn', 0),
+    ...table('20:zwanzig 30:dreißig 40:vierzig 50:fünfzig 60:sechzig 70:siebzig 80:achtzig 90:neunzig 100:hundert 1000:tausend 1000000:million|millionen 1000000000:milliarde|milliarden')],
+  'und', 'komma', 'ein eine einen einem einer eins'),
+  Portuguese: numerals([...table('zero um|uma dois|duas três quatro cinco seis sete oito nove dez onze doze treze quatorze|catorze quinze dezesseis|dezasseis dezessete|dezassete dezoito dezenove|dezanove', 0),
+    ...table('20:vinte 30:trinta 40:quarenta 50:cinquenta 60:sessenta 70:setenta 80:oitenta 90:noventa 100:cem|cento 200:duzentos|duzentas 300:trezentos|trezentas 400:quatrocentos|quatrocentas 500:quinhentos|quinhentas 600:seiscentos|seiscentas 700:setecentos|setecentas 800:oitocentos|oitocentas 900:novecentos|novecentas 1000:mil 1000000:milhão|milhões')],
+  'e', 'vírgula ponto', 'um uma'),
+  Hindi: numerals([...table('शून्य एक दो तीन चार पांच|पाँच छह|छः|छे सात आठ नौ दस ग्यारह बारह तेरह चौदह पंद्रह सोलह सत्रह अठारह उन्नीस बीस इक्कीस बाईस तेईस चौबीस पच्चीस छब्बीस सत्ताईस अट्ठाईस उनतीस तीस इकतीस बत्तीस तैंतीस चौंतीस पैंतीस छत्तीस सैंतीस अड़तीस उनतालीस चालीस इकतालीस बयालीस तैंतालीस चौवालीस पैंतालीस छियालीस सैंतालीस अड़तालीस उनचास पचास इक्यावन बावन तिरपन चौवन पचपन छप्पन सत्तावन अट्ठावन उनसठ साठ इकसठ बासठ तिरसठ चौंसठ पैंसठ छियासठ सड़सठ अड़सठ उनहत्तर सत्तर इकहत्तर बहत्तर तिहत्तर चौहत्तर पचहत्तर छिहत्तर सतहत्तर अठहत्तर उन्यासी अस्सी इक्यासी बयासी तिरासी चौरासी पचासी छियासी सत्तासी अट्ठासी नवासी नब्बे इक्यानवे बानवे तिरानवे चौरानवे पचानवे छियानवे सत्तानवे अट्ठानवे निन्यानवे', 0),
+    ...table('100:सौ 1000:हज़ार|हजार 100000:लाख 10000000:करोड़')],
+  'और', 'दशमलव पॉइंट', 'एक'),
+  Arabic: numerals([...table('صفر', 0), ...table(arabicUnits, 1),
+    ...table('10:عشرة|عشر 20:عشرون|عشرين 30:ثلاثون|ثلاثين 40:أربعون|أربعين 50:خمسون|خمسين 60:ستون|ستين 70:سبعون|سبعين 80:ثمانون|ثمانين 90:تسعون|تسعين 100:مئة|مائة 200:مئتان|مئتين|مائتان|مائتين 1000:ألف|آلاف 2000:ألفان|ألفين 1000000:مليون|ملايين'),
+    ...arabicHundreds],
+  'و', 'فاصلة', 'واحد واحدة'),
+  'Simplified Chinese': numerals([...table('零|〇 一 二|两 三 四 五 六 七 八 九 十', 0), ...table('100:百 1000:千 10000:万 100000000:亿')],
+  '', '点', '一'),
+};
+
+/** A German compound in its parts ("fünf und zwanzig"), or null when some of it is no number. */
+function germanParts(word: string, values: Map<string, number>): string[] | null {
+  const parts: string[] = [];
+  for (let at = 0; at < word.length;) {
+    let end = Math.min(word.length, at + 10);
+    while (end > at && !values.has(word.slice(at, end)) && word.slice(at, end) !== 'und') end--;
+    if (end === at) return null;
+    parts.push(word.slice(at, end));
+    at = end;
+  }
+  return parts;
+}
+
+export type Token = { word: string; plain: string; value?: number | string; soft?: boolean };
+
+/** The same words, with every run that names a number made into one token carrying its value. */
+export function readNumbers(words: string[], language: string): Token[] {
+  const lang = NUMERALS[language] ?? NUMERALS.English;
+  const tokens: Token[] = words.flatMap(word => {
+    const plain = plainWord(word);
+    const parts = language === 'German' && !lang.values.has(plain) && germanParts(plain, lang.values);
+    return parts ? parts.map(p => ({ word: p, plain: p })) : [{ word, plain }];
+  });
+  const digits = (t?: Token) => !!t && /^-?\d/.test(t.plain);
+  // Arabic writes "and" onto the next word: وعشرون.
+  const look = (t: Token) => lang.values.get(t.plain) ?? (language === 'Arabic' && t.plain.startsWith('و') ? lang.values.get(t.plain.slice(1)) : undefined);
+  const unitsFirst = language === 'Arabic' || language === 'German'; // "five and twenty"
+
+  const out: Token[] = [];
+  for (let i = 0; i < tokens.length;) {
+    let j = i, sign = 1;
+    if (tokens[i].plain === '-' && tokens[i + 1] && (digits(tokens[i + 1]) || look(tokens[i + 1]) !== undefined)) { sign = -1; j++; }
+    let total = 0, cur = 0, read = 0, end = j;
+    let decimals = '';
+    for (; j < tokens.length; j++) {
+      const t = tokens[j];
+      if (digits(t)) {
+        if (read) break;
+        cur = Number(t.plain);
+        if (Number.isNaN(cur)) break; // "3.10.2"
+        if (t.plain.includes('.')) decimals = t.plain.slice(t.plain.indexOf('.'));
+      } else {
+        const v = look(t);
+        if (v === undefined) {
+          const next = tokens[j + 1];
+          // 10点30 is a time of day: in Chinese a decimal is said in Chinese digits on both sides of the point.
+          const figures = language !== 'Simplified Chinese' && digits(next);
+          if (read && !decimals && lang.point.includes(t.plain) && next && (figures || look(next)! < 100)) {
+            let k = j + 1;
+            for (decimals = '.'; k < tokens.length && (digits(tokens[k]) || look(tokens[k])! < 100); k++) decimals += digits(tokens[k]) ? tokens[k].plain : look(tokens[k]);
+            end = k; read++;
+            // "three point five million"
+            if (look(tokens[k] ?? t)! >= THOUSAND) { total = (total + Number(cur + decimals)) * look(tokens[k])!; cur = 0; decimals = ''; end = k + 1; }
+          }
+          if (read && !decimals && lang.join.includes(t.plain) && tokens[j + 1] && look(tokens[j + 1]) !== undefined) continue;
+          break;
+        }
+        if (v >= THOUSAND) {
+          if (decimals) { cur = Number(Math.trunc(cur) + decimals); decimals = ''; }
+          total += (cur || 1) * v; cur = 0;
+        } else if (v === HUNDRED) {
+          const low = cur % HUNDRED;
+          cur += (low || 1) * HUNDRED - low;
+        } else if (!read) cur = v;
+        else if (!decimals && v > HUNDRED && cur % THOUSAND === 0 && (cur || total)) cur += v; // mil novecientos
+        else if (decimals) break;
+        else if (language === 'French' && v === 20 && cur % 100 === 4) cur += 76; // quatre-vingts
+        else if (v === 10 && language === 'Simplified Chinese') cur += (cur % 10 || 1) * 10 - cur % 10;
+        else if (v < 10 && v > 0 && cur % 10 === 0 && cur) cur += v;
+        else if (v < 10 && v > 0 && !cur && total) cur = v;
+        else if (v >= 10 && v < 100 && ((cur % 100 === 0 && (cur || total)) || (unitsFirst && cur % 100 < 10)
+          || (language === 'French' && v < 20 && (cur % 100 === 60 || cur % 100 === 80)))) cur += v;
+        else break;
+      }
+      read++;
+      end = j + 1;
+    }
+    if (!read) { if (tokens[i].plain !== '-') out.push(tokens[i]); i++; continue; }
+    const big = decimals.length > 1 && !total ? `${Math.trunc(cur)}${decimals}` : String(total + cur);
+    const value = sign < 0 ? `-${big.replace(/^-/, '')}` : big;
+    // "one of them", "ein Metall": a 1 that may be no number at all.
+    const soft = end - i === 1 && lang.one.includes(tokens[i].plain);
+    out.push({ word: tokens[i].word, plain: value, value, soft });
+    i = end;
+  }
+  // Years said in two halves, "nineteen forty five", or figure by figure, 一九四九.
+  const figure = (t?: Token) => !!t && language === 'Simplified Chinese' && /^[零〇一二三四五六七八九]$/.test(t.word);
+  for (let i = 0; i < out.length - 1; i++) {
+    const [a, b] = [Number(out[i].value), Number(out[i + 1].value)];
+    if (a >= 11 && a <= 20 && b >= 10 && b <= 99) {
+      out.splice(i, 2, { word: out[i].word, plain: String(a * 100 + b), value: String(a * 100 + b) });
+    } else if (figure(out[i]) && figure(out[i + 1])) {
+      let j = i + 1, value = String(a);
+      while (figure(out[j])) value += out[j++].value;
+      out.splice(i, j - i, { word: out[i].word, plain: value, value });
+    }
+  }
+  return out;
+}
+
+/** The same numbers in the same order; a soft 1 may be there or not. */
+export function sameNumbers(a: Token[], b: Token[]): boolean {
+  let i = 0, j = 0;
+  while (i < a.length || j < b.length) {
+    if (i < a.length && j < b.length && a[i].value === b[j].value) { i++; j++; }
+    else if (a[i]?.soft) i++;
+    else if (b[j]?.soft) j++;
+    else return false;
+  }
+  return true;
+}
