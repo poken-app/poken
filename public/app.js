@@ -1063,7 +1063,7 @@ function appendToEntry(entry, chunk, options) {
 }
 
 // Tidying trims a closed line, so a sentence added afterwards would run into it.
-const spaced = (entry, more) => (/[.?!]$/.test(entry.rawText) && !/^\s/.test(more) ? " " : "") + more;
+const spaced = (entry, more) => (/[.?!]$/.test(entry.rawText) && !/^\s/.test(more) && !(/\d\.$/.test(entry.rawText) && /^\d/.test(more)) ? " " : "") + more;
 
 function scheduleLiveCleanup(entry) {
   if (!entry || !entry.rawText.trim()) return;

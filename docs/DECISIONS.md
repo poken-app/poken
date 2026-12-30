@@ -42,3 +42,7 @@ Append decisions here as they are made (date, decision, why).
 - 2026-12-28: **A Learn topic keeps its ids through a sign-out.** The same person coming back saves over the same rows.
   Nobody else can: the topic has an owner, and it is cleared from the screen when a different account signs in. Giving it
   new ids at sign-out, as before, saved the whole topic twice.
+- 2026-12-29: **A tidied transcript line that changes a digit number, or gains or loses a negation, is dropped** and the
+  line as heard stays. The prompt asks the model not to convert between number words and digits; a conversion is refused.
+  It knowingly misses: a number word changed to another number word, a negation moved between clauses, "not" swapped for
+  "never", "un-"/"in-" words, units.
