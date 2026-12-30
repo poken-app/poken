@@ -1340,6 +1340,10 @@ function buildServer(): http.Server {
       sendJson({ type: 'session_state', resumeToken: buildResumeToken() });
     }
 
+    // ponytail: at most one token a second, so the last second before a drop can still be lost
+    let sayingPush: NodeJS.Timeout | null = null;
+    const pushSayingSoon = () => { sayingPush ??= setTimeout(() => { sayingPush = null; if (!handoverStarted) pushSessionState(); }, 1_000); };
+
     /** Ask the client to reconnect with a resume token. Idempotent. */
     function beginHandover(reason: string, opts: { dropHandles?: boolean } = {}) {
       if (handoverStarted || tearingDown || socket.readyState !== WebSocket.OPEN) return;
@@ -1539,8 +1543,6 @@ function buildServer(): http.Server {
       switchLanguage(SCRIPT_LANGUAGE[script], 'detected');
     }
 
-    let sayingPush: NodeJS.Timeout | null = null;
-
     /** Teacher ASR chunk: language-enforced, logged, relayed. */
     function ingestTeacherTranscript(rawChunk: string) {
       if (!teacherHasSpoken) {
@@ -1556,8 +1558,6 @@ function buildServer(): http.Server {
       foreignRun = false;
       teacherTranscriptBuf = joinChunk(teacherTranscriptBuf, chunk);
       sendJson({ type: 'teacher_transcript', text: chunk });
-      // ponytail: at most one token a second, so the last second before a drop can still be lost
-      sayingPush ??= setTimeout(() => { sayingPush = null; if (!handoverStarted) pushSessionState(); }, 1_000);
       // Words held back by a new session are transcribed after speech_end has already settled: settle again.
       // Every word restarts the wait, or a slow transcript is logged in two pieces, with a word cut in half.
       if (!teacherSpeaking && !reflectionRequested) {
@@ -1864,6 +1864,7 @@ function buildServer(): http.Server {
             if (!replaced) handleSessionMeta('solo', message);
             if (message.serverContent?.inputTranscription?.text) {
               ingestTeacherTranscript(message.serverContent.inputTranscription.text);
+              pushSayingSoon();
             }
             if (replaced) return;
             if (message.serverContent?.outputTranscription?.text) {
