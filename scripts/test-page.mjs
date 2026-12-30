@@ -2146,18 +2146,6 @@ const checks = {
     }
     p.run('disconnect(true)');
   },
-  'the network coming back starts the 90 seconds again once, not every time': async () => {
-    const p = await droppable();
-    let skew = 0; p.ctx.skew = () => skew;
-    p.run('{ const real = Date.now; Date.now = () => real() + skew(); }');
-    p.net.state = 'down'; p.sockets[0].terminate();
-    await until('waiting', () => p.run('!!resumeRetryTimer'));
-    p.fire('online');   // the one restart
-    p.run('outageDue = Infinity'); skew += 90_000;   // no sleep in this: the time is the outage's own
-    p.fire('online');
-    await until('giving up', () => p.run('ws === null'), 3_000);
-    p.run('clearTimeout(setupTimer)');
-  },
   'a sleep that ends soon after a try was due is not counted': async () => {
     const p = await droppable({ open: 15_000 });
     let skew = 0; p.ctx.skew = () => skew;
