@@ -29,6 +29,15 @@
     console.warn(`[Poken][Auth] ${what}${detail ? `: ${detail}` : ""}`);
   };
 
+  // No request to Supabase may wait for ever: the screens say what failed, but only once it has. A picture
+  // gets longer, for a slow line. A plain abort(): supabase-js does not try an AbortError again.
+  function limited(url, options = {}) {
+    const stop = new AbortController();
+    options.signal?.addEventListener("abort", () => stop.abort());
+    setTimeout(() => stop.abort(), String(url).includes("/storage/") ? 120_000 : 30_000);
+    return fetch(url, { ...options, signal: stop.signal });
+  }
+
   // ── Client (lazy, memoized) ──────────────────────────────────────────────
   let clientPromise = null;
   const resetHooks = [];
@@ -38,6 +47,7 @@
         .then(({ createClient }) => {
           const sb = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
             auth: { flowType: "pkce" },
+            global: { fetch: limited },
           });
           sb.auth.onAuthStateChange(() => { for (const fn of resetHooks) { try { fn(); } catch (_) {} } });
           return sb;
@@ -97,7 +107,9 @@
   async function signIn(screen) {
     writeReturn(screen);
     try {
-      const sb = await client();
+      // A host that takes the connection and then says nothing would leave the button dead for good.
+      const late = new Promise((_, no) => setTimeout(() => no(new Error("sign-in script timed out")), 30000));
+      const sb = await Promise.race([client(), late]);
       const { error } = await sb.auth.signInWithOAuth({
         provider: "google",
         options: { redirectTo: location.origin + location.pathname },
@@ -107,6 +119,8 @@
     } catch (err) {
       warn("signIn failed", err);
       takeReturn();   // never left, so the record would be stale
+      // Reload: the browser may remember that the sign-in script did not load.
+      window.alert("Couldn't start Google sign-in. Check your connection, then reload the page and try again.");
       return false;
     }
   }
@@ -119,6 +133,10 @@
       return true;
     } catch (err) {
       warn("signOut failed", err);
+      // A failed sign-out usually forgets the session all the same. With an expired one and no network it
+      // does not, and the next person at this computer would still be signed in.
+      const still = await client().then(sb => sb.auth.getSession()).catch(error => ({ error }));
+      if (still.error || still.data?.session) window.alert("Couldn't sign out. Check your connection and try again.");
       return false;
     }
   }
@@ -201,6 +219,8 @@
       if (urlError) throw new Error(urlError);
     } catch (err) {
       warn("sign-in callback failed", err);
+      // Not after a cancel on Google's page: they know.
+      if ((query.get("error") || hash.get("error")) !== "access_denied") window.alert("Google sign-in didn't finish. Try again.");
     } finally {
       cleanAuthUrl();
     }

@@ -6,11 +6,13 @@
 import WebSocket from 'ws';
 
 const BASE = process.env.BASE || 'wss://poken.live';
+// The server only accepts its own site's origin (or localhost outside production).
+const ORIGIN = process.env.ORIGIN || (/localhost|127\.0\.0\.1/.test(BASE) ? 'http://localhost:8000' : 'https://poken.live');
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 
 function connect(query, { resume, notes } = {}) {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(`${BASE}/ws/live?${query}${resume ? '&resume=1' : ''}`);
+    const ws = new WebSocket(`${BASE}/ws/live?${query}${resume ? '&resume=1' : ''}`, { origin: ORIGIN });
     const state = { ws, ready: false, token: null, handover: null, materialsContext: '', transcript: [], audioChunks: 0, closed: null, debug: [] };
     ws.on('open', () => {
       if (resume) ws.send(JSON.stringify({ type: 'resume', token: resume.token, materialsContext: resume.materialsContext }));

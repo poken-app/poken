@@ -48,7 +48,7 @@
     screenEl.style.display = "block";
     screenEl.classList.add("fade-in");
     setTimeout(() => screenEl.classList.remove("fade-in"), 300);
-    render();
+    if (rows.length) render(); else listEl.replaceChildren();   // not "Nothing open" before the answer is here
     load();
   }
 
@@ -62,17 +62,28 @@
     else if (landing) landing.style.display = "flex";
   }
 
+  let loads = 0;
+  let more = false;   // the database holds older ones than the list asks for
+  const dismissed = new Set();   // a list asked for before the × landed still holds them
+  let unread = false;   // the last load failed
   async function load() {
-    const s = store();
-    if (!s || !user) { rows = []; render(); return; }
-    rows = await s.listOpenQuestions();
+    const s = store(), run = ++loads;
+    if (!s || !user) { rows = []; unread = false; render(); return; }
+    const list = await s.listOpenQuestions();
+    if (run !== loads) return;   // loaded again since, maybe for another account
+    rows = (list || []).filter(r => !dismissed.has(r.id)).slice(0, 200);
+    more = list?.length > 200;
+    unread = !list;
     render();
   }
 
   function render() {
     listEl.replaceChildren();
+    if (user && window.pokenQuestionsPending === user.id) listEl.append(el("div", "q-empty", "Questions from your last lesson are not saved yet. Keep this tab open and look again in a minute."));
+    if (user && window.pokenQuestionsLost === user.id) listEl.append(el("div", "q-empty", "Questions from a recent lesson couldn't be saved, so they are not here."));
     if (!rows.length) {
-      listEl.append(el("div", "q-empty", "Nothing open. Teach something and see what your students ask."));
+      listEl.append(el("div", "q-empty", unread ? "Couldn't load your questions. Check your connection and try again."
+        : "Nothing open. Teach something and see what your students ask."));
       return;
     }
     for (const [topicTitle, items] of groupByTopic(rows)) {
@@ -87,6 +98,7 @@
       for (const q of items) block.append(itemEl(q, topicTitle));
       listEl.append(block);
     }
+    if (more) listEl.append(el("div", "q-empty", "These are your newest 200 open questions. Close some to see older ones."));
   }
 
   function itemEl(q, topicTitle) {
@@ -116,6 +128,7 @@
     const e = document.createElement(tag);
     if (className) e.className = className;
     if (text != null) e.textContent = text;
+    if (className === "q-text" || className === "q-topic-name") e.dir = "auto";
     return e;
   }
 
@@ -128,9 +141,18 @@
 
   async function closeIt(q) {
     const s = store();
-    rows = rows.filter(r => r.id !== q.id);   // optimistic: the row is gone either way
+    dismissed.add(q.id);
+    const at = [...listEl.querySelectorAll(".q-x")].indexOf(document.activeElement);
+    rows = rows.filter(r => r.id !== q.id);   // at once, before the network answers
     render();
-    if (s) await s.closeOpenQuestion(q.id);
+    if (at >= 0) { const left = listEl.querySelectorAll(".q-x"); (left[at] || left[at - 1] || backBtn)?.focus(); }   // the keyboard stays put
+    if (s && !(await s.closeOpenQuestion(q.id))) {   // it is still open: show it again, and say why it is back
+      dismissed.delete(q.id);
+      await load();
+      // Closed all the same when only the answer was lost: the list just read does not have it.
+      if (!unread && !rows.some(r => r.id === q.id)) return;
+      listEl.prepend(el("div", "q-empty", "Couldn't close that question. Check your connection and try again."));
+    }
   }
 
   // Read about it in Learn Mode, at the paragraph most likely to answer it. The question stays open.
@@ -139,10 +161,12 @@
     const was = btn.textContent;
     btn.textContent = "Opening…";
     try {
-      const ok = await window.pokenLearnFromQuestion?.({
-        topicId: q.topicId, topicTitle: q.topicTitle, question: q.question,
+      const opening = window.pokenLearnFromQuestion?.({
+        topicId: q.topicId, topicTitle: q.topicTitle, question: q.question, language: q.language,
       });
-      if (ok) { hide(); return; }
+      if (opening) hide();   // Learn is up already; left underneath, this screen outlives a Back
+      if (await opening) return;
+      screenEl.style.display = "block";
       btn.textContent = "No saved notes";
       setTimeout(() => { btn.textContent = was; btn.disabled = false; }, 2500);
     } catch (err) {
@@ -183,13 +207,24 @@
     rows = rows.filter(r => r.id !== seed.id);
   };
 
+  // Another account can sign in before the lesson ends; its questions are not theirs.
+  let teacher = null;
+  window.pokenLessonStarts = () => { teacher = user?.id; };
+
   // Saves what a reflection found. Called by app.js with the session's topic.
   window.pokenSaveOpenQuestions = async (topic, data) => {
     const s = store();
     const list = Array.isArray(data?.openQuestions) ? data.openQuestions : [];
-    if (!s || !user || !list.length || !topic?.title) return 0;
-    const withIds = list.map(q => ({ id: crypto.randomUUID(), question: q.question, reason: q.reason }));
-    return s.saveOpenQuestions(topic, withIds);
+    if (!s || !user || (teacher && teacher !== user.id) || !list.length || !topic?.title) return 0;
+    const uid = user.id;   // the account may change while the list is read
+    // A question still open is not saved twice: a seeded one that went unanswered comes back here.
+    // Only sentence punctuation is ignored: C++ and C, or x > 0 and x < 0, are different questions.
+    const key = (t) => String(t).toLowerCase().replace(/[.,;:?](?=\s|$)|["'“”‘’«»。，、？！；：؟،।…]/gu, " ").replace(/\s+/g, " ").trim();
+    const open = await s.listOpenQuestions() || await s.listOpenQuestions() || [];   // a failed read would save every question twice
+    const have = new Set(open.filter(q => q.topicTitle === topic.title.trim()).map(q => key(q.question)));
+    const withIds = list.filter(q => !have.has(key(q.question)) && have.add(key(q.question)))
+      .map(q => ({ id: crypto.randomUUID(), question: q.question, reason: q.reason }));
+    return s.saveOpenQuestions(topic, withIds, undefined, uid);
   };
 
   linkEl.addEventListener("click", show);
@@ -199,10 +234,11 @@
   // undo a restore that just re-opened it after the Google redirect.
   window.pokenAuth?.onAuthChange((u) => {
     const wasSignedIn = !!user;
+    if (user?.id !== u?.id) { loads++; rows = []; listEl.replaceChildren(); }   // they were the last person's
     user = u;
+    teacher ||= u?.id;   // a lesson begun signed out is of whoever signs in during it
     linkEl.hidden = !u;
     if (!u) {
-      rows = [];
       if (wasSignedIn && screenEl.style.display === "block") toLanding();
     } else if (screenEl.style.display === "block") {
       load();

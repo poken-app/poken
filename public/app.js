@@ -2,6 +2,14 @@
  * Poken — Frontend: mic/camera, WebSocket, whiteboard, transcript, coaching, playback.
  */
 
+// Only a device that never had room for the app gets the desktop-only screen. Over a tablet made small mid-lesson
+// (split screen) it would hide Mute and End while the mic and camera are on.
+function noteRoom() {
+  if (getComputedStyle(document.getElementById("mobile-block")).display === "none") document.body.classList.add("had-room");
+}
+noteRoom();
+window.addEventListener("resize", noteRoom);
+
 // ── DOM refs ─────────────────────────────────────────────────────────────────
 const landingScreen   = document.getElementById("landing-screen");
 const setupScreen     = document.getElementById("setup-screen");
@@ -59,6 +67,7 @@ const resizerRight     = document.getElementById("resizerRight");
 const toggleTranscriptBtn = document.getElementById("toggleTranscriptBtn");
 const toggleCoachingBtn   = document.getElementById("toggleCoachingBtn");
 const cameraDragHandle    = document.getElementById("cameraDragHandle");
+const setupError          = document.getElementById("setupError");
 const uploadMaterialBtn   = document.getElementById("uploadMaterialBtn");
 const sessionFileInput    = document.getElementById("sessionFileInput");
 const sessionToast        = document.getElementById("sessionToast");
@@ -121,6 +130,7 @@ class AmbientVisualizer {
   }
 
   start() {
+    this.stop(); // a double click starts twice, and only the newest loop could be stopped
     this.initWaves();
     this.time = 0;
     this.resize();
@@ -153,7 +163,8 @@ let selectedPersona  = "eager";
 const sessionPersonaEl = document.getElementById("sessionPersona");
 if (sessionPersonaEl) {
   sessionPersonaEl.addEventListener("change", () => {
-    if (wsOpen()) ws.send(JSON.stringify({ type: "set_persona", persona: sessionPersonaEl.value }));
+    // Before the lesson is ready the server drops it; Tab reaches this picker behind the loading screen.
+    if ((wsOpen() && sessionReady) || handoverInProgress) wsSend(JSON.stringify({ type: "set_persona", persona: sessionPersonaEl.value }));
     else sessionPersonaEl.value = selectedPersona;
   });
 }
@@ -184,18 +195,21 @@ let awaitingReflection = false;
 
 // ── Session handover / resume ────────────────────────────────────────────────
 // Cloud Run closes the WebSocket at the request timeout (3600s). The server
-// issues a resume token after every teacher turn; on handover or any
-// unexpected close we reconnect with it and the student picks the lesson back
+// issues a resume token after every turn and whenever else what it holds changes;
+// on handover or any unexpected close we reconnect with it and the student picks the lesson back
 // up. Outgoing frames are queued while the replacement socket connects.
 let resumeToken        = null;
 let materialsContext   = "";   // server-analyzed materials, handed back on resume so vision never re-runs
 let handoverInProgress = false;
 let handoverQueue      = [];
 let resumeFailures     = 0;
+let shortSessions      = 0;    // sessions in a row that the server gave up on soon after they were ready
+let stableTimer        = null; // running while a new connection is too young to count as recovered
 let resumeRetryTimer   = null;
 let oldWs              = null; // socket being replaced; kept open until the new one is ready
-const HANDOVER_QUEUE_MAX  = 400; // ≈50s of speech at 128ms chunks
+const HANDOVER_AUDIO_BYTES = 1_600_000; // 50 s of 16 kHz speech
 const RESUME_MAX_FAILURES = 3;
+const STABLE_SESSION_MS   = 60_000; // Gemini can accept a session and then close it, so session_ready alone proves nothing
 const STORED_SESSION_KEY  = "poken_session";
 const STORED_SESSION_TTL_MS = 15 * 60 * 1000;
 
@@ -203,22 +217,65 @@ function wsOpen() {
   return !!ws && ws.readyState === WebSocket.OPEN;
 }
 
-/** Send to the live socket, or queue it during a handover. */
+/** Send to the live socket, or queue it during a handover. The new socket opens a second or two before
+ *  the server can use what arrives on it, so an open socket is not enough: session_ready ends the handover. */
 function wsSend(payload) {
-  if (wsOpen()) { try { ws.send(payload); } catch (_) {} return; }
   if (handoverInProgress) {
     handoverQueue.push(payload);
-    if (handoverQueue.length > HANDOVER_QUEUE_MAX) handoverQueue.shift();
+    // Full: drop the oldest audio, never a message.
+    if (handoverQueue.reduce((sum, f) => sum + (f.byteLength || 0), 0) > HANDOVER_AUDIO_BYTES) handoverQueue.splice(handoverQueue.findIndex(f => f.byteLength), 1);
+  } else {
+    noteTyped(payload);
+    if (wsOpen()) { try { ws.send(payload); } catch (_) {} }
+  }
+}
+// Typed lines sent and not yet answered with typed_ok. One lost on the way (a drop, or a handover that was
+// already on its way here) goes again on the next connection.
+let unheard = [];
+let typedUnanswered = 0;   // when the server took the last typed line, until the student says anything
+function noteTyped(frame) {
+  if (typeof frame === "string" && frame.startsWith('{"type":"text_input"')) unheard.push(frame);
+}
+
+// The server takes messages up to 1 MB, so files go in pieces. A multiple of 4 keeps each one valid base64.
+const FILE_PIECE_CHARS = 700_000;
+function sendFile(sock, { name, mimeType, base64 }) {
+  for (let i = 0; i < base64.length; i += FILE_PIECE_CHARS) {
+    sock.send(JSON.stringify({ type: "material_file", name, mimeType, base64: base64.slice(i, i + FILE_PIECE_CHARS), last: i + FILE_PIECE_CHARS >= base64.length }));
   }
 }
 
+// Goes up whenever a screen that uses the camera or mic is left. The browser can take seconds to hand
+// over a stream (a permission prompt), and one that arrives after that must be switched off, not used.
+let mediaGeneration = 0;
+let mediaStarting = -1; // the generation whose camera and mic are being opened
+class LeftScreen extends Error {}
+async function openMedia(request, generation = mediaGeneration) {
+  const stream = await request;
+  if (generation === mediaGeneration) return stream;
+  stream.getTracks().forEach(t => t.stop());
+  throw new LeftScreen("left the screen");
+}
+
+// Closing the tab or the browser's Back ends the lesson and Resume with it. Only the browser's own "Leave site?" can ask.
+window.addEventListener("beforeunload", e => {
+  if (!resumeToken || (sessionScreen.style.display !== "flex" && !awaitingReflection)) return;
+  e.preventDefault();
+  e.returnValue = "";
+});
+
+let accountId, lessonAccount; // who is signed in, and who started the lesson
+let resumedLearnTopic = null; // the Learn tree does not survive a reload; which topic it was must
 function storeSessionForResume() {
-  if (!resumeToken) return;
+  // A lesson still running after its owner left must not come back as the next person's "Resume last session".
+  if (!resumeToken || (lessonAccount && lessonAccount !== accountId)) return;
   try {
     sessionStorage.setItem(STORED_SESSION_KEY, JSON.stringify({
       token: resumeToken,
+      owner: lessonAccount,
       materialsContext,
-      settings: { topic: sessionTopic, language: sessionLanguage, persona: selectedPersona, materials: sessionMaterials },
+      // materials is the box only: Learn notes are not the teacher's typing, and materialsContext already has them.
+      settings: { topic: sessionTopic, language: sessionLanguage, persona: selectedPersona, materials: materialsEl.value, seed: window.pokenSeedQuestion, learnTopic: window.pokenLearnTopicId?.(sessionTopic) || resumedLearnTopic },
       savedAt: Date.now(),
     }));
   } catch (_) {}
@@ -230,6 +287,8 @@ function loadStoredSession() {
     if (!raw) return null;
     const data = JSON.parse(raw);
     if (!data || !data.token || Date.now() - (data.savedAt || 0) > STORED_SESSION_TTL_MS) return null;
+    // An account that changed while the page was away is never announced as a change.
+    if (data.owner && data.owner !== accountId) return null;
     return data;
   } catch (_) { return null; }
 }
@@ -269,6 +328,11 @@ function clearDebugPanel() {
   const panel = document.getElementById("debugPanel");
   if (panel) panel.style.display = "none";
 }
+document.getElementById("debugDismissBtn")?.addEventListener("click", clearDebugPanel);
+// **bold** that hugs words. Python's x**2 and 2**x are not bold. No lookbehind here: before Safari 16.4
+// it is a syntax error, and then no lesson starts.
+const BOLD = /(^|[^A-Za-z0-9_*])\*\*([^\s*](?:(?:[^*\n]|\*(?!\*))*?[^\s*([{])??)\*\*/g;   // f(**kw), g(**kw) is not bold
+
 function escapeHtml(s) {
   const d = document.createElement("div");
   d.textContent = s;
@@ -281,6 +345,10 @@ const RECV_SAMPLE_RATE        = 24000;
 const BUFFER_SIZE             = 2048;
 const SILENCE_BUFFERS_BEFORE_END = 18;
 const SPEECH_ENERGY_THRESHOLD = 0.006;
+// A fan or hum above that would hold a turn open for ever, so speech must also stand out from the quietest buffer
+// of the last 5 s. ponytail: a sound held level for longer than that counts as noise; raise the window if it matters.
+const NOISE_WINDOW_BUFFERS = 39; // 128 ms each
+const NOISE_MARGIN = 2.5;
 // When student audio is playing through speakers, the mic picks up echo.
 // Use a higher threshold during playback so only real teacher speech triggers VAD,
 // not speaker echo. This prevents both false interruptions and hallucinated teacher turns.
@@ -294,6 +362,7 @@ let vadInSpeech     = false;
 let vadSilenceCount = 0;
 let vadPendingCount  = 0;
 let vadPendingFrames = [];   // onset audio held until speech is confirmed
+let noiseBuffers = [];       // loudness of the energy detector's last buffers
 
 // ── Speech detection: Silero VAD + SpeechGate (public/speech-gate.js) ────────
 // The energy check above treats any loud sound as speech, so desk slams and whispers cut the
@@ -355,6 +424,7 @@ let cameraFloatTop = 0;
 // Frame sending
 let frameInterval   = null;
 let lastSpeechFrameTime = 0;
+let lastWordsHeardAt = 0;   // the server's last transcript of the teacher
 let lastSilentFrameTime = 0;
 const SILENT_FRAME_INTERVAL_MS = 8000; // send one camera frame every 8s when silent (for visual context without triggering hallucination)
 const FRAME_SPEECH_WINDOW_MS = 4000;
@@ -368,6 +438,7 @@ let currentTeacherEntry = null;
 let currentStudentEntry = null;
 let lastTeacherFinalizedAt = 0;
 let lastStudentFinalizedAt = 0;
+const lastEntryOf = {};   // the last spoken line of each: the one that words arriving just after it closed belong to
 const STALE_CHUNK_WINDOW_MS = 600;
 const liveCleanupTimers = new Map();
 const liveCleanupInFlight = new Map();
@@ -397,6 +468,7 @@ let idleCountdownSec = IDLE_COUNTDOWN_SEC;
 const fileDropZone = document.getElementById("fileDropZone");
 const fileInput    = document.getElementById("fileInput");
 let uploadedFiles  = []; // { name, mimeType, base64, size }
+let filesReading   = 0;  // calls to processFiles still waiting for a file
 
 // Panel resizing and toggles
 const TRANSCRIPT_DEFAULT_WIDTH = 300;
@@ -493,6 +565,7 @@ function setSetupPreviewPlaceholder(previewEl, text) {
 }
 
 function stopSetupHardware() {
+  mediaGeneration++;
   if (setupMicAnimationId) {
     cancelAnimationFrame(setupMicAnimationId);
     setupMicAnimationId = null;
@@ -523,7 +596,7 @@ async function startSetupHardware() {
   const previewEl = document.getElementById("setupPreviewVideo");
   const barEl = document.getElementById("setupMicBar");
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: MIC_AUDIO_CONSTRAINTS });
+    const stream = await openMedia(navigator.mediaDevices.getUserMedia({ video: true, audio: MIC_AUDIO_CONSTRAINTS }));
     setupPreviewStream = stream;
     if (previewEl) {
       previewEl.innerHTML = "";
@@ -557,6 +630,7 @@ async function startSetupHardware() {
     }
     tick();
   } catch (e) {
+    if (e instanceof LeftScreen) return;
     console.warn("[Poken] Setup hardware:", e);
     if (previewEl) setSetupPreviewPlaceholder(previewEl, "Camera unavailable");
   }
@@ -567,8 +641,10 @@ getStartedBtn.addEventListener("click", () => {
   playButtonSound("confirm");
   landingScreen.classList.add("fade-out");
   setTimeout(() => {
-    landingScreen.style.display = "none";
     landingScreen.classList.remove("fade-out");
+    if (landingScreen.style.display === "none") return;   // a double click, or another screen was opened meanwhile
+    landingScreen.style.display = "none";
+    setupError.hidden = true;
     setupScreen.style.display = "block";
     setupScreen.classList.add("fade-in");
     setTimeout(() => setupScreen.classList.remove("fade-in"), 300);
@@ -584,12 +660,28 @@ getStartedBtn.addEventListener("click", () => {
 
 // ── Persona selection ────────────────────────────────────────────────────────
 const personaCards = document.querySelectorAll(".persona-card");
-personaCards.forEach(card => {
-  card.addEventListener("click", () => {
-    personaCards.forEach(c => c.classList.toggle("selected", c === card));
-    selectedPersona = card.dataset.persona;
+function markPersona() {
+  personaCards.forEach(c => {
+    const on = c.dataset.persona === selectedPersona;
+    c.classList.toggle("selected", on);
+    c.setAttribute("aria-pressed", String(on));
   });
+}
+/** Lets the keyboard use an element that is not a real button. */
+function keyboardButton(el) {
+  el.tabIndex = 0;
+  el.setAttribute("role", "button");
+  el.addEventListener("keydown", (e) => {
+    if (e.target !== el || (e.key !== "Enter" && e.key !== " ")) return;
+    e.preventDefault();
+    el.click();
+  });
+}
+personaCards.forEach(card => {
+  keyboardButton(card);
+  card.addEventListener("click", () => { selectedPersona = card.dataset.persona; markPersona(); });
 });
+markPersona();
 
 if (customTopic) {
   customTopic.addEventListener("input", updateStartButton);
@@ -598,8 +690,11 @@ if (customTopic) {
 
 function updateStartButton() {
   const hasTopic = !!customTopic?.value.trim();
-  startBtn.disabled = !hasTopic;
-  startBtn.textContent = hasTopic ? "Start teaching" : "Enter a topic";
+  // A file kept in iCloud is fetched as it is read: a lesson started meanwhile would go without it.
+  startBtn.disabled = !hasTopic || filesReading > 0;
+  const label = filesReading > 0 ? "Reading your files\u2026" : hasTopic ? "Start teaching" : "Enter a topic";
+  // Written only when it changes: on a translated page a rewrite on blur takes away the node under the finger, and the click is lost.
+  if (startBtn.said !== label) startBtn.textContent = startBtn.said = label;
 }
 
 function getSelectedTopic() {
@@ -616,13 +711,21 @@ const ACCEPTED_TYPES = new Set([
   "image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp",
   "text/plain", "text/markdown", "text/csv",
   "video/mp4", "video/quicktime", "video/webm", "video/x-msvideo", "video/mpeg",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 ]);
-const MAX_FILE_SIZE = 100 * 1024 * 1024;
-// Fallbacks for files the browser reports with an empty MIME type.
+// api/server.ts enforces the same limits; these are here so the teacher gets a clear reason.
+const MAX_FILES = 5;
+const MAX_FILE_SIZE = 12 * 1024 * 1024;
+const MAX_TOTAL_FILE_SIZE = 30 * 1024 * 1024;
+// By file ending, before the browser's word for it: that can be empty, and a CSV is an Excel file to
+// Firefox on a Windows PC with Office, which would be refused.
 const EXT_MIME_TYPES = {
   md: "text/markdown", txt: "text/plain", csv: "text/csv", pdf: "application/pdf",
   jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif", webp: "image/webp",
   mp4: "video/mp4", mov: "video/quicktime", webm: "video/webm", avi: "video/x-msvideo",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 };
 const fileExt = (name) => name.split(".").pop().toLowerCase();
 
@@ -630,7 +733,9 @@ const fileExt = (name) => name.split(".").pop().toLowerCase();
 function readFileBase64(file) {
   return new Promise((resolve) => {
     const reader = new FileReader();
-    reader.onload = () => resolve(reader.result.split(",")[1]);
+    reader.onload = () => resolve(reader.result.split(",")[1] || "");
+    reader.onerror = reader.onabort = () => resolve("");
+    setTimeout(() => reader.abort(), 120_000);   // Start waits for it
     reader.readAsDataURL(file);
   });
 }
@@ -648,8 +753,26 @@ function formatFileSize(bytes) {
   return (bytes / (1024 * 1024)).toFixed(1) + " MB";
 }
 
-function renderFileList() {
+/** Why `file` can't be added next to `others`, or "" when it can. */
+function fileProblem(file, mimeType, others = []) {
+  if (!ACCEPTED_TYPES.has(mimeType)) return `Your student can't read "${file.name}". Try a PDF, slides, Word, an image or text.`;
+  if (!file.size) return `"${file.name}" is empty.`;
+  if (file.size > MAX_FILE_SIZE) return `"${file.name}" is too big (${formatFileSize(file.size)}). The limit is ${formatFileSize(MAX_FILE_SIZE)}.`;
+  if (others.length >= MAX_FILES) return `"${file.name}" wasn't added. A lesson can take ${MAX_FILES} files.`;
+  if (others.reduce((sum, f) => sum + f.size, file.size) > MAX_TOTAL_FILE_SIZE) return `"${file.name}" wasn't added. Files can add up to ${formatFileSize(MAX_TOTAL_FILE_SIZE)}.`;
+  return "";
+}
+
+function renderFileList(problem = "") {
   const zone = fileDropZone;
+  zone.querySelector(".file-drop-problem")?.remove();
+  if (problem) {
+    const note = document.createElement("div");
+    note.className = "file-drop-problem";
+    note.setAttribute("role", "alert");
+    note.textContent = problem;
+    zone.prepend(note);
+  }
   zone.querySelector(".file-list")?.remove();
   zone.querySelector(".file-drop-add-more")?.remove();
 
@@ -694,29 +817,27 @@ function renderFileList() {
 }
 
 async function processFiles(files) {
+  const list = uploadedFiles; // a new lesson or topic replaces it, and a late read is not for that one
+  let problem = "";
+  filesReading++;
+  updateStartButton();
   for (const file of files) {
-    const mimeType = file.type || EXT_MIME_TYPES[fileExt(file.name)];
-
-    if (!ACCEPTED_TYPES.has(mimeType)) {
-      // Word files: best-effort read as plain text; anything else unsupported is skipped.
-      if (/\.(doc|docx)$/i.test(file.name)) {
-        try {
-          const text = await file.text();
-          uploadedFiles.push({ name: file.name, mimeType: "text/plain", base64: btoa(unescape(encodeURIComponent(text))), size: file.size });
-        } catch (_) {}
-      }
-      continue;
-    }
-
-    if (file.size > MAX_FILE_SIZE) continue;
     if (uploadedFiles.some(f => f.name === file.name && f.size === file.size)) continue;
-
-    uploadedFiles.push({ name: file.name, mimeType, base64: await readFileBase64(file), size: file.size });
+    const mimeType = EXT_MIME_TYPES[fileExt(file.name)] || file.type;
+    const why = fileProblem(file, mimeType, uploadedFiles);
+    if (why) { problem ||= why; continue; }
+    const base64 = await readFileBase64(file);
+    if (base64) list.push({ name: file.name, mimeType, base64, size: file.size });
+    else problem ||= `Couldn't read "${file.name}".`;
   }
-  renderFileList();
+  filesReading--;
+  updateStartButton();
+  renderFileList(problem);
 }
 
 fileDropZone.addEventListener("click", () => fileInput.click());
+keyboardButton(fileDropZone);
+fileDropZone.setAttribute("aria-label", "Add study materials");
 
 fileInput.addEventListener("change", () => {
   if (fileInput.files.length) processFiles(Array.from(fileInput.files));
@@ -765,9 +886,11 @@ function setMicActive(active) {
 }
 
 function setStatus(msg, type) {
-  statusText.textContent = msg;
+  if (statusText.said !== msg) statusText.textContent = statusText.said = msg; // a screen reader reads every write aloud
   statusText.title = msg; // the line is clipped to one row in CSS; hover shows the full text
   statusDot.className = "status-dot" + (type === "connected" ? " connected" : type === "error" ? " error" : "");
+  // The full-screen board covers the status line; the toast is above it.
+  if (type === "error" && isWbFullscreenActive()) showProblem(msg);
 }
 
 // ── PCM helpers ──────────────────────────────────────────────────────────────
@@ -877,6 +1000,13 @@ function stopPlayback() {
 }
 
 // ── Transcript management ────────────────────────────────────────────────────
+// New lines are followed until the teacher scrolls back to reread. Only a scroll changes that: a panel that
+// shrinks (the board opens) moves the end away too.
+let followTranscript = true;
+transcriptBody.addEventListener("scroll", () => {
+  followTranscript = transcriptBody.scrollHeight - transcriptBody.scrollTop - transcriptBody.clientHeight < 60;
+});
+
 function addTranscriptEntry(speaker, type) {
   const id = ++transcriptEntryId;
   const div = document.createElement("div");
@@ -888,13 +1018,20 @@ function addTranscriptEntry(speaker, type) {
 
   const txt = document.createElement("div");
   txt.className = "t-text";
+  txt.dir = "auto"; // Arabic reads right to left
 
   div.appendChild(sp);
   div.appendChild(txt);
   transcriptBody.appendChild(div);
-  transcriptBody.scrollTop = transcriptBody.scrollHeight;
+  if (followTranscript) transcriptBody.scrollTop = transcriptBody.scrollHeight;
 
   return { id, el: div, textEl: txt, rawText: "", speaker, type };
+}
+
+// A typed line is shown as soon as it leaves the box; the server says when it did not take one.
+function markNotSent(text) {
+  const line = Array.from(transcriptBody.children).reverse().find(e => e.typed === text);   // not by what is on screen: the browser's translator rewrites it
+  if (line) { line.children[0].textContent = "You (typed, not sent)"; line.typed = null; }
 }
 
 function rememberTranscriptContext(speaker, text) {
@@ -919,10 +1056,14 @@ function appendToEntry(entry, chunk, options) {
   const live = options && options.live !== false;
   const predict = options && options.predict === true;
   entry.rawText += chunk;
+  entry.final = false;
   entry.textEl.textContent = live ? entry.rawText : "\u2026";
   if (predict && live) scheduleLiveCleanup(entry);
-  transcriptBody.scrollTop = transcriptBody.scrollHeight;
+  if (followTranscript) transcriptBody.scrollTop = transcriptBody.scrollHeight;
 }
+
+// Tidying trims a closed line, so a sentence added afterwards would run into it.
+const spaced = (entry, more) => (/[.?!]$/.test(entry.rawText) && !/^\s/.test(more) ? " " : "") + more;
 
 function scheduleLiveCleanup(entry) {
   if (!entry || !entry.rawText.trim()) return;
@@ -963,7 +1104,7 @@ async function refineLiveTranscript(entry) {
   const sourceText = entry.rawText;
   try {
     const cleaned = await requestTranscriptCleanup(entry, sourceText, "live", { context: buildTranscriptContext() });
-    if (!isSaneCleanup(cleaned, sourceText)) return;
+    if (entry.final || !isSaneCleanup(cleaned, sourceText)) return; // the final cleanup had more to go on
     // If newer chunks arrived, preserve the newer suffix while applying corrected prefix.
     if (entry.rawText !== sourceText) {
       const latest = entry.rawText;
@@ -989,12 +1130,15 @@ async function cleanupEntry(entry, showCleaningState = true) {
     clearTimeout(t);
     liveCleanupTimers.delete(entry.id);
   }
+  entry.final = true;
   if (showCleaningState) entry.textEl.classList.add("cleaning");
+  const sent = entry.rawText;
   try {
     const cleaned = await requestTranscriptCleanup(entry, entry.rawText, "final", {
       context: buildTranscriptContext(entry),
-      materials: (sessionMaterials || "").substring(0, 2000),
+      materials: (sessionMaterials || materialsContext).substring(0, 2000),
     });
+    if (entry.rawText !== sent) return;   // more words arrived meanwhile: a tidier old text must not replace them
     const text = isSaneCleanup(cleaned, entry.rawText) ? cleaned : entry.rawText;
     entry.rawText = text;
     entry.textEl.textContent = text;
@@ -1025,7 +1169,8 @@ function addCoachingTip(tipText) {
 
   const div = document.createElement("div");
   div.className = "coaching-tip active";
-  div.innerHTML = tipText.replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>");
+  div.dir = "auto";
+  div.innerHTML = escapeHtml(tipText).replace(BOLD, "$1<strong>$2</strong>");
   coachingBody.appendChild(div);
   coachingBody.scrollTop = coachingBody.scrollHeight;
 
@@ -1231,7 +1376,7 @@ function selectWbTool(tool) {
 // Picking a colour while erasing or panning means the user wants to draw.
 function selectWbColor(color, swatch, customBorder) {
   currentColor = color;
-  wbSwatches.forEach(s => s.classList.toggle("active", s === swatch));
+  wbSwatches.forEach(s => { s.classList.toggle("active", s === swatch); s.setAttribute("aria-pressed", s === swatch); });
   if (wbCustomWrap) wbCustomWrap.style.borderColor = customBorder;
   if (currentTool === "eraser" || currentTool === "pan") selectWbTool("pen");
 }
@@ -1246,6 +1391,8 @@ wbToolBtns.forEach(btn => {
 });
 
 wbSwatches.forEach(swatch => {
+  keyboardButton(swatch);
+  swatch.setAttribute("aria-pressed", swatch.classList.contains("active"));
   swatch.addEventListener("click", () => selectWbColor(swatch.dataset.color, swatch, "transparent"));
 });
 
@@ -1267,13 +1414,18 @@ function isWbFullscreenActive() {
   return !!(document.fullscreenElement === sessionScreen || wbCssFullscreen);
 }
 
+let panelsBeforeFull = null;
 function syncWbFullscreenUi() {
   const active = isWbFullscreenActive();
   mediaContainer.classList.toggle("wb-fullscreen", active);
   sessionScreen.classList.toggle("wb-overlay-active", active);
   if (active) {
+    panelsBeforeFull ||= [transcriptCollapsed, coachingCollapsed];
     transcriptCollapsed = false;
     coachingCollapsed = false;
+  } else if (panelsBeforeFull) {   // or an upright tablet's board is left a strip between them again
+    [transcriptCollapsed, coachingCollapsed] = panelsBeforeFull;
+    panelsBeforeFull = null;
   }
   applyPanelWidths();
   if (wbFullscreenBtn) wbFullscreenBtn.textContent = active ? "\u2716" : "\u26F6";
@@ -1310,32 +1462,46 @@ window.addEventListener("resize", () => applyCameraPosition());
 
 // ── Camera management ────────────────────────────────────────────────────────
 async function startCamera(withAudio = false) {
-  cameraStream = await navigator.mediaDevices.getUserMedia({
+  const stream = await openMedia(navigator.mediaDevices.getUserMedia({
     video: { width: 640, height: 360, frameRate: 30 },
     audio: withAudio,
+  }));
+  stopCamera(); // switched off and on while the browser was asking: keep one
+  cameraStream = stream;
+  stream.getVideoTracks()[0]?.addEventListener("ended", () => { // unplugged, or permission taken back
+    if (cameraStream !== stream) return;
+    cameraEnabled = false;
+    stopCamera();
+    updateMediaLayout();
+    sendMediaState({ camera: false });
+    setStatus("Camera disconnected.", "error");
   });
   cameraFeed.srcObject = cameraStream;
   cameraPipFeed.srcObject = cameraStream;
   await cameraFeed.play().catch(() => {});
   await cameraPipFeed.play().catch(() => {});
+  return stream;
 }
 
 function stopCamera() {
-  if (cameraStream) { cameraStream.getTracks().forEach(t => t.stop()); cameraStream = null; }
+  // Video only: the mic may be using this stream's sound. disconnect() stops both.
+  if (cameraStream) { cameraStream.getVideoTracks().forEach(t => t.stop()); cameraStream = null; }
   cameraFeed.srcObject = null;
   cameraPipFeed.srcObject = null;
 }
 
 // ── Screen share management ─────────────────────────────────────────────────
 async function startScreenShare() {
-  screenStream = await navigator.mediaDevices.getDisplayMedia({
+  const stream = await openMedia(navigator.mediaDevices.getDisplayMedia({
     video: { cursor: "always" },
-  });
+  }));
+  stopScreenShare(); // switched off and on while the browser was asking: keep one, as the camera does
+  screenStream = stream;
   screenFeed.srcObject = screenStream;
   await screenFeed.play().catch(() => {});
 
   // The browser's own "Stop sharing" button ends the track.
-  screenStream.getVideoTracks()[0].onended = turnOffScreenShare;
+  screenStream.getVideoTracks()[0].onended = () => { turnOffScreenShare(); sendMediaState({ screen: false }); };
 }
 
 function stopScreenShare() {
@@ -1382,10 +1548,8 @@ function enableCameraFloating() {
   if (!cameraContainer.classList.contains("floating")) {
     cameraContainer.classList.add("floating");
     sessionCenter.classList.add("camera-floating-host");
-    if (!cameraFloatLeft && !cameraFloatTop) {
-      cameraFloatLeft = 20;
-      cameraFloatTop = 20;
-    }
+    // Bottom right at first (applyCameraPosition clamps it): the board's tools are top left.
+    if (!cameraFloatLeft && !cameraFloatTop) cameraFloatLeft = cameraFloatTop = Number.MAX_SAFE_INTEGER;
   }
   cameraContainer.classList.toggle("fullscreen-floating", isWbFullscreenActive());
   applyCameraPosition();
@@ -1498,13 +1662,17 @@ function makeDraggable(panel, handle, minVisible = 80) {
   document.addEventListener("touchend", dragEnd);
 }
 
-// Images get an <img>; everything else (PDF, text, Markdown, CSV) is left to the browser in an <iframe>.
+// Images get an <img>; PDF, text, Markdown and CSV are left to the browser in an <iframe>. Browsers
+// can't show Word or PowerPoint, and an iframe would download the file instead.
 function renderDocInto(container, doc) {
   container.innerHTML = "";
   let el;
   if (doc.mimeType.startsWith("image/")) {
     el = document.createElement("img");
     el.alt = doc.name;
+  } else if (doc.mimeType.includes("officedocument")) {
+    container.textContent = "No preview for this file type."; // whether the student read it, the notice says
+    return;
   } else {
     el = document.createElement("iframe");
     el.title = doc.name;
@@ -1523,10 +1691,21 @@ function openDocViewer(doc) {
     docViewer.style.left = Math.max(16, window.innerWidth - docViewer.offsetWidth - 24) + "px";
     docViewer.style.top = "72px";
   }
+  keepDocViewerOnScreen();
 }
+
+// It stays where it was dragged, so a tablet turned upright could leave it, close button and all, off the screen.
+function keepDocViewerOnScreen() {
+  if (!docViewer || docViewer.hidden || !docViewer.style.left) return;
+  const fit = (at, max) => Math.max(0, Math.min(parseFloat(at), max)) + "px";
+  docViewer.style.left = fit(docViewer.style.left, window.innerWidth - docViewer.offsetWidth - 16);
+  docViewer.style.top = fit(docViewer.style.top, window.innerHeight - docViewer.offsetHeight);
+}
+window.addEventListener("resize", keepDocViewerOnScreen);
 
 function closeDocViewer() {
   if (!docViewer) return;
+  if (docViewer.contains(document.activeElement)) viewMaterialBtn?.focus();   // or the keyboard is left nowhere
   docViewer.hidden = true;
   docViewerBody.innerHTML = "";
 }
@@ -1543,6 +1722,8 @@ function setupDocViewer() {
   if (!docViewer) return;
   makeDraggable(docViewer, docViewerBar);
   docViewerClose?.addEventListener("click", closeDocViewer);
+  // An open confirm question takes Escape first (it stops the event before it gets here).
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && !e.isComposing && e.keyCode !== 229 && !docViewer.hidden) closeDocViewer(); });
   viewMaterialBtn?.addEventListener("click", () => {
     if (!sessionDocs.length) return;
     if (!docViewer.hidden) closeDocViewer();
@@ -1582,6 +1763,7 @@ function applyPanelWidth(panel, resizer, toggleBtn, collapsed, width, collapsedL
   panel.style.width = collapsed ? "0" : `${width}px`;
   panel.style.minWidth = collapsed ? "0" : `${MIN_PANEL_WIDTH}px`;
   panel.classList.toggle("collapsed", collapsed);
+  panel.inert = collapsed;   // or Tab still walks through what cannot be seen
   if (resizer) resizer.classList.toggle("hidden", collapsed);
   if (toggleBtn) toggleBtn.textContent = collapsed ? collapsedLabel : openLabel;
 }
@@ -1631,8 +1813,18 @@ if (toggleCoachingBtn) {
 }
 
 // ── In-session file drop and upload ─────────────────────────────────────────
+let toastShown = 0, problemUntil = 0;
 function showSessionToast(message, style, withProgress = false) {
   if (!sessionToast) return;
+  // A problem stays until it can be read: "Analyzing…" or "Switched to…" would replace it at once, and a second problem joins it.
+  const problemShowing = Date.now() < problemUntil;
+  if (style !== "error") { if (problemShowing) return; }
+  else {
+    const shown = sessionToast.textContent;
+    if (problemShowing) message = shown.includes(message) ? shown : `${shown} ${message}`;
+    problemUntil = Date.now() + 8000;
+  }
+  toastShown++;
   sessionToast.textContent = message;
   if (withProgress) {
     const bar = document.createElement("span");
@@ -1643,37 +1835,70 @@ function showSessionToast(message, style, withProgress = false) {
   sessionToast.className = "session-toast visible" + (style ? " toast-" + style : "");
 }
 function hideSessionToast() {
+  problemUntil = 0;
   sessionToast?.classList.remove("visible");
+}
+/** Hides the toast on screen now, and never a newer one that took its place. */
+function hideSessionToastIn(ms) {
+  if (Date.now() + ms < problemUntil) return;   // the toast this was for was not shown
+  const mine = toastShown;
+  setTimeout(() => { if (mine === toastShown) hideSessionToast(); }, ms);
+}
+
+function showProblem(message) {
+  showSessionToast(message, "error");
+  hideSessionToastIn(8000);
 }
 
 // In-session material analyses still awaiting the server's material_processed ack.
 let materialAnalysesInFlight = 0;
 // Pre-session files whose material_progress 'done' frame has arrived.
 let setupFilesDone = 0;
-function resetMaterialAnalyses() {
+function resetMaterialAnalyses(lessonGoesOn = false) {
   if (materialAnalysesInFlight === 0) return;
   materialAnalysesInFlight = 0;
-  hideSessionToast();
+  if (Date.now() >= problemUntil) hideSessionToast();   // a refusal still being read stays, and joins the notice below
+  if (!lessonGoesOn) return;
+  // The connection that was reading these files is gone, so the student never got them.
+  const lost = sessionDocs.filter(d => d.reading);
+  for (const d of lost) { URL.revokeObjectURL(d.url); sessionDocs.splice(sessionDocs.indexOf(d), 1); }
+  if (viewMaterialBtn) viewMaterialBtn.hidden = !sessionDocs.length;
+  showProblem(`The connection dropped before your student read ${lost.map(d => `"${d.name}"`).join(", ")}. Share it again.`);
 }
 
-// In-session uploads only infer text/PDF types from the extension; other untyped files are dropped.
-const SESSION_EXT_MIME = new Set(["md", "txt", "csv", "pdf"]);
+// In-session uploads only infer document types from the extension; other untyped files are refused.
+const SESSION_EXT_MIME = new Set(["md", "txt", "csv", "pdf", "pptx", "docx"]);
+
+// A browser downloads a CSV instead of showing it in the viewer; as plain text it shows.
+const viewable = (file, type) => type === "text/csv" ? new Blob([file], { type: "text/plain;charset=utf-8" }) : file;
 
 async function sendSessionMaterialFile(file) {
   const ext = fileExt(file.name);
-  const mimeType = file.type || (SESSION_EXT_MIME.has(ext) ? EXT_MIME_TYPES[ext] : "") || "application/octet-stream";
-  if (!ACCEPTED_TYPES.has(mimeType) && !/\.(doc|docx)$/i.test(file.name)) return;
+  const mimeType = (SESSION_EXT_MIME.has(ext) && EXT_MIME_TYPES[ext]) || file.type || "application/octet-stream";
+  // The server counts files across the lesson and answers for the count and total limits.
+  const problem = fileProblem(file, mimeType);
+  const lesson = mediaGeneration;
+  const base64 = problem ? "" : await readFileBase64(file);
+  if (lesson !== mediaGeneration || awaitingReflection) return; // the lesson it was for is over
+  if (!base64) {
+    showProblem(problem || `Couldn't read "${file.name}".`);
+    return;
+  }
 
-  const base64 = await readFileBase64(file);
-  if (!base64) return;
-
-  if (wsOpen()) {
+  // Not queued: the queue is for speech, and the server is not ready for a file until the lesson is back.
+  // Not sessionReady: the first connection is still preparing, and the server answers no file sent then.
+  if (handoverInProgress || !sessionReady || !wsOpen()) {
+    showProblem(`"${file.name}" was not shared. Try again once you're reconnected.`);
+  } else {
     try {
-      ws.send(JSON.stringify({ type: "material_file", name: file.name, mimeType, base64 }));
-      sessionDocs.push({ name: file.name, mimeType, url: URL.createObjectURL(file) });
+      // Answers name the file, so no two may share a name: an iPad calls every photo "image.jpg".
+      let name = file.name;
+      for (let i = 2; sessionDocs.some(d => d.name === name); i++) name = `(${i}) ${file.name}`;
+      sendFile(ws, { name, mimeType, base64 });
+      sessionDocs.push({ name, mimeType, url: URL.createObjectURL(viewable(file, mimeType)), reading: true });
       if (viewMaterialBtn) viewMaterialBtn.hidden = false;
       materialAnalysesInFlight++;
-      showSessionToast(`Analyzing "${file.name}"…`, "processing", true);
+      showSessionToast(`Analyzing "${name}"…`, "processing", true);
       updateActivity();
     } catch (_) {}
   }
@@ -1682,7 +1907,7 @@ async function sendSessionMaterialFile(file) {
 function setupSessionFileDrop() {
   if (!sessionScreen) return;
   sessionScreen.addEventListener("dragover", (e) => {
-    if (!e.dataTransfer.types.includes("files")) return;
+    if (!e.dataTransfer.types.includes("Files")) return;
     e.preventDefault();
     e.stopPropagation();
     sessionScreen.classList.add("drag-over-session");
@@ -1693,6 +1918,8 @@ function setupSessionFileDrop() {
     }
   });
   sessionScreen.addEventListener("drop", (e) => {
+    // Words dragged into the message box are the browser's to insert.
+    if (!e.dataTransfer.types.includes("Files") && e.target.closest("input, textarea")) return;
     e.preventDefault();
     e.stopPropagation();
     sessionScreen.classList.remove("drag-over-session");
@@ -1802,7 +2029,7 @@ function attachMicResumeOnGesture() {
 /** The teacher started talking: tell the server, and stop the student if it was speaking. */
 function beginTeacherTurn() {
   vadInSpeech = true;
-  resetIdleTimer();
+  hideTimeoutModal(); // talking answers "Are you still there?"
   lastSpeechFrameTime = Date.now();
   setMicActive(true);
   if (currentOrbState !== "speaking") setOrbState("listening");
@@ -1837,8 +2064,9 @@ function endTeacherTurn() {
   suppressAudio = false; // teacher stopped — allow next student response
   wsSend(JSON.stringify({ type: "speech_end", media: { camera: cameraEnabled, whiteboard: whiteboardEnabled, screen: screenEnabled } }));
 
-  lastTeacherFinalizedAt = Date.now();
   const entryToClean = currentTeacherEntry;
+  // With no line yet, the words still to come are not the end of an earlier one, maybe an earlier lesson's.
+  if (entryToClean) lastTeacherFinalizedAt = Date.now();
   currentTeacherEntry = null;
   if (entryToClean && entryToClean.rawText.trim()) {
     cleanupEntry(entryToClean, false).catch(() => {});
@@ -1850,6 +2078,9 @@ function processEnergyBuffer(input) {
   let sum = 0;
   for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
   const rms = Math.sqrt(sum / input.length);
+  if (noiseBuffers.push(rms) > NOISE_WINDOW_BUFFERS) noiseBuffers.shift();
+  // Only a full window: at the start it may hold nothing but the teacher's first words.
+  const floor = noiseBuffers.length === NOISE_WINDOW_BUFFERS ? Math.min(...noiseBuffers) : 0;
 
   // Dynamic threshold: when student audio is playing through speakers,
   // the mic picks up echo. Use a higher threshold so only real teacher
@@ -1858,14 +2089,14 @@ function processEnergyBuffer(input) {
   const studentIsPlaying = activeSources.length > 0 || (Date.now() - lastAudioChunkAt < 500);
   // While Silero is still loading, loudness alone may open a turn but never cut the student
   // off: that is exactly how claps and desk slams used to interrupt it.
-  if (studentIsPlaying && !vadInSpeech && VAD_ENGINE === "silero" && sileroLoading && !sileroSession) {
+  if (studentIsPlaying && !vadInSpeech && VAD_ENGINE === "silero" && sileroLoading && !sileroSession && Date.now() - micStartedAt < 10000) { // a load that hangs or dies is not waited for
     vadPendingCount = 0;
     vadPendingFrames = [];
     return;
   }
-  const effectiveThreshold = studentIsPlaying
+  const effectiveThreshold = Math.max(floor * NOISE_MARGIN, studentIsPlaying
     ? SPEECH_ENERGY_THRESHOLD * ECHO_GUARD_MULTIPLIER
-    : SPEECH_ENERGY_THRESHOLD;
+    : SPEECH_ENERGY_THRESHOLD);
 
   if (rms > effectiveThreshold) {
     if (!vadInSpeech) {
@@ -1965,8 +2196,9 @@ async function processSileroChunk(chunk, gen) {
     if (gen !== vadGeneration) return;
     const studentAudible = activeSources.length > 0 || (Date.now() - lastAudioChunkAt < 500);
     const { events, send } = speechGate.push(frame, prob, studentAudible);
-    for (const ev of events) onSpeechGateEvent(ev);
+    for (const ev of events) if (ev !== "end") onSpeechGateEvent(ev);
     for (const f of send) wsSend(float32ToPcm16(f.geminiGainDb > 0 ? SpeechGate.InputAgc.apply(f, f.geminiGainDb) : f));
+    if (events.includes("end")) onSpeechGateEvent("end"); // after its last frame: the server takes audio to mean "still talking"
     if (speechGate.inTurn && prob >= speechGate.o.positive) {
       resetIdleTimer();
       lastSpeechFrameTime = Date.now();
@@ -2005,7 +2237,7 @@ async function startMic(existingStream = null) {
   micStartedAt = Date.now();
   sileroActive = false;
   loadSilero(); // async; the energy detector covers the first moments until it is ready
-  micStream = existingStream || await navigator.mediaDevices.getUserMedia({ audio: MIC_AUDIO_CONSTRAINTS });
+  micStream = existingStream || await openMedia(navigator.mediaDevices.getUserMedia({ audio: MIC_AUDIO_CONSTRAINTS }));
   // Use only the audio tracks to avoid re-stopping video tracks on disconnect
   const audioOnlyStream = new MediaStream(micStream.getAudioTracks());
   micContext = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: SEND_SAMPLE_RATE });
@@ -2055,12 +2287,42 @@ async function startMic(existingStream = null) {
 
   // Reflect actual mic state: we have a stream and are not muted → show "mic on"
   setMicActive(!micMuted);
+  if (statusText.said === MIC_ASKED) setStatus(turnStatus(), "connected");
   const audioTracks = (micStream || existingStream)?.getAudioTracks?.();
   if (audioTracks?.length) {
     const track = audioTracks[0];
-    const updateMicUI = () => setMicActive(!micMuted && track.enabled);
-    track.addEventListener("enabled", updateMicUI);
     track.addEventListener("mute", () => setMicActive(false));
+    track.addEventListener("unmute", () => setMicActive(!micMuted));
+    // Unplugged, or permission taken back (stopping a track ourselves does not fire this).
+    track.addEventListener("ended", () => {
+      if (!micStream?.getAudioTracks().includes(track)) return;
+      if (vadInSpeech) endTeacherTurn(); // or the server waits for the rest of the sentence
+      closeMic();
+      resetSpeechDetection();
+      setMicActive(false);
+      reopenMic(); // another mic, such as the laptop's own, can take over
+    });
+  }
+}
+
+function closeMic() {
+  noiseBuffers = []; // another mic, another room
+  if (micProcessor) { try { micProcessor.disconnect(); } catch (_) {} micProcessor = null; }
+  if (micStream) { micStream.getAudioTracks().forEach(t => t.stop()); micStream = null; }
+  if (micContext) { try { micContext.close(); } catch (_) {} micContext = null; }
+}
+
+/** Open the mic mid-lesson: the old one went away, or it was refused and the teacher is trying again. */
+async function reopenMic() {
+  if (mediaStarting === mediaGeneration) return;
+  const generation = mediaStarting = mediaGeneration;
+  try {
+    await startMic();
+    if (generation === mediaGeneration) setStatus(micMuted ? "Mic ready. Still muted." : "Microphone on \u2014 keep going.", "connected");
+  } catch (e) {
+    if (!(e instanceof LeftScreen)) setStatus("No mic. Type, or press Mute.", "error");
+  } finally {
+    if (mediaStarting === generation) mediaStarting = -1;
   }
 }
 
@@ -2096,7 +2358,7 @@ function startIdleCheck() {
   lastActivityTimestamp = Date.now();
   if (idleCheckInterval) return;
   idleCheckInterval = setInterval(() => {
-    if (!wsOpen()) return;
+    if (!wsOpen() || awaitingReflection) return; // it can take two minutes, and nothing is asked of the teacher
     if (timeoutModal?.classList.contains("visible")) return;
     if (Date.now() - lastActivityTimestamp >= IDLE_WARN_MS) showTimeoutModal();
   }, IDLE_CHECK_MS);
@@ -2113,6 +2375,15 @@ function resetIdleTimer() {
 window.addEventListener("mousedown", updateActivity);
 window.addEventListener("keypress", updateActivity);
 window.addEventListener("touchstart", updateActivity);
+window.addEventListener("input", updateActivity); // an input method composes without keypress
+window.addEventListener("wheel", updateActivity);
+
+let focusBeforeTimeout = null;
+/** A full-screen board is drawn above any question: leave it, and focus once the button can take it. */
+function showOverBoard(button) {
+  if (document.fullscreenElement) document.exitFullscreen?.().then(() => button.focus()).catch(() => {});
+  button.focus();
+}
 
 function showTimeoutModal() {
   const countEl = document.getElementById("timeoutCountdown");
@@ -2120,36 +2391,55 @@ function showTimeoutModal() {
   idleCountdownSec = IDLE_COUNTDOWN_SEC;
   countEl.textContent = String(idleCountdownSec);
   timeoutModal.classList.add("visible");
+  focusBeforeTimeout = document.activeElement;
+  const stayBtn = document.getElementById("timeoutStayBtn");
+  if (stayBtn) showOverBoard(stayBtn);
   if (idleCountdownInterval) clearInterval(idleCountdownInterval);
   idleCountdownInterval = setInterval(() => {
     idleCountdownSec--;
     countEl.textContent = String(idleCountdownSec);
     if (idleCountdownSec <= 0) {
       hideTimeoutModal();
-      if (wsOpen()) endSessionForReflection();
+      endLesson();
     }
   }, 1000);
 }
 
 function hideTimeoutModal() {
   timeoutModal?.classList.remove("visible");
+  focusBeforeTimeout?.focus?.();   // back to what they were typing in
+  focusBeforeTimeout = null;
   if (idleCountdownInterval) { clearInterval(idleCountdownInterval); idleCountdownInterval = null; }
   resetIdleTimer();
 }
 
+const REQUEST_REFLECTION = JSON.stringify({ type: "request_reflection" });
+
+// Over, and kept for Resume while setup is on its way: ending or leaving it again would forget it.
+let keptForResume = false;
+
+/** End the lesson: with a reflection if there is (or will again be) a connection to ask on. */
+function endLesson() {
+  if (awaitingReflection || keptForResume) return;
+  if (sessionReady && (wsOpen() || handoverInProgress)) endSessionForReflection();
+  else disconnect();
+}
+
 /** Ask the server for the reflection and show the loading screen while it is written. */
 function endSessionForReflection() {
+  dropQuestion();
   if (screenEnabled) turnOffScreenShare();
   awaitingReflection = true;
+  stopTimer(); // the lesson is over; writing the reflection is not part of it
   stopPlayback();
-  try { ws.send(JSON.stringify({ type: "request_reflection" })); } catch (_) {}
+  wsSend(REQUEST_REFLECTION);
   stopBtn.disabled = true;
   sessionScreen.style.display = "none";
   reflectionLoadingScreen?.classList.add("visible");
 }
 
 // ── Session lifecycle ────────────────────────────────────────────────────────
-function showSession(topic) {
+function showSession(topic, sameLesson) {
   setupScreen.style.display = "none";
   landingScreen.style.display = "none";   // Learn Mode starts sessions straight from the landing/learn screens
   if (sessionPersonaEl) sessionPersonaEl.value = selectedPersona;
@@ -2158,8 +2448,10 @@ function showSession(topic) {
   if (reflectionLoadingScreen) reflectionLoadingScreen.classList.remove("visible");
   sessionScreen.style.display = "flex";
 
-  transcriptPanelWidth = TRANSCRIPT_DEFAULT_WIDTH;
-  coachingPanelWidth   = COACHING_DEFAULT_WIDTH;
+  // A tablet held upright needs the middle for the whiteboard.
+  const sideMax = Math.max(MIN_PANEL_WIDTH, Math.round(window.innerWidth / 4));
+  transcriptPanelWidth = Math.min(TRANSCRIPT_DEFAULT_WIDTH, sideMax);
+  coachingPanelWidth   = Math.min(COACHING_DEFAULT_WIDTH, sideMax);
   transcriptCollapsed = false;
   coachingCollapsed   = false;
   applyPanelWidths();
@@ -2171,12 +2463,11 @@ function showSession(topic) {
   setStatus("Connecting\u2026", "");
 
   // Clear transcript & coaching
-  transcriptBody.innerHTML = "";
+  if (!sameLesson) { transcriptBody.innerHTML = ""; transcriptEntryId = 0; transcriptContextHistory.length = 0; }
+  followTranscript = true;
   coachingBody.innerHTML = COACHING_EMPTY_HTML;
-  transcriptEntryId = 0;
   currentTeacherEntry = null;
   currentStudentEntry = null;
-  transcriptContextHistory.length = 0;
   liveCleanupTimers.forEach((timer) => clearTimeout(timer));
   liveCleanupTimers.clear();
   liveCleanupInFlight.clear();
@@ -2208,6 +2499,7 @@ function setProTip() {
 }
 
 function showSetup() {
+  dropQuestion();
   sessionScreen.style.display = "none";
   reflectionScreen.style.display = "none";
   landingScreen.style.display = "none";
@@ -2215,9 +2507,11 @@ function showSetup() {
   renderDebugPanel(); // show debug log if session had errors
   if (!ambientViz) ambientViz = new AmbientVisualizer("ambientCanvas");
   ambientViz.start();
+  startSetupHardware(); // first: it stops the old setup screen, tips included
   setProTip();
   proTipInterval = setInterval(setProTip, 10000);
-  startSetupHardware();
+  markPersona(); // it can be changed during a lesson
+  setupError.hidden = true;
   updateStartButton();
   updateResumeButton();
   setOrbState("idle");
@@ -2230,6 +2524,7 @@ const resumeSessionBtn = document.getElementById("resumeSessionBtn");
 function updateResumeButton() {
   if (!resumeSessionBtn) return;
   const stored = loadStoredSession();
+  resumeSessionBtn.disabled = false; // a press that was given up on never came back to say so
   resumeSessionBtn.style.display = stored ? "block" : "none";
   if (stored) resumeSessionBtn.textContent = `Resume last session — ${stored.settings?.topic || "untitled"}`;
 }
@@ -2237,7 +2532,11 @@ function updateResumeButton() {
 if (resumeSessionBtn) {
   resumeSessionBtn.addEventListener("click", async () => {
     const stored = loadStoredSession();
-    if (!stored) { updateResumeButton(); return; }
+    if (!stored) {   // the screen was left open past the fifteen minutes
+      updateResumeButton();
+      setupError.textContent = "That lesson can no longer be resumed."; setupError.hidden = false;
+      return;
+    }
     playButtonSound("confirm");
     resumeSessionBtn.disabled = true;
     const s = stored.settings || {};
@@ -2247,6 +2546,8 @@ if (resumeSessionBtn) {
     if (customTopic) customTopic.value = s.topic || "";
     if (sessionLanguageEl && s.language) sessionLanguageEl.value = s.language;
     if (materialsEl) materialsEl.value = s.materials || "";
+    window.pokenSeedQuestion = s.seed || null; // or answering it now leaves it open
+    resumedLearnTopic = s.learnTopic || null;
     resumeToken = stored.token;
     materialsContext = stored.materialsContext || "";
     await connect({ resume: true });
@@ -2272,28 +2573,71 @@ window.pokenScreens = {
   register(name, restore) { screenRestorers.set(name, restore); },
 };
 
+// The button on the landing or Learn screen leaves for Google too, with a topic and notes still typed in setup.
+window.addEventListener("pagehide", () => { if (sessionStorage.getItem("poken_return")) stashSetup(); });
+
 function restoreScreenAfterSignIn() {
   const screen = window.pokenAuth?.takeReturn?.();
   if (!screen) return;
+  restoreSetup();   // whichever screen they signed in from
   const restore = screenRestorers.get(screen);
   if (!restore) return;
   try { restore(); } catch (e) { console.warn("[Poken] restoring after sign-in failed:", e); }
 }
 
 window.pokenShowLanding = showLanding;
-window.pokenConnect = connect;
+// For lessons started from Learn or Open questions. They skip the setup screen, so files and notes left there
+// from an earlier lesson must not go along unseen.
+window.pokenConnect = () => {
+  uploadedFiles = [];
+  materialsEl.value = "";
+  renderFileList();
+  return connect();
+};
 window.pokenScreens.register("landing", () => showLanding());
 window.pokenScreens.register("setup", () => {
   landingScreen.style.display = "none";
   setupScreen.style.display = "block";
 });
 
+// Signing in from setup leaves the page for Google, which would lose what was typed and attached.
+const SETUP_STASH_KEY = "poken_setup_stash";
+function stashSetup() {
+  const s = { topic: customTopic.value, notes: materialsEl.value, language: sessionLanguageEl.value,
+    persona: selectedPersona, files: uploadedFiles };
+  // Over the ~5 MB quota the files are left out, and said so on return.
+  for (const v of [s, { ...s, files: [], filesDropped: uploadedFiles.length > 0 }]) {
+    try { sessionStorage.setItem(SETUP_STASH_KEY, JSON.stringify(v)); return; } catch (_) {}
+  }
+}
+function takeSetupStash() {
+  try {
+    const s = JSON.parse(sessionStorage.getItem(SETUP_STASH_KEY));
+    sessionStorage.removeItem(SETUP_STASH_KEY);
+    return s;
+  } catch (_) { return null; }
+}
+function restoreSetup() {
+  const s = takeSetupStash();
+  if (!s) return;
+  customTopic.value = s.topic;
+  materialsEl.value = s.notes;
+  sessionLanguageEl.value = s.language;
+  selectedPersona = s.persona;
+  uploadedFiles = s.files;
+  markPersona();
+  updateStartButton();
+  renderFileList(s.filesDropped ? "Your files were too big to keep through sign-in. Add them again." : "");
+}
+
 // ── In-app confirm dialog ───────────────────────────────────────────────────
 // window.pokenConfirm({ title, body, confirmLabel, danger }) -> Promise<boolean>.
 // Always resolves: cancel, Escape and a click on the backdrop resolve false, and a
 // second call while one is open resolves false immediately instead of stacking.
 let confirmOpen = false;
-window.pokenConfirm = function pokenConfirm({ title = "Are you sure?", body = "", confirmLabel = "Delete", danger = false } = {}) {
+// What it asks about can go while it is up: the lesson ends (idle countdown, lost connection), another account signs in.
+window.dropQuestion = () => { if (confirmOpen) document.getElementById("pokenConfirmCancel").click(); };
+window.pokenConfirm = function pokenConfirm({ title = "Are you sure?", body = "", confirmLabel = "Delete", danger = false, focusCancel = false } = {}) {
   return new Promise((resolve) => {
     const root = document.getElementById("pokenConfirm");
     const okBtn = document.getElementById("pokenConfirmOk");
@@ -2309,6 +2653,7 @@ window.pokenConfirm = function pokenConfirm({ title = "Are you sure?", body = ""
     } catch (e) { console.warn("[Poken] confirm setup failed:", e); }
 
     let done = false;
+    const behind = [];
     const finish = (result) => {
       if (done) return;
       done = true;
@@ -2317,6 +2662,7 @@ window.pokenConfirm = function pokenConfirm({ title = "Are you sure?", body = ""
       cancelBtn.removeEventListener("click", onCancel);
       root.removeEventListener("click", onBackdrop);
       document.removeEventListener("keydown", onKey, true);
+      behind.forEach(el => el.inert = false);
       root.classList.remove("visible");
       if (previous && typeof previous.focus === "function" && document.contains(previous)) {
         try { previous.focus(); } catch (_) { /* ignore */ }
@@ -2327,14 +2673,18 @@ window.pokenConfirm = function pokenConfirm({ title = "Are you sure?", body = ""
     const onCancel = () => finish(false);
     const onBackdrop = (e) => { if (e.target === root) finish(false); };
     const onKey = (e) => {
-      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); finish(false); }
+      if (e.key === "Escape" && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); e.stopPropagation(); finish(false); }
     };
     okBtn.addEventListener("click", onOk);
     cancelBtn.addEventListener("click", onCancel);
     root.addEventListener("click", onBackdrop);
     document.addEventListener("keydown", onKey, true);
     root.classList.add("visible");
-    try { okBtn.focus(); } catch (_) { /* ignore */ }
+    // Tab stays in the question. "Are you still there?" can arrive over it, so it stays usable.
+    behind.push(...[...document.body.children].filter(el => el !== root && el.id !== "timeoutModal" && !el.inert));
+    behind.forEach(el => el.inert = true);
+    // focusCancel: for a question that can arrive while Enter is still being pressed.
+    try { showOverBoard(focusCancel ? cancelBtn : okBtn); } catch (_) { /* ignore */ }
   });
 };
 
@@ -2352,9 +2702,10 @@ function renderAccountControls(user) {
       b.type = "button";
       b.className = "learn-google";
       b.textContent = "Sign in with Google";
-      b.addEventListener("click", () => {
-        if (typeof window.pokenStashForSignIn === "function") window.pokenStashForSignIn();
-        window.pokenAuth.signIn(screen);
+      b.addEventListener("click", async () => {
+        window.pokenStashForSignIn?.();
+        if (screen === "setup") stashSetup();
+        if (!(await window.pokenAuth.signIn(screen))) { window.pokenStayedAtSignIn?.(); takeSetupStash(); }
       });
       mount.append(b);
       continue;
@@ -2383,16 +2734,33 @@ window.renderAccountControls = renderAccountControls;
 window.addEventListener("DOMContentLoaded", () => {
   renderAccountControls(null);
   window.pokenAuth?.onAuthChange(renderAccountControls);
+  // Signing out, or changing accounts, leaves nothing of that person's on the setup screen for the next.
+  window.pokenAuth?.onAuthChange((user) => {
+    const before = accountId;
+    lessonAccount ||= user?.id; // a lesson begun signed out becomes that of whoever signs in during it
+    accountId = user?.id;
+    storeSessionForResume();   // a guest's lesson has an owner from here on
+    updateResumeButton();
+    if (!before || before === accountId) return;
+    customTopic.value = materialsEl.value = "";
+    window.pokenSeedQuestion = null;
+    uploadedFiles = [];
+    renderFileList();
+    updateStartButton();
+    clearStoredSession(); // or "Resume last session" gives the next person their notes
+    updateResumeButton();
+  });
 });
 
 function showReflection(data) {
+  lastError = null; // the lesson got over it
   // Learn Mode marks the explanations behind any gaps as shaky, so the tree shows what to dig into.
-  try { window.pokenLearnReflection?.(data); } catch (e) { console.warn("[Poken] learn reflection hook:", e); }
+  try { if (!data.failed) window.pokenLearnReflection?.(data, sessionTopic); } catch (e) { console.warn("[Poken] learn reflection hook:", e); }
   // Open questions: save what this session left hanging, and close the one it was started to
   // answer. Both are fire-and-forget — a storage failure must never block the reflection.
   try {
     const lang = getSessionLanguage();
-    const topicId = window.pokenLearnTopicId?.(sessionTopic) || null;
+    const topicId = window.pokenLearnTopicId?.(sessionTopic) || resumedLearnTopic;
     window.pokenSaveOpenQuestions?.({ id: topicId, title: sessionTopic, language: lang }, data);
     window.pokenSettleSeedQuestion?.(data);
   } catch (e) { console.warn("[Poken] open questions hook:", e); }
@@ -2427,13 +2795,14 @@ function showReflection(data) {
   if (backBtn) backBtn.textContent = L("backToLearning", "Back to learning");
   changeTopicBtn.textContent = L("changeTopic", "Change topic");
 
+  reflectionSummary.dir = "auto";
   reflectionSummary.textContent = data.summary || "";
-  setText("reflectionPokeyLine", pokeyReflectionLine((data.gaps || []).length, L));
+  setText("reflectionPokeyLine", data.failed ? "Can we go over that again?" : pokeyReflectionLine((data.gaps || []).length, L));
   setText("reflectionRecapTopic", sessionTopic || "—");
   setText("reflectionRecapDuration", formatTime(sessionDuration) || "0:00");
 
   function wrapBold(s) {
-    return escapeHtml(s).replace(/\*\*(.*?)\*\*/g, (_, t) => `<span class="reflection-highlight">${t}</span>`);
+    return escapeHtml(s).replace(BOLD, (_, before, t) => `${before}<span class="reflection-highlight">${t}</span>`);
   }
 
   // Key vocabulary — pills
@@ -2443,6 +2812,7 @@ function showReflection(data) {
     (data.keyVocabulary || []).forEach(term => {
       const span = document.createElement("span");
       span.className = "rcard-vocab-tag";
+      span.dir = "auto";
       span.textContent = String(term);
       vocabEl.appendChild(span);
     });
@@ -2460,6 +2830,7 @@ function showReflection(data) {
     topicsEl.replaceChildren();
     (data.topicsCovered || []).forEach(text => {
       const li = document.createElement("li");
+      li.dir = "auto";
       li.textContent = String(text);
       topicsEl.appendChild(li);
     });
@@ -2476,7 +2847,8 @@ function showReflection(data) {
   const gapHint = document.getElementById("reflectionGapHint");
   if (gapsList && gapsEmpty) {
     gapsList.replaceChildren();
-    gapsEmpty.textContent = L("gapsEmpty", "Mastery achieved! You explained every point clearly.");
+    gapsEmpty.textContent = data.failed ? "This lesson wasn't assessed, so there is nothing to show here."
+      : L("gapsEmpty", "Mastery achieved! You explained every point clearly.");
     const gaps = data.gaps || [];
     gapsEmpty.style.display = gaps.length ? "none" : "block";
     if (gapHint) gapHint.style.display = gaps.length ? "" : "none";
@@ -2486,6 +2858,7 @@ function showReflection(data) {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "rcard-gap-btn";
+      btn.dir = "auto";
       btn.innerHTML =
         `<span class="rcard-gap-text">${wrapBold(raw)}</span>` +
         `<span class="rcard-gap-cta">${escapeHtml(labels.revisitCta || "Learn this")} &rarr;</span>`;
@@ -2519,12 +2892,30 @@ function revisitConcept(label, nodeId, gapText = "") {
   setupScreen.style.display = "block";
 }
 
+let setupTimer = null;
+// A lesson that is over keeps its screen up for a moment. Nothing on it may start the camera, mic or a screen share
+// then, and a disabled button also ignores click() from the M shortcut.
+const lessonControls = [muteBtn, camToggleBtn, wbToggleBtn, screenToggleBtn, wbFullscreenBtn, uploadMaterialBtn, chatSendBtn];
+function enableLessonControls(on) {
+  for (const el of lessonControls) if (el) el.disabled = !on;
+}
+
 function disconnect(keepScreen = false) {
+  dropQuestion();
+  hideSessionToast();   // a problem of this lesson is not news in the next
+  enableLessonControls(false);
+  clearTimeout(setupTimer);
   // A session started from Open Questions carries a seed question that is settled when the
   // reflection arrives (showReflection → pokenSettleSeedQuestion, which runs after
   // disconnect(true)). A full disconnect means no reflection is coming, so drop the seed
   // here or it opens the next, unrelated session.
   if (!keepScreen) window.pokenSeedQuestion = null;
+  mediaGeneration++;
+  // The reflection is not coming: bring back the lesson screen, where the error below is shown.
+  if (awaitingReflection && !keepScreen) {
+    reflectionLoadingScreen?.classList.remove("visible");
+    sessionScreen.style.display = "flex";
+  }
   if (ws) {
     ws.onclose = null;
     try { ws.close(); } catch (_) {}
@@ -2536,13 +2927,16 @@ function disconnect(keepScreen = false) {
   clearSessionDocs();
   handoverInProgress = false;
   handoverQueue = [];
+  unheard = [];
+  clearTimeout(stableTimer);
+  stableTimer = null;
   resumeFailures = 0;
+  shortSessions = 0;
   resumeToken = null;
   materialsContext = "";
   clearStoredSession();
-  if (micProcessor) { try { micProcessor.disconnect(); } catch (_) {} micProcessor = null; }
-  if (micStream) { micStream.getAudioTracks().forEach(t => t.stop()); micStream = null; }
-  if (micContext) { try { micContext.close(); } catch (_) {} micContext = null; }
+  cameraStream?.getTracks().forEach(t => t.stop());
+  closeMic();
   stopCamera();
   stopScreenShare();
   screenEnabled = false;
@@ -2564,7 +2958,6 @@ function disconnect(keepScreen = false) {
   muteBtn.innerHTML = '<span class="icon">&#x1F3A4;</span> Mute';
   muteBtn.classList.remove("muted");
   if (coachingFadeTimer) { clearTimeout(coachingFadeTimer); coachingFadeTimer = null; }
-  teacherSpeechEnded = false;
   currentTeacherEntry = null;
   currentStudentEntry = null;
   lastTeacherFinalizedAt = 0;
@@ -2579,15 +2972,21 @@ function disconnect(keepScreen = false) {
   if (!keepScreen) {
     // An error stays on screen long enough to read before returning to setup.
     if (lastError) setStatus(lastError, "error");
-    setTimeout(showSetup, lastError ? 4000 : 800);
+    setupTimer = setTimeout(() => {
+      showSetup();
+      // Setup does not say why otherwise; the toast is inside the hidden lesson screen.
+      if (lastError) { setupError.textContent = lastError; setupError.hidden = false; setupError.scrollIntoView?.({ block: "nearest" }); }
+    }, lastError ? 4000 : 800);
   }
 }
+
+const typedLines = () => [...unheard, ...handoverQueue].filter(f => typeof f === "string" && f.includes('"type":"text_input"'));
 
 /** Reconnect with the resume token after a backoff. Idempotent while a retry is pending. */
 function scheduleResume(reason) {
   if (resumeRetryTimer) return;
   handoverInProgress = true;
-  const delay = Math.min(1000 * Math.pow(2, resumeFailures), 30000);
+  const delay = Math.min(1000 * Math.pow(2, Math.max(resumeFailures, shortSessions)), 30000);
   debugLog('warn', `Resuming in ${delay}ms: ${reason}`);
   setStatus("Reconnecting…", "");
   resumeRetryTimer = setTimeout(() => {
@@ -2600,10 +2999,11 @@ function scheduleResume(reason) {
 function beginClientHandover(token, reason) {
   if (handoverInProgress) return;
   if (token) resumeToken = token;
+  if (awaitingReflection) return; // it comes on this socket; onclose asks again if it doesn't
   if (!resumeToken) return;
   handoverInProgress = true;
   handoverQueue = [];
-  resetMaterialAnalyses();
+  resetMaterialAnalyses(true);
   debugLog('warn', `Session handover: ${reason || 'server request'}`);
   setStatus("Reconnecting…", "");
   if (ws) { oldWs = ws; oldWs.onclose = null; oldWs.onerror = null; }
@@ -2620,15 +3020,20 @@ const STALE_SOCKET_OK = new Set(["audio", "transcript", "teacher_transcript", "t
  */
 async function connect(opts = {}) {
   const resuming = !!(opts.resume && resumeToken);
+  const sameLesson = resuming && keptForResume;   // given up on this very page: its transcript is still here
+  keptForResume = false;
   // In-session handover: the session screen is already up, so nothing on it is reset.
-  const freshScreen = !resuming || sessionScreen.style.display !== "flex";
+  const freshScreen = !resuming || (sessionScreen.style.display !== "flex" && !awaitingReflection);
 
   if (freshScreen) {
+    lessonAccount = accountId;
     lastError = null;
-    if (!resuming) debugEvents.length = 0;
+    if (!resuming) { resumedLearnTopic = null; debugEvents.length = 0; chatInput.value = ""; }   // a draft belongs to the lesson it was typed in
+    window.pokenLessonStarts?.();   // after a reload too: its questions are still one person's
     awaitingReflection = false;
     // Learn Mode and Open Questions call connect() directly, skipping showSetup(), so re-enable End here.
     stopBtn.disabled = false;
+    enableLessonControls(true);
     stopSetupHardware();
     sessionTopic = resuming ? (resumeToken.topic || getSelectedTopic()) : getSelectedTopic();
     sessionLanguage = resuming ? (resumeToken.language || getSessionLanguage()) : getSessionLanguage();
@@ -2639,10 +3044,12 @@ async function connect(opts = {}) {
     cameraEnabled = useCameraEl.checked;
     whiteboardEnabled = useWhiteboardEl.checked;
     screenEnabled = false; // screen share is only ever started mid-session
+    if (!resuming) { handoverQueue = []; unheard = []; typedUnanswered = 0; }
+    handoverInProgress = resuming; // after a reload too, a failed attempt is retried and typing is queued
   }
 
   if (freshScreen) {
-    showSession(sessionTopic);
+    showSession(sessionTopic, sameLesson);
 
     const setupLoading = document.getElementById("setup-loading");
     const setupText = document.getElementById("setupLoadingText");
@@ -2656,7 +3063,9 @@ async function connect(opts = {}) {
   }
 
   if (!playbackContext) playbackContext = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: RECV_SAMPLE_RATE });
+  const generation = mediaGeneration;
   if (playbackContext.state === "suspended") await playbackContext.resume();
+  if (generation !== mediaGeneration) return; // the teacher has left
 
   const protocol = location.protocol === "https:" ? "wss:" : "ws:";
   const url = `${protocol}//${location.host}/ws/live`
@@ -2664,7 +3073,8 @@ async function connect(opts = {}) {
     + `&persona=${encodeURIComponent(selectedPersona)}`
     + `&language=${encodeURIComponent(sessionLanguage)}`
     + "&video=1" // always: screen share can be turned on mid-session
-    + (resuming ? "&resume=1" : "");
+    // The key ends the connection this page lost. Not in a handover (it still plays), nor from another tab.
+    + (resuming ? `&resume=${(!freshScreen && !oldWs && resumeToken.key) || 1}` : "");
 
   const sock = new WebSocket(url);
   sock.binaryType = "arraybuffer";
@@ -2678,21 +3088,22 @@ async function connect(opts = {}) {
       if (resuming) {
         // The analyzed materials ride along so the new invocation never re-runs vision.
         sock.send(JSON.stringify({ type: "resume", token: resumeToken, materialsContext }));
-      } else {
-        // Pasted notes go over the socket, not the URL (URLs are logged and length-capped)
-        if (sessionMaterials) sock.send(JSON.stringify({ type: "materials_text", text: sessionMaterials }));
-        // The explanations behind those notes, so the reflection can point its gaps back at them.
-        const learnIndex = window.pokenLearnIndex?.(sessionTopic);
-        if (learnIndex?.length) sock.send(JSON.stringify({ type: "learn_index", nodes: learnIndex }));
-        // Started from the Open Questions page: the student opens by asking this again.
-        // Only the question travels, never the old transcript.
-        const seed = window.pokenSeedQuestion;
-        if (seed?.question) sock.send(JSON.stringify({ type: "seed_question", question: seed.question }));
-        // Files go before ready_to_start so the server can fold them into the system instruction.
-        for (const { name, mimeType, base64 } of uploadedFiles) {
-          try { sock.send(JSON.stringify({ type: "material_file", name, mimeType, base64 })); } catch (_) {}
-        }
+      } else if (sessionMaterials) {
+        // Pasted notes go over the socket, not the URL (URLs are logged and length-capped).
+        // The server reads the first 60,000 characters, and says so when it gets one more.
+        // `pasted` is what was typed in the box, without the Learn notes: the server says if it holds a link.
+        sock.send(JSON.stringify({ type: "materials_text", text: sessionMaterials.slice(0, 60_001), pasted: materialsEl.value.slice(0, 60_000) }));
       }
+      // The explanations behind those notes, so the reflection can point its gaps back at them.
+      // Sent again after a reconnect, like the question below: the server keeps neither.
+      const learnIndex = window.pokenLearnIndex?.(sessionTopic);
+      if (learnIndex?.length) sock.send(JSON.stringify({ type: "learn_index", nodes: learnIndex }));
+      // Started from the Open Questions page: the student opens by asking this again.
+      // Only the question travels, never the old transcript.
+      const seed = window.pokenSeedQuestion;
+      if (seed?.question) sock.send(JSON.stringify({ type: "seed_question", question: seed.question }));
+      // Files go before ready_to_start so the server can fold them into the system instruction.
+      if (!resuming) for (const file of uploadedFiles) sendFile(sock, file);
       // Server now analyzes the materials, creates the Live session and replies session_ready.
       sock.send(JSON.stringify({ type: "ready_to_start" }));
     } catch (e) {
@@ -2703,30 +3114,54 @@ async function connect(opts = {}) {
   sock.onclose = (ev) => {
     if (ws !== sock) return; // replaced by a handover — ignore
     debugLog('error', `WebSocket closed (code ${ev.code}${ev.reason ? ': ' + ev.reason : ''})`);
-    resetMaterialAnalyses();
-    if (awaitingReflection) return;
+    resetMaterialAnalyses(sessionReady && !!resumeToken);
+    // Speech sent into a connection that was already dead is gone, and only the missing transcript shows it.
+    // A typed line it had taken is known to the next session, which waits for the teacher to speak first.
+    if (sessionReady && !handoverInProgress && !awaitingReflection && (Date.now() - typedUnanswered < 120_000 || (lastSpeechFrameTime - lastWordsHeardAt > 3000
+        && Date.now() - lastSpeechFrameTime < 120_000))) {   // a noise long ago is not "just said"
+      typedUnanswered = 0;
+      showProblem("The connection dropped. Your student may have missed what you just said.");
+    }
     if (handoverInProgress) {
-      // The replacement socket died before session_ready.
-      resumeFailures++;
-      if (resumeFailures >= RESUME_MAX_FAILURES) {
-        lastError = lastError || "Could not reconnect to the session.";
-        disconnect();
-      } else {
-        scheduleResume(`reconnect attempt ${resumeFailures} failed`);
-      }
+      // The replacement socket died before session_ready. The server caps connections per address,
+      // so give back the old one's place before trying again.
+      if (oldWs) { oldWs.onclose = null; try { oldWs.close(); } catch (_) {} oldWs = null; }
+    } else if (sessionReady && resumeToken) {
+      if (awaitingReflection) handoverQueue.push(REQUEST_REFLECTION); // the one sent went with this connection
+    } else {
+      lastError = lastError || (awaitingReflection ? "The connection was lost before your reflection was written." : "The connection to your student was lost. Please start again.");
+      disconnect();
       return;
     }
-    if (sessionReady && resumeToken) { scheduleResume(`connection closed (code ${ev.code})`); return; }
-    disconnect();
+    // The server gave up on a session soon after it was ready. A bare network drop does not count.
+    const brief = !!stableTimer && sock.refused;
+    clearTimeout(stableTimer);
+    stableTimer = null;
+    if (brief) shortSessions++;
+    if (handoverInProgress || awaitingReflection || brief) resumeFailures++;
+    if (Math.max(resumeFailures, shortSessions) >= RESUME_MAX_FAILURES) {
+      lastError = lastError || (awaitingReflection ? "The connection was lost before your reflection was written." : "Could not reconnect to the session.");
+      const held = [resumeToken, materialsContext, window.pokenSeedQuestion];
+      const typed = typedLines();
+      disconnect();
+      [resumeToken, materialsContext, window.pokenSeedQuestion] = held;
+      storeSessionForResume(); // the setup screen offers to resume it
+      keptForResume = true;
+      handoverQueue = typed;   // sent if they do
+      resumeToken = null; materialsContext = ""; window.pokenSeedQuestion = null;
+    } else {
+      scheduleResume(`connection closed (code ${ev.code}), ${resumeFailures} failed attempts`);
+    }
   };
 
   sock.onerror = () => {
     if (ws !== sock) return;
-    debugLog('error', 'WebSocket connection error');
-    resetMaterialAnalyses();
+    debugLog('error', 'WebSocket connection error'); // onclose always follows
     if (!handoverInProgress && !(sessionReady && resumeToken)) {
-      lastError = "Connection error.";
-      setStatus("Connection error", "error");
+      // The browser hides why a connection was refused; the usual reason is the server's limits.
+      lastError = navigator.onLine === false ? "Could not start. You're offline; check your connection and try again."
+        : "Could not start. Poken may be busy, so try again in a minute.";
+      setStatus(lastError, "error");
     }
   };
 
@@ -2748,43 +3183,55 @@ async function connect(opts = {}) {
         const setupLoading = document.getElementById("setup-loading");
         if (setupLoading) { setupLoading.classList.remove("visible"); setupLoading.style.display = "none"; }
         sessionReady = true;
+        lastError = null; // a lesson that is back must not blame its next ending on this one
+        lastWordsHeardAt = Date.now();
         updateActivity();
         startIdleCheck();
-        resumeFailures = 0;
+        clearTimeout(stableTimer);
+        if (!awaitingReflection) {
+          resumeFailures = 0; // failed attempts from an outage that is over
+          stableTimer = setTimeout(() => { stableTimer = null; shortSessions = 0; }, STABLE_SESSION_MS);
+        }
         if (!resuming && sessionLearnNotes) {
           showSessionToast("Your student has read your Learn notes on this topic", "success");
-          setTimeout(() => hideSessionToast(), 4000);
+          hideSessionToastIn(4000);
         }
         if (resuming) {
           if (oldWs) { oldWs.onclose = null; try { oldWs.close(); } catch (_) {} oldWs = null; }
           handoverInProgress = false;
-          const queued = handoverQueue;
+          const queued = [...unheard.splice(0), ...handoverQueue];
           handoverQueue = [];
-          for (const frame of queued) { try { sock.send(frame); } catch (_) {} }
+          for (const frame of queued) { noteTyped(frame); try { sock.send(frame); } catch (_) {} }
           if (queued.length) debugLog('info', `Flushed ${queued.length} frames buffered during handover`);
           // The new invocation starts with every media source OFF — resync it.
           try { sock.send(JSON.stringify({ type: "media_state", camera: cameraEnabled, whiteboard: whiteboardEnabled, screen: screenEnabled })); } catch (_) {}
           storeSessionForResume();
           setStatus("Reconnected — keep going.", "connected");
         }
-        if (!micProcessor) {
+        // A reconnect can finish while the browser is still asking for the mic.
+        if (!micProcessor && !awaitingReflection && mediaStarting !== mediaGeneration) {
           // The session clock runs even if the hardware fails — typed teaching still counts.
           if (!timerInterval) startTimer(resuming ? (resumeToken.elapsedMs || 0) : 0);
+          const generation = mediaStarting = mediaGeneration;
           (async () => {
             try {
-              if (cameraEnabled) {
-                await startCamera(true);
-                await startMic(cameraStream);
-              } else {
-                await startMic();
-              }
+              const stream = cameraEnabled ? await startCamera(true) : null;
+              if (!cameraEnabled) stopCamera(); // switched off while the browser was asking
+              // No mic is not the end of the lesson: the board, the frames and typing still work.
+              if (generation === mediaGeneration) await startMic(stream).catch(e => {
+                if (e instanceof LeftScreen) throw e;
+                setStatus("Mic failed: " + e.message, "error");
+              });
+              if (generation !== mediaGeneration) return; // the teacher has left
               if (whiteboardEnabled) {
                 initWhiteboard();
               }
               updateMediaLayout();
               startFrameSending();
             } catch (e) {
-              setStatus("Camera/mic failed: " + e.message, "error");
+              if (!(e instanceof LeftScreen)) setStatus("Camera/mic failed: " + e.message, "error");
+            } finally {
+              if (mediaStarting === generation) mediaStarting = -1;
             }
           })();
         }
@@ -2795,7 +3242,7 @@ async function connect(opts = {}) {
         selectedPersona = msg.persona;   // the resume URL is built from this, so a handover keeps it
         if (sessionPersonaEl) sessionPersonaEl.value = msg.persona;
         showSessionToast(`Your student is now ${msg.persona}`, "success");
-        setTimeout(() => hideSessionToast(), 3000);
+        hideSessionToastIn(3000);
         storeSessionForResume();
       }
 
@@ -2803,17 +3250,31 @@ async function connect(opts = {}) {
         sessionLanguage = msg.language;
         if (sessionLanguageEl) sessionLanguageEl.value = msg.language;
         showSessionToast(msg.source === "request" ? `Switched to ${msg.language}` : `Detected ${msg.language} — switched`, "success");
-        setTimeout(() => hideSessionToast(), 3000);
+        hideSessionToastIn(3000);
         storeSessionForResume();
       }
 
       // Handover / resume bookkeeping
       if (msg.type === "session_context") { materialsContext = msg.materialsContext || ""; }
+      if (msg.type === "typed_ok") { unheard.shift(); typedUnanswered = Date.now(); }
+      if (msg.type === "notice" && msg.message) {
+        showProblem(msg.message);
+        if (msg.refused) markNotSent(msg.refused);
+      }
       if (msg.type === "material_processed" && materialAnalysesInFlight > 0) {
         materialAnalysesInFlight--;
-        if (materialAnalysesInFlight === 0) {
-          showSessionToast(msg.failed ? `Couldn't read "${msg.filename}"` : `Shared "${msg.filename}" with class`, msg.failed ? "error" : "success");
-          setTimeout(() => hideSessionToast(), 2800);
+        const read = sessionDocs.find(d => d.reading && d.name.slice(0, 200) === msg.filename);
+        if (read) read.reading = false;
+        if (read && msg.failed) { // the student does not have it, so it is not among the lesson's files
+          URL.revokeObjectURL(read.url);
+          sessionDocs.splice(sessionDocs.indexOf(read), 1);
+          if (viewMaterialBtn) viewMaterialBtn.hidden = !sessionDocs.length;
+        }
+        if (msg.failed || msg.reason) {
+          showProblem(msg.reason || `Couldn't read "${msg.filename}".`);
+        } else if (materialAnalysesInFlight === 0) {
+          showSessionToast(`Shared "${msg.filename}" with class`, "success");
+          hideSessionToastIn(2800);
         }
         if (!msg.failed) {
           const doc = sessionDocs.find((d) => d.name === msg.filename) || sessionDocs[sessionDocs.length - 1];
@@ -2821,11 +3282,19 @@ async function connect(opts = {}) {
         }
       }
       if (msg.type === "session_state" && msg.resumeToken) { resumeToken = msg.resumeToken; storeSessionForResume(); }
-      if (msg.type === "session_handover") { beginClientHandover(msg.resumeToken, msg.reason); }
+      if (msg.type === "session_handover") {
+        // Gemini could not be reopened soon after the session was ready. That is a refusal, not an ordinary
+        // handover: close, so onclose counts it and backs off like any other.
+        if (stableTimer && !awaitingReflection && msg.reason?.startsWith("Gemini reopen failed")) {
+          resumeToken = msg.resumeToken;
+          sock.refused = true;
+          sock.close();
+        } else beginClientHandover(msg.resumeToken, msg.reason);
+      }
 
       // Status
       if (msg.type === "info") { debugLog('info', msg.message || ''); setStatus(msg.message || "", "connected"); }
-      if (msg.type === "error") { debugLog('error', msg.message || 'Unknown error'); lastError = msg.message; setStatus(msg.message, "error"); }
+      if (msg.type === "error") { sock.refused = true; debugLog('error', msg.message || 'Unknown error'); lastError = msg.message; setStatus(msg.message, "error"); }
       // Server-pushed debug events
       if (msg.type === "debug") { debugLog(msg.level || 'info', msg.message || ''); }
 
@@ -2851,10 +3320,13 @@ async function connect(opts = {}) {
 
       // Teacher transcript: new teacher turn — close any open student entry first.
       if (msg.type === "teacher_transcript" && msg.text) {
+        lastWordsHeardAt = Date.now();
         resetIdleTimer();
         if (!currentTeacherEntry) {
-          if (Date.now() - lastTeacherFinalizedAt < STALE_CHUNK_WINDOW_MS) {
-            // Stale chunk arriving after teacher turn was finalized — drop it
+          if (lastEntryOf.teacher && Date.now() - lastTeacherFinalizedAt < STALE_CHUNK_WINDOW_MS) {
+            // The end of what was just closed (it lands after the pause is noticed): it goes on that line.
+            appendToEntry(lastEntryOf.teacher, spaced(lastEntryOf.teacher, msg.text), { live: true });
+            lastTeacherFinalizedAt = Date.now(); // the rest follows this piece, not the moment the line was closed
           } else {
             // Close student entry if AI was still mid-response when teacher started speaking
             if (currentStudentEntry) {
@@ -2863,7 +3335,7 @@ async function connect(opts = {}) {
               lastStudentFinalizedAt = Date.now();
               if (entry.rawText.trim()) cleanupEntry(entry, false).catch(() => {});
             }
-            currentTeacherEntry = addTranscriptEntry("You", "teacher");
+            currentTeacherEntry = lastEntryOf.teacher = addTranscriptEntry("You", "teacher");
             appendToEntry(currentTeacherEntry, msg.text, { live: true, predict: true });
           }
         } else {
@@ -2876,12 +3348,19 @@ async function connect(opts = {}) {
       // from a stale speech_start when no student audio was playing), clear it.
       // Transcript confirms the model is generating a NEW response.
       if (msg.type === "transcript" && msg.text) {
+        typedUnanswered = 0;
         if (suppressAudio && !vadInSpeech) suppressAudio = false;
         const expectedSpeaker = "Student";
 
         if (!currentStudentEntry) {
-          if (Date.now() - lastStudentFinalizedAt < STALE_CHUNK_WINDOW_MS) {
-            // Stale chunk arriving after student turn was finalized — drop it
+          const last = lastEntryOf.student;
+          if (last && Date.now() - lastStudentFinalizedAt < STALE_CHUNK_WINDOW_MS) {
+            // The end of a closed reply, or a new one right behind it: either way the words are kept, on
+            // that line. While nothing has come after it, the line is open again.
+            last.rawText += spaced(last, "");
+            lastStudentFinalizedAt = Date.now(); // the rest follows this piece, as above
+            if (transcriptBody.lastElementChild === last.el) currentStudentEntry = last;
+            else appendToEntry(last, msg.text, { live: true });
           } else {
             // Close teacher entry if it was left open
             if (currentTeacherEntry) {
@@ -2890,7 +3369,7 @@ async function connect(opts = {}) {
               lastTeacherFinalizedAt = Date.now();
               if (entry.rawText.trim()) cleanupEntry(entry, false).catch(() => {});
             }
-            currentStudentEntry = addTranscriptEntry(expectedSpeaker, "student");
+            currentStudentEntry = lastEntryOf.student = addTranscriptEntry(expectedSpeaker, "student");
           }
         }
         if (currentStudentEntry) appendToEntry(currentStudentEntry, msg.text, { live: true, predict: true });
@@ -2899,15 +3378,15 @@ async function connect(opts = {}) {
       // Solo turn complete
       if (msg.type === "turn_complete") {
         suppressAudio = false;
-        lastStudentFinalizedAt = Date.now();
         const studentEntry = currentStudentEntry;
+        if (studentEntry) lastStudentFinalizedAt = Date.now();
         currentStudentEntry = null;
         if (studentEntry && studentEntry.rawText.trim()) {
           cleanupEntry(studentEntry, false).catch(() => {});
         }
         audioChunksReceived = 0;
         setOrbState("listening");
-        setStatus("Your turn \u2014 speak and pause when done.", "connected");
+        setStatus(turnStatus(), "connected");
       }
 
       // Emotion
@@ -2948,6 +3427,19 @@ async function connect(opts = {}) {
 }
 
 // ── Controls ─────────────────────────────────────────────────────────────────
+// A server that never answers, or a network that swallows everything, would keep a loading screen up for good.
+// Giving up on the wait is not giving up on the lesson: what could be resumed still can.
+for (const id of ["setupGiveUpBtn", "reflectionGiveUpBtn"]) {
+  document.getElementById(id)?.addEventListener("click", () => {
+    const kept = loadStoredSession(), typed = typedLines();
+    disconnect();
+    if (!kept) return;
+    try { sessionStorage.setItem(STORED_SESSION_KEY, JSON.stringify(kept)); } catch (_) {}
+    keptForResume = true;
+    handoverQueue = typed; // sent if they resume, as after "Could not reconnect"
+  });
+}
+
 startBtn.addEventListener("click", async () => {
   if (!customTopic?.value.trim()) return;
   playButtonSound("confirm");
@@ -2958,23 +3450,31 @@ startBtn.addEventListener("click", async () => {
 
 stopBtn.addEventListener("click", () => {
   playButtonSound("end");
-  if (wsOpen()) endSessionForReflection();
-  else disconnect();
+  endLesson();
 });
 
 document.getElementById("timeoutStayBtn")?.addEventListener("click", () => hideTimeoutModal());
 
 function sendMediaState(state) {
-  if (wsOpen()) ws.send(JSON.stringify({ type: "media_state", ...state }));
+  if (wsOpen()) ws.send(JSON.stringify({ type: "media_state", ...state })); // a handover re-sends it when it ends
 }
 
+const MIC_ASKED = "Mic off \u2014 allow the microphone, or type your answer.";
+const turnStatus = () => micMuted ? "Mic off \u2014 type your answer."
+  : micProcessor ? "Your turn \u2014 speak and pause when done."
+  : mediaStarting === mediaGeneration ? MIC_ASKED : "Mic off \u2014 type your answer.";
+
 muteBtn.addEventListener("click", () => {
-  micMuted = !micMuted;
+  // In a lesson with no mic there is nothing to mute: the button tries to open one.
+  const retry = sessionReady && !vadInSpeech && !micProcessor && (wsOpen() || handoverInProgress) && mediaStarting !== mediaGeneration;
+  micMuted = retry ? false : !micMuted;
   muteBtn.innerHTML = micMuted
     ? '<span class="icon">&#x1F507;</span> Unmute'
     : '<span class="icon">&#x1F3A4;</span> Mute';
   muteBtn.classList.toggle("muted", micMuted);
-  if (micMuted) {
+  if (retry) reopenMic();
+  else if (micMuted) {
+    if (vadInSpeech) endTeacherTurn(); // or the server waits for the rest of the sentence
     setMicActive(false);
     vadInSpeech = false;
     vadSilenceCount = 0;
@@ -2984,6 +3484,8 @@ muteBtn.addEventListener("click", () => {
   } else {
     setMicActive(!!micStream?.getAudioTracks?.().length);
   }
+  // Only the turn prompt follows the button: "Reconnecting\u2026" and errors stay.
+  if (!retry && /^(Your turn|Mic off)/.test(statusText.said)) setStatus(turnStatus(), "connected");
 });
 
 camToggleBtn.addEventListener("click", async () => {
@@ -2997,8 +3499,10 @@ camToggleBtn.addEventListener("click", async () => {
       cameraEnabled = true;
       updateMediaLayout(); // the PiP container must be visible before play()
       await startCamera();
+      if (!cameraEnabled) return stopCamera(); // switched off again while the browser was asking
       sendMediaState({ camera: true });
     } catch (e) {
+      if (e instanceof LeftScreen) return;
       cameraEnabled = false;
       updateMediaLayout();
       setStatus("Camera failed: " + e.message, "error");
@@ -3006,16 +3510,26 @@ camToggleBtn.addEventListener("click", async () => {
   }
 });
 
+let panelsBeforeBoard = null;
 wbToggleBtn.addEventListener("click", () => {
   whiteboardEnabled = !whiteboardEnabled;
   if (whiteboardEnabled) {
+    // In a narrow window the side panels leave the board about 80px, with no tool in reach.
+    if (window.innerWidth <= 900) {   // portrait tablets too
+      panelsBeforeBoard = [transcriptCollapsed, coachingCollapsed];
+      transcriptCollapsed = coachingCollapsed = true; applyPanelWidths();
+    }
     if (!whiteboardInited) initWhiteboard();
-  } else if (isWbFullscreenActive()) {
-    setWbFullscreen(false);
+  } else {
+    if (isWbFullscreenActive()) setWbFullscreen(false);
+    if (panelsBeforeBoard) { [transcriptCollapsed, coachingCollapsed] = panelsBeforeBoard; panelsBeforeBoard = panelsBeforeFull = null; applyPanelWidths(); }
   }
   updateMediaLayout();
   sendMediaState({ whiteboard: whiteboardEnabled });
 });
+
+// iPad browsers cannot share the screen.
+if (!navigator.mediaDevices?.getDisplayMedia) screenToggleBtn.style.display = "none";
 
 screenToggleBtn.addEventListener("click", async () => {
   if (screenEnabled) {
@@ -3026,9 +3540,11 @@ screenToggleBtn.addEventListener("click", async () => {
       screenEnabled = true;
       updateMediaLayout(); // show the container before the stream starts
       await startScreenShare();
+      if (!screenEnabled) return stopScreenShare(); // the lesson ended while the browser was asking
       startFrameSending();
       sendMediaState({ screen: true });
     } catch (e) {
+      if (e instanceof LeftScreen) return;
       screenEnabled = false;
       updateMediaLayout();
       if (e.name !== "NotAllowedError") {
@@ -3039,25 +3555,36 @@ screenToggleBtn.addEventListener("click", async () => {
 });
 
 function sendChatMessage() {
-  const text = chatInput.value.trim();
+  const text = chatInput.value.trim().replace(/\u2028/g, "\n");
   if (!text) return;
   if (!handoverInProgress && !wsOpen()) return;
-  resetIdleTimer();
+  hideTimeoutModal();
+  // Frames are only sent around speech, so a typed message brings its own picture of the board or screen.
+  if (whiteboardEnabled || screenEnabled) captureAndSendScreenshot("video_frame");
   wsSend(JSON.stringify({ type: "text_input", text }));
   const entry = addTranscriptEntry("You (typed)", "teacher");
   entry.rawText = text;
   entry.textEl.textContent = text;
+  entry.el.typed = text;
+  followTranscript = true;
+  transcriptBody.scrollTop = transcriptBody.scrollHeight;
   rememberTranscriptContext(entry.speaker, text);
   chatInput.value = "";
+  chatInput.focus(); // after a click on Send, typing must land here, not on the M (mute) shortcut
   setOrbState("thinking");
 }
 
 chatSendBtn.addEventListener("click", sendChatMessage);
-chatInput.addEventListener("keydown", e => { if (e.key === "Enter") sendChatMessage(); });
+chatInput.addEventListener("keydown", e => { if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) sendChatMessage(); }); // an input method's Enter only picks a word
+// A one-line box drops the line breaks of pasted code and table rows. It keeps U+2028, which is sent as one.
+chatInput.addEventListener("paste", e => { const t = e.clipboardData?.getData("text/plain"); if (/[\r\n]/.test(t) && document.execCommand("insertText", false, t.replace(/\r\n?|\n/g, "\u2028"))) e.preventDefault(); });
+// The box cuts a long paste at its maxlength without saying so.
+chatInput.addEventListener("input", () => { if (chatInput.value.length >= 7999) { showProblem("Only the first 8,000 characters fit in a message. Upload longer notes as a file."); } });
 
 // Keyboard shortcuts (when not typing)
 document.addEventListener("keydown", e => {
-  if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return; // Cmd+M minimises the window
+  if (["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName)) return;
   if (sessionScreen.style.display !== "flex") return;
   if (e.key === "m" || e.key === "M") { muteBtn.click(); e.preventDefault(); }
 });
@@ -3071,13 +3598,32 @@ teachAgainBtn.addEventListener("click", () => {
 changeTopicBtn.addEventListener("click", () => {
   reflectionScreen.style.display = "none";
   if (reflectionLoadingScreen) reflectionLoadingScreen.classList.remove("visible");
+  // A new topic starts clean ("Teach Again" is the button that keeps these).
+  customTopic.value = materialsEl.value = "";
+  uploadedFiles = [];
+  renderFileList();
   disconnect();  // clean up ws, mic, playback before returning to setup
 });
 
 // ── Leaving a session ────────────────────────────────────────────────────────
 // The logo and the labelled Back button both leave without a reflection, so nothing will
 // settle the seed question; clear it here.
-function leaveSession() {
+
+async function leaveSession() {
+  if (keptForResume) return;
+  // One tap on the logo would otherwise throw away a lesson: no reflection, and nothing to resume.
+  // After a reload and Resume the lines are not on screen; the resume token still has them.
+  const taught = Array.from(transcriptBody.children).some(e => e.children[0]?.className.includes("teacher"))
+    || resumeToken?.logTail?.some(e => e.role === "teacher");
+  if (taught) {
+    const leave = await window.pokenConfirm({
+      title: "Leave this lesson?",
+      body: "You won't get a reflection, and you can't resume it. To keep it, stay and press End session.",
+      confirmLabel: "Leave", danger: true, focusCancel: true,
+    });
+    if (!leave) return;
+  }
+  if (sessionScreen.style.display === "none") return; // it ended meanwhile, and its reflection is on screen
   window.pokenSeedQuestion = null;
   disconnect(true);
   showLanding();
@@ -3086,7 +3632,7 @@ sessionHomeBtn?.addEventListener("click", leaveSession);
 document.getElementById("sessionBackBtn")?.addEventListener("click", leaveSession);
 
 // ── Vision refresh ──────────────────────────────────────────────────────────
-function captureAndSendScreenshot() {
+function captureAndSendScreenshot(type = "vision_screenshot") {
   if (!wsOpen()) return;
   const W = 1280, H = 720;
   const shotCanvas = document.createElement("canvas");
@@ -3100,7 +3646,7 @@ function captureAndSendScreenshot() {
   const camEl = cameraPipFeed || cameraFeed;
   if (camEl?.srcObject)                 sources.push({ type: "camera", el: camEl });
   if (screenFeed?.srcObject)            sources.push({ type: "screen", el: screenFeed });
-  if (whiteboardCanvas?.width > 0)      sources.push({ type: "whiteboard", el: whiteboardCanvas });
+  if (whiteboardEnabled && whiteboardCanvas?.width > 0) sources.push({ type: "whiteboard", el: whiteboardCanvas });
 
   // Tile so every source gets as many pixels as possible (camera spans the top row of three).
   if (sources.length === 1) {
@@ -3131,7 +3677,7 @@ function captureAndSendScreenshot() {
   }
 
   const base64 = shotCanvas.toDataURL("image/jpeg", 0.7).split(",")[1];
-  try { ws.send(JSON.stringify({ type: "vision_screenshot", base64 })); } catch (_) {}
+  try { ws.send(JSON.stringify({ type, base64 })); } catch (_) {}
 }
 
 // learn.js registers its own restorer when it loads, and it loads after this file.

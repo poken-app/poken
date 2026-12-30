@@ -1,7 +1,7 @@
 // Language-switch probe: node scripts/switch-probe.mjs [port] [label] — typed English → "switch to Chinese" → a Chinese question.
 import WebSocket from 'ws';
 const port = process.argv[2] || '8000'; const label = process.argv[3] || 'default';
-const ws = new WebSocket(`ws://localhost:${port}/ws/live?topic=Photosynthesis&persona=eager&language=English&video=1`);
+const ws = new WebSocket(`ws://localhost:${port}/ws/live?topic=Photosynthesis&persona=eager&language=English&video=1`, { origin: process.env.ORIGIN || 'http://localhost:8000' });
 let tr=''; let ready=false; const t0=Date.now(); const stamp = () => ((Date.now()-t0)/1000).toFixed(1)+'s';
 const log = (...a) => console.log(`[${label}]`, stamp(), ...a);
 ws.on('open', () => ws.send(JSON.stringify({type:'ready_to_start'})));

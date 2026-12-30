@@ -5,7 +5,7 @@ import WebSocket from 'ws';
 import { readFileSync } from 'node:fs';
 const [,, wav, base = 'ws://localhost:8000', language = 'English'] = process.argv;
 const pcm = readFileSync(wav).subarray(44);
-const ws = new WebSocket(`${base}/ws/live?topic=Photosynthesis&persona=eager&language=${encodeURIComponent(language)}&video=1`);
+const ws = new WebSocket(`${base}/ws/live?topic=Photosynthesis&persona=eager&language=${encodeURIComponent(language)}&video=1`, { origin: process.env.ORIGIN || 'http://localhost:8000' });
 let teacher = '', student = ''; let ready = false; const t0 = Date.now(); const stamp = () => ((Date.now() - t0) / 1000).toFixed(1) + 's';
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 ws.on('open', () => ws.send(JSON.stringify({ type: 'ready_to_start' })));

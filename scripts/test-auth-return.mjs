@@ -61,4 +61,48 @@ function load({ search = '', hash = '', store = {} } = {}) {
   auth.writeReturn('setup');
   assert.equal(typeof auth.takeReturn, 'function');
 }
+// what goes wrong is said
+/** auth.js with a stand-in for supabase-js; returns what it told the person. */
+async function said({ search = '', sb }) {
+  const alerts = [], window = { alert: m => alerts.push(m), addEventListener() {} };
+  const ctx = { window, console: { warn() {} }, sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    location: { origin: 'https://poken.live', pathname: '/', search, hash: '' }, history: { replaceState() {}, state: null },
+    URLSearchParams, URL, load: async () => ({ createClient: () => sb }) };
+  vm.createContext(ctx);
+  vm.runInContext(readFileSync(new URL('../public/auth.js', import.meta.url), 'utf8').replace('import(SUPABASE_JS_URL)', 'load()'), ctx);
+  await new Promise(r => setTimeout(r, 20));
+  return { alerts, auth: window.pokenAuth };
+}
+{
+  const sb = kept => ({ auth: { onAuthStateChange() {}, signOut: async () => ({ error: new Error('offline') }), getSession: async () => ({ data: { session: kept }, error: null }),
+    initialize: async () => ({ error: null }) } });
+  for (const [kept, n] of [[{}, 1], [null, 0]]) {
+    const { alerts, auth } = await said({ sb: sb(kept) });
+    assert.equal(await auth.signOut(), false);
+    assert.equal(alerts.length, n, 'a sign-out that left the session is said');
+  }
+  for (const [search, n] of [['?error=server_error', 1], ['?error=access_denied', 0]])
+    assert.equal((await said({ search, sb: sb(null) })).alerts.length, n, search);
+}
+
+// a request to Supabase that is never answered is given up on
+{
+  let options; const waits = [];
+  const ctx = { window: { addEventListener() {} }, console: { warn() {} }, location: { search: '', hash: '' }, URLSearchParams, URL, AbortController,
+    setTimeout: (f, ms) => waits.push([f, ms]), fetch: async (_, o) => o,
+    load: async () => ({ createClient: (_, __, o) => (options = o, { auth: { onAuthStateChange() {} } }) }) };
+  vm.createContext(ctx);
+  vm.runInContext(readFileSync(new URL('../public/auth.js', import.meta.url), 'utf8').replace('import(SUPABASE_JS_URL)', 'load()'), ctx);
+  await ctx.window.pokenAuth.client();
+  const sent = await options.global.fetch('https://x/rest/v1/learn_topics');
+  await options.global.fetch('https://x/storage/v1/object/a.png');
+  assert.deepEqual(waits.map(w => w[1]), [30_000, 120_000]);
+  waits[0][0]();
+  assert.equal(sent.signal.aborted, true);
+  const caller = new AbortController();
+  const theirs = await options.global.fetch('https://x/rest/v1/x', { signal: caller.signal });
+  caller.abort();
+  assert.equal(theirs.signal.aborted, true, "the caller's own abort still works");
+}
+
 console.log('auth return-intent checks OK');

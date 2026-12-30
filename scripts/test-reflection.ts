@@ -4,7 +4,9 @@
 // (server.ts throws at import unless GEMINI_API_KEY is non-empty; no network calls are made,
 //  so any placeholder value in .env is enough to run these.)
 import assert from 'node:assert/strict';
-import { buildReflectionSchema, coerceReflection, parseLearnIndex, LEARN_INDEX_MAX_ENTRIES, OPEN_QUESTION_REASONS } from '../api/server.js';
+import { buildReflectionSchema, coerceReflection, generateReflection, parseLearnIndex, LEARN_INDEX_MAX_ENTRIES, OPEN_QUESTION_REASONS } from '../api/server.js';
+// api/server.ts logs uncaught errors and carries on; here a failed assertion has to fail the run.
+process.removeAllListeners('uncaughtException').removeAllListeners('unhandledRejection');
 
 const ids = ['n-light', 'n-calvin', 'n-atp'];
 const topic = 'Photosynthesis';
@@ -192,6 +194,8 @@ const topic = 'Photosynthesis';
   assert.equal(r.openQuestions[0].question, 'I thought memory cells were actually cells that make antibodies?', 'emphasis asterisks stripped');
   assert.equal(r.openQuestions[1].question, 'Spaced out question?', 'runs of whitespace collapsed');
   assert.equal(r.openQuestions[2].question, 'Does the stress land right at the end?', 'no space left stranded before punctuation');
+  const fr = coerceReflection({ openQuestions: [{ question: 'Pourquoi .NET et « bout-il » ?', reason: 'wrong' }] }, [], 'x', 'French');
+  assert.equal(fr.openQuestions[0].question, 'Pourquoi .NET et « bout-il » ?');
   assert.equal(r.openQuestions.length, 3, 'a question that was only asterisks is dropped, not kept as empty');
 }
 {
@@ -220,4 +224,43 @@ const topic = 'Photosynthesis';
   assert.ok(plain.includes('openQuestions'), 'openQuestions is always in the schema');
 }
 
+// A reply with nothing in it is a failure, not a lesson with no gaps.
+const lesson = [1, 2].map(i => ({ role: 'teacher' as const, name: 'Teacher', text: `Point ${i}.`, time: i }));
+const answering = (text?: string) => ({ models: { generateContent: async () => ({ text }) } }) as any;
+for (const text of [undefined, '', '{}', '[]', '{"summary":"Cel'])
+  assert.equal((await generateReflection(answering(text), topic, lesson)).failed, true, `reply ${text}`);
+assert.equal((await generateReflection(answering('{"summary":"Cells.","gaps":[]}'), topic, lesson)).failed, undefined);
+
+// A busy server is asked once more; any other error is not.
+for (const [status, expected] of [[503, 2], [429, 2], [400, 1]]) {
+  let calls = 0;
+  const busy = { models: { generateContent: async () => { if (++calls === 1) throw Object.assign(new Error('busy'), { status }); return { text: '{"summary":"Cells."}' }; } } } as any;
+  const r = await generateReflection(busy, topic, lesson);
+  assert.equal(calls, expected, `status ${status}`);
+  assert.equal(!!r.failed, expected === 1);
+}
+
+// ".NET" keeps its space, and French keeps the one before a question mark.
+const asked = (question: string) => ({ summary: 'S.', openQuestions: [{ question, reason: 'wrong' }] });
+assert.equal(coerceReflection(asked('Why use .NET here ?'), ids, topic).openQuestions[0].question, 'Why use .NET here?');
+assert.equal((await generateReflection(answering(JSON.stringify(asked('Pourquoi ?'))), topic, lesson, 'French')).openQuestions[0].question, 'Pourquoi ?');
+
 console.log('test-reflection: all assertions passed');
+
+for (const [asked, saved] of [['Why is **pH 7** neutral?', 'Why is pH 7 neutral?'], ['* Why does ice float?', 'Why does ice float?'], ['Is 2 ** 3 ** 2 = 512?', 'Is 2 ** 3 ** 2 = 512?'], ['Why is 3*4 the same as 4*3?', 'Why is 3*4 the same as 4*3?'], ['What does x**2 or int *p mean?', 'What does x**2 or int *p mean?'], ['Is that actually*cells*? **Why?**', 'Is that actually cells? Why?']]) {
+  assert.equal(coerceReflection({ summary: 's', openQuestions: [{ question: asked, reason: 'skipped' }] }, [], 't').openQuestions[0].question, saved);
+}
+console.log('test-reflection: maths questions kept');
+
+// A star after a single letter is mathematics (f*g, g*), not markdown.
+assert.equal(
+  coerceReflection({ openQuestions: [{ question: 'Is f*g the convolution of f and g*?', reason: 'wrong' }] }, []).openQuestions[0].question,
+  'Is f*g the convolution of f and g*?',
+);
+
+// A model's answer: blank and repeated entries are not shown.
+assert.deepEqual(coerceReflection({ summary: 's', gaps: ['a', '', 'a'], keyVocabulary: [' ', 'x', 'x'], topicsCovered: [''] }, []).gaps, ['a']);
+assert.deepEqual(coerceReflection({ summary: 's', keyVocabulary: [' ', 'x', 'x'] }, []).keyVocabulary, ['x']);
+
+// A cut question never ends in half an emoji: Postgres refuses to save it.
+assert.equal(coerceReflection({ openQuestions: [{ question: 'q'.repeat(999) + '😀', reason: 'wrong' }] }, []).openQuestions[0].question, 'q'.repeat(999));

@@ -115,10 +115,16 @@ fresh session primed with a `[RESUME]` digest). The same path recovers any mid-l
 close. Exercise it on demand with the `debug_reopen` WebSocket message (ignored when
 `NODE_ENV=production`); the smoke script does this.
 
-The `[RESUME]` digest block is sent on **every** resume/reopen, handle or not — a handle issued seconds after an exchange can lag Gemini's state and resume a model missing that exchange (the smoke test's secret word was forgotten twice); the redundant reminder costs nothing. The resume token carries the handle, a digest of the lesson, the last 60 log entries, settings
+The `[RESUME]` digest block is sent on **every** resume/reopen, handle or not — a handle issued seconds after an exchange can lag Gemini's state and resume a model missing that exchange (the smoke test's secret word was forgotten twice); the redundant reminder costs nothing. The resume token carries the handle, a digest of the lesson, the last 60,000 characters of the log (at most 600 entries), settings
 and elapsed time; `session_state` (a fresh token) is pushed after every teacher turn and whenever
 Gemini issues a new handle, and mirrored to `sessionStorage` — so unexpected socket closes
-reconnect with backoff (1s→30s, 3 attempts) and a reloaded tab gets **Resume last session**.
+reconnect after 1, 2 and 4 s, then give up, and a reloaded tab gets **Resume last session**.
+Two counters in `public/app.js` decide when to give up: `resumeFailures` (attempts in one outage, back to 0 once a
+session is ready) and `shortSessions` (sessions the server gave up on within a minute). With one shared counter, either
+Gemini closing every session reconnected forever, or two short Wi-Fi drops ended a lesson.
+A replaced Gemini session can still deliver messages: only the teacher's words are used from it.
+Words typed while no Gemini session could take them (`heldTexts`) travel in the token too, limited again on the way in
+because the token is whatever the page sends.
 Every Live session also sets `contextWindowCompression: { slidingWindow: {} }` — Gemini's own
 fix for the `code 1007` overflow that used to kill sessions around the 10-minute mark. Token
 estimates are logged per teacher turn (`[Poken][Tokens]`).
@@ -224,16 +230,19 @@ estimates are logged per teacher turn (`[Poken][Tokens]`).
 `language` is live state on the connection, not a constant. It changes two ways:
 
 - **Explicit request** — `detectLanguageSwitchRequest()` on every finished teacher utterance and
-  typed message: a switch cue ("switch to", "can you speak in", "say that in", 用/说/换成…)
-  plus a language name or alias (`chinese`, `中文`, `español`, …), with a spaceless fallback for
-  Gemini's fragmented ASR ("swi tch to chi nese"). A language merely *mentioned* ("the word
-  for water in Spanish") does not switch.
+  typed message: a switch cue ("switch to", "can you speak", "say that in", 用/说/换成…)
+  followed by a language name or alias (`chinese`, `中文`, `español`, …) that ends its clause. It reads the
+  text without spaces, for Gemini's fragmented ASR ("swi tch to chi nese"). A looser rule switched on
+  "explain how the French Revolution started" and "let's switch to Chinese dynasties". When in doubt it says
+  no, because the student's own instructions also tell it to switch when asked. It took four tries: add
+  phrases of both kinds to `scripts/test-language.ts` before changing it.
 - **Auto-detection** — `dominantScript()` over a rolling 80-char window of *raw* teacher
   transcript text, before `enforceTranscriptLanguage` (which would otherwise strip the new
   script entirely). The window matters: Gemini streams CJK **one character per chunk**, so
   per-chunk detection never reaches the 4-letter minimum and the whole utterance was being
-  filtered down to punctuation (`",,"`). Han/Devanagari/Arabic at ≥70% switches immediately;
-  Latin needs ≥12 letters in the window (a romanized word is not a switch) and lands on
+  filtered down to punctuation (`",,"`). Han/Devanagari/Arabic at ≥70% switches immediately. Going back to a language
+  the lesson had before takes ten letters since the last Latin one (`spokenScript`; else several sentences were lost);
+  Latin needs a sentence of its own with four words in a row and ≥12 letters (a term or phrase inside a Chinese sentence is not a switch) and lands on
   English — Spanish/French/German/Portuguese cannot be told apart by script, so they need an
   explicit request. Characters stripped before the switch fired are recovered (`droppedRaw`)
   and relayed, so the teacher's sentence is whole.
@@ -343,6 +352,87 @@ future model swap goes quiet:
 - `process.exit(1)` on a missing key would kill the whole process (and every session on the
   instance); it throws instead.
 
+## Limits and private data (2026-12-27)
+
+- `server/guard.ts` holds the shared checks, `API_LIMITS` and the constants beside it hold the numbers, and
+  `public/app.js` mirrors the upload limits so people see a reason. Change both together.
+- A page on a new domain can load but not teach until its origin is in `guard.ts` or `ALLOWED_ORIGINS`.
+- `ai.live.connect()` never settles if Google refuses the connection. Always go through `openLive()`, which
+  rejects on an early close, an error or 15 seconds.
+- `npm run verify` runs `scripts/test-abuse.ts`, which attacks a local server backed by a fake Gemini, and
+  `scripts/test-page.mjs`, which runs the page's own code through reconnects, uploads and leaving. Add a check with
+  any new message type or paid route.
+- Text kept for a whole lesson goes through `clip()`: a plain `slice` keeps the entire original message in memory.
+- Anything sent during a lesson goes through `wsSend()`. A new socket is open before the server can use it, so
+  `ws.send` there loses the message. `session_ready` marks the moment it can.
+- The server answers every `text_input` with `typed_ok`, except once a handover has begun, and the page sends
+  unanswered lines again on the next connection. Any new early return in that message must still answer, or a line
+  is sent twice.
+- Reading files takes turns (`takeTurn()`): 30 people sharing a 3 MB photo at once peaked at 350 MB locally.
+- The timed handover waits until nobody is speaking and no answer is owed (at most 20 s), then puts words still being processed in the token. The
+  token is all the next connection knows.
+- `--max-old-space-size` does not count buffers, so the PDF helper watches its own memory. Real PDFs peaked at
+  100 to 146 MB; it stops at 250 MB and the file goes to Gemini vision instead.
+- `server/office-math.ts` writes Word and PowerPoint equations as text and answers `[equation]` for anything it is not
+  sure of, because a wrong formula gets taught. Test changes with a file saved by real Word, not only made-up XML.
+- A socket whose other side has vanished is ended when a ping goes unanswered (25 to 50 s; longer while much is still on its way). A muted student on a slow link is
+  silent too while a long answer arrives, so each ping carries how much was sent and the pong confirms it.
+- Files fail quietly: the student gets most of the text, and nobody hears about the rest. So a cut file, a PDF page
+  without text and a link that can't be opened are each named on screen or in the text the student gets.
+- `officeText` checks its text limit first in the loop. At the bottom, a `continue` for table cells skipped it, and a
+  40 KB file took 589 MB. Speaker notes come after all the slides, or long ones push the last slides past the limit.
+- The Learn page deletes a half-written explanation when it gets an `error`. One that Gemini stopped early is sent as
+  text with a note at the end, never as an error.
+- Uploaded files are hostile input. A regex that can match the same text in two ways let a file under 1 KB freeze the
+  server for 9 seconds, and later an 18 KB one for 31. Time new patterns on 400,000 repeats of each character they use.
+- Production runs Node 20, whose `TextDecoder` leaves the curly quotes of Windows text as control characters. Run
+  `npm run verify` on Node 20 too; CI does, and it also starts the container with 512 MB.
+- An empty `gaps` list means a perfect lesson. A reflection that could not be written, or came back empty or blocked,
+  carries `failed: true`, or Learn Mode marks the topic as mastered.
+- The language filter on transcripts judges whole runs of letters: DNA, pH, x and Δθ stay in every language, foreign
+  words that speech recognition invents go. Names such as Python still go in Chinese, Hindi and Arabic lessons; no rule
+  by shape tells them from invented words, because words arrive in pieces.
+- The resume token carries the recent lines (`logTail`) and the summary (`digest`) apart. Never put lines in the
+  digest: the student was told them once more after every reconnect.
+- Nothing else on the Learn page can start while an answer is on its way, so every request there needs a time limit.
+- A Learn topic with unsaved work stays on screen after signing out, and is saved only if the same person signs in
+  again. It used to land in the next person's account, uploaded file included. `owner` in learn.js keeps track, also
+  across the Google page.
+- Importing `api/server.ts` in a test installs its handler for uncaught errors, which logs and carries on: a failed
+  assertion then exits 0. Remove those listeners after the import, as `test-language.ts` does.
+- No lookbehind (`(?<=`, `(?<!`) in public/*.js. Before Safari 16.4 it is a syntax error that takes the whole file
+  with it, so the button does nothing and no error shows. `test-learn-blocks.mjs` checks this.
+- A PDF can have a text layer that is wrong: Arabic back to front, Hindi with letters missing. `readPdf` counts the
+  telltale characters and lets Gemini look at the page instead. None of 88 ordinary PDFs had any.
+- Rules about text are easily written for one language only. Chinese has no spaces, so a word count is always 1, and
+  rules for Chinese punctuation glued English words together. Try each one in every lesson language.
+- Signing out clears a saved Learn topic from the page. Saving it again on the next sign-in reused the same row ids
+  and emptied the first copy.
+- The content policy is report-only. Before enforcing it, check sign-in, math, voice detection, file previews and
+  generated images in Chrome with no violations in the console.
+
+### What a teacher can rely on (2026-12-28)
+
+- 150 files a minute from one address: a class of 30, five files each.
+- A linked page may redirect up to 8 times, and a compressed page is read.
+- A problem message stays on screen at least 8 s.
+- A slow upload may take up to 30 minutes, as long as pieces keep arriving.
+- Start waits for a file that is still being read (up to 2 minutes; iCloud fetches it then).
+- On `goAway` (at most 8 s) and at the hourly handover (at most 20 s), the sentence being spoken and its answer finish before the session is swapped.
+- Words that arrive just after a line closed go on that line.
+- A resumed lesson keeps the open question it was started to answer.
+
+### Links, files and the keyboard (2026-12-28)
+- `fetchPublicText` returns finished text: HTML cleaned, `text/plain` only tidied. Never pass its result through the
+  HTML cleaner again, or `a < b` and `<stdio.h>` disappear.
+- `<!--` is a comment only when it is closed. A page that merely mentions it lost everything after it.
+- A file's ending decides over the browser's type: Windows calls a .csv an Excel file.
+- What is stored for after a sign-in skips anything still being written.
+- After an `await`, the account may have changed: take the user id before it and compare after it.
+- Each Learn paragraph is a Tab stop, and Enter opens its follow-ups. Redrawing a paragraph must give the focus back.
+- `setStatus` writes only when the text changes, because a screen reader reads every write aloud.
+- An open question makes the rest of the page `inert`. Every way out has to undo that.
+
 ## Mistakes already made (so you don't repeat them)
 
 - **Gemini's `onopen` fires synchronously inside `ai.live.connect()`**, before the awaited
@@ -352,8 +442,8 @@ future model swap goes quiet:
 - **ESM needs explicit `.js` extensions on relative imports** (`'../server/x.js'`). `tsx`
   tolerates the bare form; plain Node does not (`ERR_MODULE_NOT_FOUND`).
 - **`pdf-parse` is imported lazily.** Its `pdfjs-dist` can throw `DOMMatrix is not defined` at
-  import time when the optional native `@napi-rs/canvas` is absent; it is only the PDF *text
-  fallback* (Gemini vision is the primary PDF path), so it must never take the process down.
+  import time when the optional native `@napi-rs/canvas` is absent; it runs only in
+  the PDF helper process (vision takes over when that fails), so it must never take the process down.
 - **Deleting a CSS/markup range by start/end anchors once took ~100 unrelated lines with it**
   (the toolbar, coaching panel, mic row and timeout-modal styles — shipped unstyled). When
   cutting between anchors, list the selectors in the removed range first and eyeball them;
@@ -379,8 +469,8 @@ future model swap goes quiet:
 
 ## Known limitations / next steps
 
-- `/api/logs` is open unless `LOGS_KEY` is set in the environment; when it is, requests need
-  `?key=<LOGS_KEY>` (else 401). Production does not set it yet — the secret has to be created
-  and wired into `cloudbuild.yaml` first. Its ring is per-instance (with `--session-affinity` a
+- `/api/logs` returns 401 unless `LOGS_KEY` is set and the request sends it in an
+  `x-poken-logs-key` header (never `?key=`: URLs land in request logs). Never log what a teacher
+  says, their topic or file names; log lengths and types. Its ring is per-instance (with `--session-affinity` a
   browser sticks to one instance, so it usually shows the right one); Cloud Logging is authoritative.
 - The `[RESUME]` digest fallback loses the model's own memory; handles are the normal path.

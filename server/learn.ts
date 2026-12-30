@@ -8,12 +8,14 @@
  * lines and the client splits on those, then parses a closed allowlist of markdown
  * (bold, subheads, lists) — addressable enough for drag-select, so no structuring pass.
  */
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
 import { Modality, Type } from '@google/genai';
 import type { GoogleGenAI } from '@google/genai';
+import { cut, takeTurn } from './guard.js';
 import { extractFromBuffer } from './materials-extract.js';
-import { readPdf, analyzeImageWithVision, formatForContext } from './materials-vision.js';
+import { readPdf, analyzeImageWithVision, formatForContext, CUT_MARK, isBusy } from './materials-vision.js';
 
 const LEARN_MODEL = 'gemini-2.5-flash';
 // Nano Banana 2. On the same Calvin-cycle prompt, 2.5-flash-image garbled labels ("ATP = + H+")
@@ -27,7 +29,6 @@ const MAX_CONTEXT_CHARS = 6_000;
 // Upload limits, chosen for latency rather than capability. 8 MB is a long slide deck or a full-size
 // phone photo; past that, vision analysis costs tens of seconds before the learner reads a word.
 // MAX_MATERIAL_CHARS bounds what rides along on every later explain call.
-const MAX_MATERIAL_BYTES = 8 * 1024 * 1024;
 const MAX_MATERIAL_CHARS = 24_000;
 
 type ChainLink = { selection: string };
@@ -236,6 +237,11 @@ export function registerLearnRoutes(app: Hono, ai: GoogleGenAI, normalizeLanguag
     // Simplify always needs a span (a question with no chain is a topic-wide follow-up).
     if (simplify && !chain.length) return c.json({ error: 'simplify requires a selection' }, 400);
 
+    // Cancels the Gemini request when the learner leaves, so nobody pays for the rest.
+    const left = new AbortController();
+    const out = (c.env as { outgoing: ServerResponse }).outgoing;
+    out.once('close', () => left.abort());
+    if (out.destroyed) left.abort(); // gone while the request body was being read
     return streamSSE(c, async (stream) => {
       try {
         // Sources: the topic for a root explanation, the highlighted span for a branch (a question
@@ -249,17 +255,26 @@ export function registerLearnRoutes(app: Hono, ai: GoogleGenAI, normalizeLanguag
           if (!sources.length && chain.length) sources = await wikipediaSources(topic, language);
         }
 
+        // They may have left during the lookup, and Gemini ignores a signal that has already fired.
+        if (left.signal.aborted) return;
         const result = await ai.models.generateContentStream({
           model: LEARN_MODEL,
           contents: [{ role: 'user', parts: [{ text: userPrompt(topic, chain, selection, parentText, question, simplify) + materialBlock(material) + sourcesBlock(sources) }] }],
-          config: { systemInstruction: systemInstruction(language) },
+          config: { systemInstruction: systemInstruction(language), abortSignal: left.signal },
         });
+        let finish: string | undefined, sent = false;
         for await (const chunk of result) {
           const text = chunk.text;
-          if (text) await stream.writeSSE({ data: JSON.stringify({ text }) });
+          if (text) { sent = true; await stream.writeSSE({ data: JSON.stringify({ text }) }); }
+          finish = chunk.candidates?.[0]?.finishReason ?? finish;
         }
+        // Gemini can end a reply part-way (length, safety, recitation, or no reason at all) without an error. What came is kept:
+        // the page drops the text on an error, and the same topic may stop at the same place every time.
+        // The page (learn.js, CUT_NOTE) looks for these words: change both together.
+        if (sent && finish !== 'STOP') await stream.writeSSE({ data: JSON.stringify({ text: '\n\n(This explanation stopped early, so part of it is missing.)' }) });
         await stream.writeSSE({ data: JSON.stringify({ done: true }) });
       } catch (err: any) {
+        if (left.signal.aborted) return;
         console.error('[Poken][Learn] explain failed:', err?.message ?? err);
         await stream.writeSSE({ data: JSON.stringify({ error: 'Explanation failed. Try again.' }) });
       }
@@ -294,48 +309,39 @@ Style: clean flat-vector textbook illustration on a white background, simple sha
 
   // Upload a slide deck, PDF or photo and get its content back as text. One call per file; the
   // client keeps the text and passes it to /explain, so Learn Mode stays stateless.
-  // POST { name, mimeType, base64 } → { name, chars, truncated, text }
+  // POST the file's own bytes, with its name URI-encoded in X-File-Name → { name, chars, truncated, text }.
+  // Not JSON: parsing 12 MB of JSON somebody else wrote can use up the instance's memory. The size
+  // limit is in api/server.ts.
   app.post('/api/learn/material', async (c) => {
-    let body: any;
-    try { body = await c.req.json(); } catch { return c.json({ error: 'Invalid JSON' }, 400); }
-
-    const name = clean(body?.name, 200) || 'upload';
-    const mimeType = clean(body?.mimeType, 100) || 'application/octet-stream';
-    const base64 = typeof body?.base64 === 'string' ? body.base64 : '';
-    if (!base64) return c.json({ error: 'file required' }, 400);
-
-    // base64 is ~4/3 of the bytes it encodes, so this rejects an oversized upload before decoding it.
-    const approxBytes = Math.floor(base64.length * 3 / 4);
-    if (approxBytes > MAX_MATERIAL_BYTES) {
-      return c.json({ error: `That file is ${(approxBytes / 1024 / 1024).toFixed(1)} MB. The limit is ${MAX_MATERIAL_BYTES / 1024 / 1024} MB, so reading it doesn't hold up your first explanation.` }, 413);
-    }
-
-    let buf: Buffer;
-    try { buf = Buffer.from(base64, 'base64'); } catch { return c.json({ error: 'Could not read that file' }, 400); }
+    let name = c.req.header('x-file-name') || '';
+    try { name = decodeURIComponent(name); } catch { /* use it as sent */ }
+    // A very long name is shortened before its ending, which may be all that says what kind of file it is.
+    if (name.length > 200) name = name.replace(/^(.{90}).*(\.\w{1,8})$/su, '$1$2');
+    name = clean(name, 200) || 'upload';
+    const mimeType = clean(c.req.header('content-type')?.split(';')[0], 100) || 'application/octet-stream';
+    const buf = Buffer.from(await c.req.arrayBuffer());
     if (!buf.length) return c.json({ error: 'That file is empty' }, 400);
+    const alive = () => !(c.env as { incoming: IncomingMessage }).incoming.socket.destroyed;
 
     const isPdf = mimeType === 'application/pdf' || /\.pdf$/i.test(name);
     const isImage = mimeType.startsWith('image/');
     const started = Date.now();
     try {
-      let text: string;
-      if (isPdf) {
-        text = formatForContext(await readPdf(ai, buf, name));
-      } else if (isImage) {
-        text = formatForContext(await analyzeImageWithVision(ai, buf, mimeType, name));
-      } else {
-        // Slides, docs and plain text: the same extractor the teaching session uses.
-        const { text: extracted, error } = await extractFromBuffer(buf, mimeType, name);
-        if (!extracted.trim() && error) return c.json({ error }, 422);
-        text = extracted;
-      }
-      text = text.trim();
+      // Slides, docs and plain text go through the same extractor the teaching session uses.
+      const read = await takeTurn(buf.length, alive, async (): Promise<{ text: string; error?: string }> =>
+        isPdf ? { text: formatForContext(await readPdf(ai, buf, name, alive)) }
+        : isImage ? { text: formatForContext(await analyzeImageWithVision(ai, buf, mimeType, name)) }
+        : extractFromBuffer(buf, mimeType, name));
+      const text = read.text.trim();
+      if (!text && read.error) return c.json({ error: read.error }, 422);
       const trimmed = text.slice(0, MAX_MATERIAL_CHARS);
       if (!trimmed) return c.json({ error: 'Nothing readable in that file' }, 422);
-      console.log(`[Poken][Learn] material ${name} (${(approxBytes / 1024).toFixed(0)}KB) -> ${trimmed.length} chars in ${Date.now() - started}ms`);
-      return c.json({ name, chars: trimmed.length, truncated: text.length > MAX_MATERIAL_CHARS, text: trimmed });
+      console.log(`[Poken][Learn] material (${mimeType.slice(0, 40)}, ${(buf.length / 1024).toFixed(0)}KB) -> ${trimmed.length} chars in ${Date.now() - started}ms`);
+      return c.json({ name, chars: trimmed.length, truncated: text.length > MAX_MATERIAL_CHARS || text.includes(CUT_MARK), text: trimmed });
     } catch (e: any) {
-      console.error(`[Poken][Learn] material ${name} failed:`, e?.message);
+      console.error('[Poken][Learn] material failed:', e?.message);
+      // A full quota, a fault at Gemini or no answer from it is not the file's fault.
+      if (isBusy(e)) return c.json({ error: 'Too busy to read that just now. Try again in a minute.' }, 503);
       return c.json({ error: 'Could not read that file' }, 422);
     }
   });
@@ -379,14 +385,14 @@ ${text}
       const parsed = JSON.parse(result.text || '{}');
       // Only terms that really occur in the text can be highlighted.
       const keyTerms = (Array.isArray(parsed.keyTerms) ? parsed.keyTerms : [])
-        .filter((k: any) => typeof k?.term === 'string' && typeof k?.gloss === 'string' && text.toLowerCase().includes(k.term.toLowerCase()))
+        .filter((k: any) => k?.term?.trim?.() && k?.gloss?.trim?.() && text.toLowerCase().includes(k.term.toLowerCase()))
         .slice(0, 6)
-        .map((k: any) => ({ term: k.term.slice(0, 80), gloss: k.gloss.slice(0, 200) }));
-      const suggestions = (Array.isArray(parsed.suggestions) ? parsed.suggestions : [])
+        .map((k: any) => ({ term: cut(k.term, 80), gloss: cut(k.gloss, 200) }));
+      const suggestions = [...new Set<string>((Array.isArray(parsed.suggestions) ? parsed.suggestions : [])
         .filter((s: any) => typeof s === 'string' && s.trim())
-        .slice(0, 3)
-        .map((s: string) => s.trim().slice(0, 80));
-      const title = typeof parsed.title === 'string' ? parsed.title.trim().replace(/[.:;]+$/, '').slice(0, 60) : '';
+        .map((s: string) => cut(s.trim(), 80)))]
+        .slice(0, 3);
+      const title = typeof parsed.title === 'string' ? cut(parsed.title.trim().replace(/[.:;]+$/, ''), 60) : '';
       return c.json({ keyTerms, suggestions, title });
     } catch (err: any) {
       console.error('[Poken][Learn] extras failed:', err?.message ?? err);

@@ -45,14 +45,17 @@
   let leavingForSignIn = false;  // suppress the leave warning during the Google redirect
 
   // ── Tree ────────────────────────────────────────────────────────────────
+  let topicLang = "";          // what it was written in; the list can be changed meanwhile
   let topic = "";
   // node: { id (uuid), seq, createdAt, parentId, kind, label, question, afterBlock, text, el, streaming,
   //         terms?, suggestions?, suggestEl?, imagePath?, imageData? }   label = selection or question
-  // imageData = { base64, mimeType } of a diagram drawn while signed out, uploaded on sign-in.
+  // imageData = { base64, mimeType } of a diagram drawn on this page, uploaded when signed in.
   let nodes = [];
   let seq = 0;             // creation order ("oldest first" when trimming teaching notes)
   let topicId = null;      // this tree's learn_topics row, once saved
   let topicReady = null;   // Promise<topicId|null>; node saves wait on it
+  let draftId;             // this tree's topic id, so a create whose answer was lost does not make a second one
+  let owner = null;        // id of the person whose tree this is; it never goes into another account
   let pending = null;      // current selection: { nodeId, blockIdx, text, context }
   let askMode = false;     // toolbar shows the question input; ignore selection changes meanwhile
   let streamingCount = 0;
@@ -66,7 +69,9 @@
   const trailOf = (node) => [topic, ...chainOf(node).map(c => c.selection)];
   // Breadcrumb label: a multi-paragraph selection or a long question would make an unreadable
   // trail. Also keeps labels inside the database's 400-char limit (a question's full text is saved separately).
-  const shorten = (s) => { const f = s.replace(/\s+/g, " "); return f.length > 90 ? `${f.slice(0, 90).trimEnd()}…` : f; };
+  // A cut inside an emoji or a maths letter leaves half of it, and the database refuses the whole row.
+  const cut = (s, max) => s.slice(0, max).replace(/[\uD800-\uDBFF]$/, "");
+  const shorten = (s) => { const f = s.replace(/\s+/g, " "); return f.length > 90 ? `${cut(f, 90).trimEnd()}…` : f; };
 
   // ── Contents, follow-up box, back to top ────────────────────────────────
   // The contents are rebuilt from the page itself, so they always match what is on screen: every
@@ -96,6 +101,7 @@
       b.type = "button";
       b.textContent = text;
       b.title = text;
+      b.dir = "auto";
       if (isNode) b.className = "toc-node";
       b.style.setProperty("--depth", Math.min(depth, 4));
       b.addEventListener("click", () => {
@@ -108,7 +114,7 @@
     }));
     // The title alone is nothing to navigate; the list earns its space once there is a second entry.
     tocEl.hidden = items.length < 2;
-    followForm.hidden = !nodes.some(n => n.parentId == null);
+    followForm.hidden = !nodes.some(n => n.parentId == null && n.text.trim());
   }
 
   // A question about the topic as a whole, not about a highlight. It hangs under the root's last
@@ -118,7 +124,7 @@
     e.preventDefault();
     const question = followInput.value.trim();
     const root = nodes.find(n => n.parentId == null);
-    if (!question || !root || streamingCount) return;
+    if (!question || !root?.text.trim() || streamingCount) return;
     followInput.value = "";
     const node = createNode(root.id, shorten(question), Math.max(0, blocksOf(root.text).length - 1), question, { kind: "ask" });
     node.el.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -136,7 +142,7 @@
   // paragraph with the exact text the old paragraph-only splitter produced — saved trees
   // address children by block index, so markdown-free text must split identically.
   const LINE = {
-    fence: /^\s*(`{3,}|~{3,})/,
+    fence: /^\s*(`{3,}(?=[^`]*$)|~{3,})/,   // ```x``` on one line is not an opening fence
     heading: /^\s*#{1,6}\s+(.*)$/,
     bullet: /^\s*[-*•]\s+(.*)$/,
     numbered: /^\s*\d{1,3}[.)]\s+(.*)$/,
@@ -144,24 +150,48 @@
     tableRule: /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/,
     tableRow: /^\s*\|.*\|\s*$/,
   };
-  const EMOJI = / ?(?:[\u{1F1E6}-\u{1F1FF}\u{1F3FB}-\u{1F3FF}\u{FE0F}\u{200D}\u{20E3}]|(?![©®])\p{Extended_Pictographic})+/gu;
+  // Only what shows as emoji goes: ↔ ♂ ✔ are chemistry, genetics and ticks, and Hindi and Persian need the
+  // zero-width joiner. A skin tone, a variation selector or a joined sequence makes the whole thing an emoji.
+  const PICTURE = "\\p{Extended_Pictographic}[\\u{FE0F}\\u{1F3FB}-\\u{1F3FF}]*";
+  const EMOJI = new RegExp(" ?(?:[\\u{1F1E6}-\\u{1F1FF}\\u{1F3FB}-\\u{1F3FF}]|(?![©®])(?:" +
+    PICTURE + "(?:\\u{200D}" + PICTURE + ")+|(?=\\p{Emoji_Presentation}|\\p{Extended_Pictographic}[\\u{FE0F}\\u{1F3FB}-\\u{1F3FF}])" + PICTURE + "))+", "gu");
+  // A line of nothing but signs stays empty, as before: saved branches hang on block numbers.
+  const SIGNS = /[\s\u{1F1E6}-\u{1F1FF}\u{1F3FB}-\u{1F3FF}\u{FE0F}\u{200D}\u{20E3}\p{Extended_Pictographic}]+/gu;
 
   // Inline pass: plain text plus the ranges of it that were **bold**. Bold is the only inline
   // markup kept; the rest is flattened to its visible text before the bold scan.
+  // Stars and brackets that are code or maths, not markup, ride through the clean-up as one private
+  // character each, so no offset moves. Only clear shapes: a missed one is cleaned up like prose.
+  const mask = (s) => s.replace(/\*/g, "\uE000").replace(/\[/g, "\uE001").replace(/\]/g, "\uE002");
+  const unmask = (s) => s.replace(/\uE000/g, "*").replace(/\uE001/g, "[").replace(/\uE002/g, "]");
+
   function parseInline(raw) {
     const flat = raw
-      .replace(/\[([^\]\n]*)\]\([^)\n]*\)/g, "$1")   // [label](url) → label
-      .replace(/`([^`\n]*)`/g, "$1")
-      .replace(EMOJI, "");
+      .replace(/`([^`\n]*)`/g, (_, code) => mask(code))
+      .replace(/\\\*/g, "\uE000")   // \* is a star
+      // [label](url) → label. handlers[i](event) is a call: glued to a name, and the target is no address.
+      .replace(/\[([^\]\n]*)\]\(([^)\n]*)\)/g, (m, label, to, at, all) =>
+        /\w$/.test(all.slice(0, at)) && !/[.\/:#]/.test(to) ? mask(m) : label)
+      // A citation, but only where it can hardly be anything else: "known.[1] Later". nums[2] is an index, [1, 5]
+      // an interval, [3] an answer: losing one makes the sentence wrong, a citation left in is only untidy.
+      .replace(/([a-z)]\.)(?:\[\d+(?:\s*,\s*\d+)*\])+(?=\s+[A-Z]|\s*$)/g, "$1")
+      // x**2, 3 * 4, 2*3
+      .replace(/((?:^|[^A-Za-z*])[A-Za-z]|[\d)\]])\*\*(?=\d+(?![\d*]))/g, (_, a) => `${a}\uE000\uE000`)
+      .replace(/\d\*(?=\d)|\d \*(?= \d)/g, (m) => m.slice(0, -1) + "\uE000")
+      .replace(new RegExp(`((?:^|[\\s(])\\*{1,3})(?:${EMOJI.source})+ +`, "gu"), "$1")   // **✅ Yes**: the space goes too, or it is not bold
+      .replace(EMOJI, "")
+      .replace(/^[\s\S]*$/, (line) => line.replace(SIGNS, "") && !/^\s*\*(?:\s+\*)+\s*$/.test(line) ? line : "");   // * * * too
     let text = "";
     const bold = [], italic = [];
     // Longest delimiter first: *** is both, ** bold, * italic. Underscores are deliberately not
     // emphasis — prose rarely means them that way and snake_case identifiers would be mangled.
-    const re = /\*\*\*([^*\n]+?)\*\*\*|\*\*([^*\n]+?)\*\*|\*([^*\n]+?)\*/g;
+    // A star with a space inside it, or between two letters, is multiplication or *args, not emphasis.
+    // Bold may hold a star (**A* search**), and f(**a) then g(**b) is no bold.
+    const re = /\*\*\*([^*\s](?:[^*\n]*?[^*\s])?)\*\*\*|\*\*([^*\s](?:(?:[^*\n]|\*(?!\*))*?[^*\s([{])?)\*\*|(^|[^A-Za-z0-9_)\]*])\*([^*\s](?:[^*\n]*?[^*\s])?)\*(?![A-Za-z0-9_])/g;
     let last = 0, m;
     while ((m = re.exec(flat))) {
-      text += flat.slice(last, m.index);
-      const body = m[1] ?? m[2] ?? m[3];
+      text += flat.slice(last, m.index) + (m[3] ?? "");
+      const body = m[1] ?? m[2]?.replace(/(^|[^\w)\]*])\*([^*\s](?:[^*]*?[^*\s])?)\*(?!\w)/g, "$1$2") ?? m[4];
       const range = [text.length, text.length + body.length];
       if (m[1] != null) { bold.push(range); italic.push(range); }
       else if (m[2] != null) bold.push(range);
@@ -170,21 +200,13 @@
       last = m.index + m[0].length;
     }
     text += flat.slice(last);
-    // Citation markers, then trim — offsets shift with the removals, so recompute them through
-    // a position map rather than re-parsing.
-    const keep = [];
-    let cursor = 0;
-    for (const c of text.matchAll(/\s?\[\d+(?:\s*,\s*\d+)*\]/g)) { keep.push([cursor, c.index]); cursor = c.index + c[0].length; }
-    keep.push([cursor, text.length]);
-    const removedBefore = (i) => { let r = 0, end = 0; for (const [s, e] of keep) { if (i <= s) break; r += s - end; end = e; if (i <= e) break; } return r; };
-    const stripped = keep.map(([s, e]) => text.slice(s, e)).join("");
-    const lead = stripped.length - stripped.trimStart().length;
-    const out = stripped.trim();
+    const lead = text.length - text.trimStart().length;
+    const out = text.trim();
     const remap = (ranges) => ranges
-      .map(([s, e]) => [s - removedBefore(s) - lead, e - removedBefore(e) - lead])
+      .map(([s, e]) => [s - lead, e - lead])
       .map(([s, e]) => [Math.max(0, s), Math.min(out.length, e)])
       .filter(([s, e]) => e > s);
-    return { text: out, bold: remap(bold), italic: remap(italic) };
+    return { text: unmask(out), bold: remap(bold), italic: remap(italic) };
   }
 
   function proseBlocksOf(text) {
@@ -198,10 +220,12 @@
         }
         if (list?.items.length) blocks.push({ ...list, text: list.items.map(i => i.text).join("\n") });
         if (quote.length) {
-          const inline = parseInline(quote.join(" "));
+          const inline = parseInline(quote.join("\n"));
           if (inline.text) blocks.push({ kind: "quote", ...inline });
         }
-        if (table?.rows.length) {
+        // One row and no |---| line is a sentence such as |x| + |y|, not a table.
+      if (table && table.rows.length === 1 && !table.headerDone) blocks.push({ kind: "paragraph", ...parseInline(table.first) });
+      else if (table?.rows.length) {
           blocks.push({ ...table, text: table.rows.map(r => r.map(c => c.text).join(" · ")).join("\n") });
         }
         para = []; list = null; quote = []; table = null;
@@ -220,7 +244,9 @@
         } else if ((m = LINE.bullet.exec(line)) || (m = LINE.numbered.exec(line))) {
           const ordered = !LINE.bullet.test(line);
           if (para.length || quote.length || table || (list && list.ordered !== ordered)) flush();
-          list ??= { kind: "list", ordered, items: [] };
+          // Kept, so a list resumed after sub-bullets or a formula carries on counting.
+          const start = ordered ? parseInt(line.trim(), 10) : 1;
+          list ??= { kind: "list", ordered, items: [], ...(start > 1 && { start }) };
           const item = parseInline(m[1]);
           if (item.text) list.items.push(item);
         } else if (LINE.quote.test(line)) {
@@ -228,7 +254,7 @@
           quote.push(line.replace(LINE.quote, ""));
         } else if (LINE.tableRow.test(line)) {
           if (para.length || list || quote.length) flush();
-          table ??= { kind: "table", rows: [], headerDone: false };
+          table ??= { kind: "table", rows: [], headerDone: false, first: line };
           // Rows before the |---| rule are the header; without a rule the first row is.
           const cells = cellsOf(line);
           if (cells.length) { table.rows.push(cells); if (!table.headerDone) table.header = table.rows.length; }
@@ -246,11 +272,14 @@
   // split in proseBlocksOf and become blocks of their own. The prose between them goes through
   // proseBlocksOf unchanged, so text with neither splits exactly as it always has (saved trees
   // address children by block index). Either may still be open mid-stream: what has arrived shows.
+  // The server ends a cut-off reply with this. It is a paragraph of its own, whatever was still open.
   function blocksOf(text) {
+    const CUT_NOTE = "\n\n(This explanation stopped early, so part of it is missing.)";
+    if (text.endsWith(CUT_NOTE)) return [...blocksOf(text.slice(0, -CUT_NOTE.length)), { kind: "paragraph", ...parseInline(CUT_NOTE.trim()) }];
     const blocks = [];
     let prose = [], code = null;
     const flush = () => { if (prose.length) blocks.push(...proseWithMath(prose.join("\n"))); prose = []; };
-    for (const line of text.split("\n")) {
+    for (const line of text.split(/\r?\n/)) {
       const f = LINE.fence.exec(line);
       if (code) {
         // A fence closes on a line of the same character, at least as long, with nothing after it.
@@ -274,7 +303,16 @@
   // a block of its own. The $…$ rule is pandoc's (no space just inside either delimiter, no digit
   // right after the closing one), so "costs $5 and $10" is left alone as prices.
   // Groups: 1–2 $$ body/closer, 3–4 \[ \], 5–6 \( \), 7 inline $. An empty closer means still open.
-  const MATH = /\$\$([\s\S]*?)(\$\$|$)|\\\[([\s\S]*?)(\\\]|$)|\\\(([\s\S]*?)(\\\)|$)|(?<![\\$\w])\$(?=[^\s$])([^$\n]*?[^\s$\\])\$(?![\d$])/g;
+  const MATH = /\$\$([\s\S]*?)(\$\$|$)|\\\[([\s\S]*?)(\\\]|$)|\\\(([\s\S]*?)(\\\)|$)|\$(?=[^\s$])([^$\n]*?[^\s$\\])\$(?![\d$])/g;
+  // The character before an inline $ is checked here: a lookbehind is, before Safari 16.4, a syntax error
+  // that takes the whole file with it.
+  function* mathIn(s) {
+    MATH.lastIndex = 0;
+    for (let m; (m = MATH.exec(s));) {
+      if (m[7] != null && /[\\$\w]/.test(s[m.index - 1] ?? "")) MATH.lastIndex = m.index + 1;
+      else yield m;
+    }
+  }
   const GREEK = Object.fromEntries(("alpha α beta β gamma γ delta δ epsilon ε theta θ lambda λ mu μ pi π rho ρ sigma σ tau τ " +
     "phi φ omega ω Gamma Γ Delta Δ Theta Θ Lambda Λ Pi Π Sigma Σ Phi Φ Omega Ω").match(/\S+ \S+/g).map(p => p.split(" ")));
   const SUP = "⁰¹²³⁴⁵⁶⁷⁸⁹", SUB = "₀₁₂₃₄₅₆₇₈₉";
@@ -290,12 +328,17 @@
   function proseWithMath(text) {
     const out = [];
     let carry = "", last = 0;
-    for (const m of text.matchAll(MATH)) {
+    // A dollar or a backslash inside `code` is code (shell, PHP, regex), not maths. Same length, so indexes hold.
+    const masked = text.replace(/`[^`\n]*`/g, s => s.replace(/[$\\]/g, "_"));
+    for (const m of mathIn(masked)) {
       const inline = m[7] ?? (m[5] != null && m[6] ? m[5] : null);
       const symbol = inline != null ? inlineSymbol(inline) : null;
       const before = carry + text.slice(last, m.index);
       last = m.index + m[0].length;
-      if (symbol != null) { carry = before + symbol; continue; }
+      // In a table row it stays in its cell, as source: a block of its own would cut the table apart.
+      const end = text.indexOf("\n", m.index), line = text.slice(text.lastIndexOf("\n", m.index) + 1, end < 0 ? undefined : end);
+      const inRow = !m[0].includes("\n") && LINE.tableRow.test(line);
+      if (symbol != null || inRow) { carry = before + (symbol ?? (m[1] ?? m[3] ?? m[5] ?? m[7]).trim().replace(/\|/g, "∣")); continue; }
       carry = "";
       out.push(...proseBlocksOf(before));
       const tex = (m[1] ?? m[3] ?? m[5] ?? m[7]).trim();
@@ -316,9 +359,11 @@
   }
   const plainBlocksOf = (text) => blocksOf(text).map(b => b.text);
 
+  const explaining = new Set();   // the explanations still coming in
   function reset() {
-    nodes = []; seq = 0; pending = null; streamingCount = 0;
-    topicId = null; topicReady = null;
+    nodes = []; seq = 0; pending = null;   // not streamingCount: a request still running takes itself off
+    for (const c of explaining) c.abort();   // their tree is gone, and each word of the rest is paid for
+    topicId = null; topicReady = null; draftId = crypto.randomUUID(); owner = user?.id ?? null;
     treeEl.innerHTML = "";
     hideToolbar();
     teachBtn.disabled = true;
@@ -329,8 +374,28 @@
   // ── Uploaded material ───────────────────────────────────────────────────
   // Slides, a PDF or a photo, read once on the server and kept here as text. It is not part of
   // the saved tree: the explanations it produced are what's worth keeping, not the raw file.
+  // maxlength drops the end of a long paste without a word, and a pasted question's end is the question.
+  // The forms are novalidate: this only tells, it must not stop the submit button.
+  for (const el of [topicEl, askInput, followInput, document.getElementById("customTopic")]) {
+    const tell = (e) => {   // pasted or dragged in; spaces in front take room too
+      const text = ((e.clipboardData || e.dataTransfer)?.getData("text") || "").replace(/\r\n/g, "\n").trimEnd();
+      if (el.value.length - (el.selectionEnd - el.selectionStart) + text.length <= el.maxLength) return;
+      setTimeout(() => {   // after the paste has landed
+        el.setCustomValidity(`Only the first ${el.maxLength} characters fit. Check the end.`);
+        el.reportValidity();
+        setTimeout(() => el.setCustomValidity(""), 4000);
+      });
+    };
+    el?.addEventListener("paste", tell);
+    el?.addEventListener("drop", tell);
+  }
+
+  // For an error page with no sentence of its own.
+  const httpSaid = (status) => status >= 400 && status < 500 ? `That didn't work (error ${status}). Try again.` : "The server had a problem. Try again.";
+
   const MAX_UPLOAD_MB = 8;
   let materialText = "";
+  let uploads = 0;          // bumped when a file is dropped, so its late answer is too
   let materialUrl = "";     // blob URL of the picked file, for the side panel
   let mediaMeta = null;     // { name, mimeType } of the file behind materialUrl
   const viewBtn    = document.getElementById("learnViewBtn");
@@ -344,10 +409,14 @@
     mediaName.textContent = name;
     mediaName.title = name;
     mediaBody.innerHTML = "";
-    const el = document.createElement(mimeType.startsWith("image/") ? "img" : "iframe");
-    if (el.tagName === "IMG") el.alt = name; else el.title = name;
-    el.src = materialUrl;
-    mediaBody.appendChild(el);
+    // A browser downloads Word and slides instead of showing them.
+    if (/\.(docx|pptx)$/i.test(name)) mediaBody.textContent = "No preview for this file type. It has been read.";
+    else {
+      const el = document.createElement(mimeType.startsWith("image/") ? "img" : "iframe");
+      if (el.tagName === "IMG") el.alt = name; else el.title = name;
+      el.src = materialUrl;
+      mediaBody.appendChild(el);
+    }
     mediaEl.hidden = false;
     screen.classList.add("with-media");
     if (viewBtn) viewBtn.hidden = true;
@@ -369,6 +438,7 @@
     uploadEl.classList.toggle("has-file", state === "ready");
     uploadText.textContent = label;
     fileInput.disabled = state === "busy";
+    goBtn.disabled = state === "busy" || streamingCount > 0;   // or the topic is explained without the file
   }
 
   function revokeMaterialUrl() {
@@ -377,6 +447,7 @@
   }
 
   function clearUpload() {
+    uploads++;
     hideMedia();
     revokeMaterialUrl();
     mediaMeta = null;
@@ -390,7 +461,8 @@
   function failUpload(label, ms) {
     setUpload("empty", label);
     fileInput.value = "";
-    setTimeout(() => { if (!materialText) setUpload("empty", "Upload"); }, ms);
+    // Not while the next file is being read: this also switches Learn back on.
+    setTimeout(() => { if (!materialText && !fileInput.disabled) setUpload("empty", "Upload"); }, ms);
   }
 
   async function onFilePicked() {
@@ -402,33 +474,34 @@
       return;
     }
     setUpload("busy", "Reading…");
+    const mine = ++uploads, began = Date.now();
     try {
-      const base64 = await new Promise((resolve, reject) => {
-        const r = new FileReader();
-        r.onload = () => resolve(String(r.result).split(",")[1] || "");
-        r.onerror = () => reject(new Error("read failed"));
-        r.readAsDataURL(file);
-      });
       const res = await fetch("/api/learn/material", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: file.name, mimeType: file.type, base64 }),
+        headers: { "Content-Type": file.type || "application/octet-stream", "X-File-Name": encodeURIComponent(file.name) },
+        body: file,
+        signal: AbortSignal.timeout?.(180_000),   // Learn waits for this, so a stalled upload has to end
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.text) throw new Error(data.error || `HTTP ${res.status}`);
+      if (!res.ok || !data.text) throw new Error(data.error || httpSaid(res.status));
+      if (mine !== uploads) return;
       materialText = data.text;
       revokeMaterialUrl();
-      materialUrl = URL.createObjectURL(file);
+      materialUrl = URL.createObjectURL(/\.csv$/i.test(file.name) ? new Blob([file], { type: "text/plain;charset=utf-8" }) : file);   // a CSV would download, not show
       mediaMeta = { name: file.name, mimeType: file.type || "" };
       showMedia(mediaMeta.name, mediaMeta.mimeType);
       const short = file.name.length > 22 ? file.name.slice(0, 20) + "…" : file.name;
-      setUpload("ready", `${short} ✕`);
-      uploadEl.title = `Using ${file.name}${data.truncated ? " (truncated)" : ""} — click to remove`;
+      // A long file is cut on the server. Said on the control itself: a tooltip is not seen on a touch screen.
+      setUpload("ready", `${short}${data.truncated ? " (start only)" : ""} ✕`);
+      uploadEl.title = `Using ${data.truncated ? "only the start of " : ""}${file.name} — click to remove`;
       // Nothing to learn about yet: offer the filename as the topic so Learn is one click away.
       if (!topicEl.value.trim()) topicEl.value = file.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").trim();
     } catch (err) {
       console.warn("[Poken][Learn] upload failed:", err);
-      failUpload(err.message?.slice(0, 40) || "Couldn't read that", 5000);
+      if (mine !== uploads) return;
+      // The server's whole sentence: cut at 40 letters it lost "Try again in a minute".
+      // The server hangs up on an upload after two minutes: on a slow line that is not "no connection", and the same file fails again.
+      failUpload(err.name === "TimeoutError" || (err.name === "TypeError" && Date.now() - began > 100_000) ? "Took too long, try a smaller file" : err.name === "TypeError" ? "No connection, try again" : err.message || "Couldn't read that", 8000);
     }
   }
 
@@ -440,62 +513,110 @@
     clearUpload();
   });
 
-  // ── Saving ──────────────────────────────────────────────────────────────
-  // Fire-and-forget: a failed save never interrupts learning (the store logs it).
-  // Only for a signed-in user; otherwise topicReady stays null and nothing is written.
-  function startSavedTopic(title, language) {
-    const s = store();
-    topicReady = null;
-    if (!s || !user) return;
-    topicReady = s.createTopic({ title, language }).then(id => (topicId = id));
-  }
+  uploadEl?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); uploadEl.click(); }
+  });
 
+  // ── Saving ──────────────────────────────────────────────────────────────
+  // Fire-and-forget: a failed save never interrupts learning (the store logs it). It is tried
+  // again with the next save, and leaving the page warns while anything is still unsaved.
+  const worthSaving = (n) => !!(n.text.trim() || n.imageData || n.imagePath);
   // Per node, so the warning stays honest after a sign-out (what's already saved, stays saved).
-  const hasUnsavedWork = () => nodes.some(n => (n.text.trim() || n.imageData) && !n.saved);
+  // `stale`: saved once, but a later change to it (a mastery mark, its suggestions) was not.
+  const owed = (n) => !n.saved || n.stale;
+  const hasUnsavedWork = () => nodes.some(n => (n.text.trim() || n.imageData) && owed(n));
 
   // The learn_nodes `extras` column: glosses and suggestion chips, or null if neither came back.
   const extrasOf = (n) => (n.terms || n.suggestions ? { keyTerms: n.terms || [], suggestions: n.suggestions || [] } : null);
 
-  // Signed in with a tree that isn't saved yet (made while signed out, or carried across the
-  // Google redirect): create the topic and write every node, parents first.
+  function startSavedTopic() {
+    // Whose it is goes with it: another tab may sign in as somebody else before this one is told, and the database
+    // then refuses it instead of filing it in their account.
+    const p = store().createTopic({ id: draftId, user_id: owner, title: topic, language: topicLang || langEl.value }).then(id => {
+      // Answering after the learner moved on, it must not take over the tree now open.
+      if (topicReady === p) { topicId = id; if (!id) topicReady = null; }   // failed: the next save tries again
+      return id;
+    });
+    topicReady = p;
+  }
+
+  // Signed in with work that isn't saved (made while signed out, carried across the Google
+  // redirect, or finished before sign-in was known): write it all, parents first.
   async function saveAll() {
-    const s = store();
-    if (!s || !user || topicReady || !nodes.length || !hasUnsavedWork()) return;
-    startSavedTopic(topic, langEl.value);
-    if (!(await topicReady)) return;
-    for (const node of [...nodes].sort((a, b) => a.seq - b.seq)) {
-      if (node.imageData && !node.imagePath) {
-        node.imagePath = await s.uploadDiagram(node.id, node.imageData.base64, node.imageData.mimeType);
-        if (node.imagePath) node.imageData = null;
-      }
-      await persist(node);
-    }
-    updateBanner();
+    // Once: persist() writes every other unsaved node too, so one call each would try each of them N times.
+    const first = nodes.find(n => owed(n) && !n.streaming && worthSaving(n));
+    if (first) await persist(first);
+  }
+
+  // Signed in, leaving a tree loses whatever never saved: try once more, then ask.
+  const atRisk = () => !!user && !streamingCount && hasUnsavedWork();
+  let dropQuestion = null;   // one at a time: whatever else is clicked meanwhile gets the same answer
+  function mayDrop() {
+    return (dropQuestion ||= (async () => {
+      const who = user?.id;   // the click, and the answer, are about this person's tree
+      // A request that never answers must not leave the click doing nothing.
+      let tried = false;
+      await Promise.race([saveAll().then(() => { tried = true; }), new Promise(r => setTimeout(r, 3000))]);
+      if (screen.style.display !== "block") return false;   // they have gone elsewhere meanwhile
+      const ok = !hasUnsavedWork() || await ask({
+        title: "Leave without saving?",
+        // A slow line is not a failed save: that one may still get there.
+        body: tried ? "This topic couldn't be saved. Check your connection. If you leave now, the unsaved part is lost."
+          : "This topic is still being saved. If you leave now, part of it may be lost.",
+        confirmLabel: "Leave anyway",
+        focusCancel: true,   // it follows an Enter or a click by a moment
+      });
+      return ok && user?.id === who;   // signed out is somebody else too: a guest's topic goes to the next sign-in
+    })().finally(() => { dropQuestion = null; }));
   }
 
   async function persist(node) {
     const s = store();
-    if (!s || !topicReady || !byId(node.id)) return;
-    if (!node.text.trim() && !node.imagePath) return;   // nothing worth saving (e.g. a failed branch)
+    if (!s || !user || !byId(node.id) || !worthSaving(node)) return;
+    const fresh = !topicReady;
+    if (fresh) startSavedTopic();
     const tid = await topicReady;
-    if (!tid || tid !== topicId) return;                 // not saved, or the tree was switched
-    const ok = await s.saveNode({
-      id: node.id,
-      topic_id: tid,
-      parent_id: node.parentId,
-      kind: node.kind,
-      label: node.label,
-      question: node.question,
-      after_block: node.afterBlock,
-      // Creation time, not first-save time: a quick branch finishes (and saves) before a slow
-      // sibling, and loadTree orders by created_at — siblings would come back swapped.
-      created_at: node.createdAt,
-      mastery: node.mastery,
-      body: node.text,
-      extras: extrasOf(node),
-      image_path: node.imagePath || null,
-    });
-    if (ok) node.saved = true;
+    // Left before any of it was saved: the topic just made would be listed and open as a blank page.
+    if (fresh && tid && tid !== topicId) return s.deleteTopic?.(tid);
+    // Earlier failures go first: a branch is refused until its parent is in.
+    // Never one still being written, a mastery mark included: the save that ends it carries the mark.
+    for (const n of nodes.filter(n => !n.streaming && (n === node || (owed(n) && worthSaving(n))))) {
+      if (!tid || tid !== topicId) return;               // not saved, or the tree was switched
+      if (n.imageData && !n.imagePath) {
+        const path = await s.uploadDiagram(n.id, n.imageData.base64, n.imageData.mimeType);
+        if (tid !== topicId) return;   // the tree was switched meanwhile
+        n.imagePath = path;
+      }
+      if (!n.text.trim() && !n.imagePath) continue;      // nothing worth saving (e.g. a failed branch)
+      const ok = await s.saveNode({
+        id: n.id,
+        user_id: owner,
+        topic_id: tid,
+        parent_id: n.parentId,
+        kind: n.kind,
+        label: n.label,
+        question: n.question,
+        after_block: n.afterBlock,
+        // Creation time, not first-save time: a quick branch finishes (and saves) before a slow
+        // sibling, and loadTree orders by created_at — siblings would come back swapped.
+        created_at: n.createdAt,
+        mastery: n.mastery,
+        // The database takes 20,000 characters. Over that, every save was refused: keep the start, and say so.
+        body: n.text.length > 20_000 ? `${cut(n.text, 19_900)}\n\n(This explanation stopped early, so part of it is missing.)` : n.text,
+        extras: extrasOf(n),
+        image_path: n.imagePath || null,
+      });
+      if (ok && tid === topicId) { n.saved = true; n.stale = false; }
+      // Deleted in another tab or on another device and still being added to here: save all that is on screen again.
+      // Something new only: a mastery mark on what was already saved must not bring a deleted topic back.
+      if (!ok && !n.saved && await s.topicGone?.(tid, owner) && tid === topicId) {
+        topicReady = null; topicId = null; draftId = crypto.randomUUID();
+        nodes.forEach(x => { x.saved = false; x.imagePath = null; });   // its pictures went with it
+        return persist(node);
+      }
+      // Not when the topic is gone: see above.
+      if (!ok && n.saved && tid === topicId && !(await s.topicGone?.(tid, owner))) n.stale = true;
+    }
     updateBanner();
   }
 
@@ -515,6 +636,8 @@
       const i = Number(el.dataset.afterBlock);
       children.set(i, [...(children.get(i) || []), el]);
     });
+    // Redrawing (a new chunk, late key terms) must not throw the keyboard back to the top of the page.
+    const at = document.activeElement?.parentElement === node.el ? document.activeElement.dataset.blockIdx : null;
     node.el.querySelectorAll(":scope > .learn-block, :scope > .learn-node.child").forEach(el => el.remove());
     const usedTerms = new Set();   // gloss each key term once per node, at its first occurrence
     blocksOf(node.text).forEach((block, i) => {
@@ -525,9 +648,21 @@
       // wider than the column, so its scrolling wrapper is the block. Assigned, not added, so
       // any other class must come after this line.
       p.className = "learn-block";
+      if (block.start) p.start = block.start;
+      p.dir = block.kind === "math" || block.kind === "code" ? "ltr" : "auto";   // Arabic reads right to left
       if (block.kind === "table") p.classList.add("learn-table-wrap");
       p.dataset.nodeId = node.id;
       p.dataset.blockIdx = i;
+      p.said = block.text;   // matched against: the browser's translator rewrites what is on screen
+      // By keyboard: Enter selects the whole paragraph and moves on to its follow-ups.
+      p.tabIndex = 0;
+      p.setAttribute("aria-description", "Press Enter for follow-ups");
+      p.onkeydown = (e) => {
+        if (e.key !== "Enter" || e.target !== p) return;
+        e.preventDefault();
+        document.getSelection().selectAllChildren(p);
+        setTimeout(() => deeperBtn.focus(), 50);   // the toolbar opens on selectionchange
+      };
       if (block.kind === "math") {
         p.classList.add("learn-math");
         p.dataset.latex = block.text;   // what selection and context read, rather than rendered glyphs
@@ -545,9 +680,9 @@
           for (const cell of cells) {
             const td = document.createElement(r < (block.header || 0) ? "th" : "td");
             decorateTerms(td, cell, node.terms, usedTerms);
-            tr.append(td);
+            tr.append(td, " ");   // cells apart in textContent, which is what a selection reads
           }
-          table.append(tr);
+          table.append(tr, "\n");
         });
         p.append(table);
       } else if (block.kind === "list") {
@@ -565,6 +700,7 @@
       for (const child of children.get(i) || []) node.el.appendChild(child);
     });
     if (node.suggestEl) node.el.appendChild(node.suggestEl);   // suggestions stay last
+    if (at != null) node.el.querySelector(`:scope > .learn-block[data-block-idx="${at}"]`)?.focus({ preventScroll: true });
     queueToc();
   }
 
@@ -588,6 +724,7 @@
   }
   // KaTeX loads deferred so a slow CDN never holds up the app; anything drawn before it arrived
   // (a saved topic restored at page load) is redrawn once it does.
+  document.getElementById("katexCss")?.setAttribute("media", "all"); // "print" kept it from blocking first paint
   document.getElementById("katexJs")?.addEventListener("load", () => nodes.forEach(n => n.text && renderBlocks(n)), { once: true });
 
   // Append text[from, to) to el, wrapping bold ranges in <strong> and italic ranges in <em>.
@@ -659,12 +796,18 @@
         const b = document.createElement("button");
         b.type = "button";
         b.textContent = s;
+        b.dir = "auto";
         b.addEventListener("click", () => {
           b.remove();
           node.suggestions = node.suggestions.filter(x => x !== s);
           if (!row.querySelector("button")) { row.remove(); node.suggestEl = null; }
           persist(node);   // a used suggestion stays used after reload
-          spawn({ nodeId: node.id, blockIdx: blocksOf(node.text).length - 1, text: s }, "deeper", "", node.text);
+          spawn({ nodeId: node.id, blockIdx: blocksOf(node.text).length - 1, text: s }, "deeper", "", node.text).then((child) => {
+            if (child.text) return;   // it failed, so it is still there to try
+            node.suggestEl?.remove();
+            applyExtras(node, { keyTerms: node.terms, suggestions: [...node.suggestions, s] });
+            persist(node);
+          });
         });
         row.append(b);
       }
@@ -745,8 +888,8 @@
     node.el.className = "learn-node" + (parentId != null ? " child" : "");
     node.el.dataset.nodeId = node.id;
     node.el.dataset.mastery = node.mastery;
-    node.el.innerHTML = `<div class="learn-crumb-row">${parentId != null ? `<button type="button" class="learn-fold" aria-expanded="true" title="Collapse">&#9662;</button>` : ""}<div class="learn-crumb">${crumbHtml(node)}</div></div>`
-      + (question ? `<p class="learn-question">Q: ${esc(question)}</p>` : "")
+    node.el.innerHTML = `<div class="learn-crumb-row">${parentId != null ? `<button type="button" class="learn-fold" aria-expanded="true" title="Collapse">&#9662;</button>` : ""}<div class="learn-crumb" dir="auto">${crumbHtml(node)}</div></div>`
+      + (question ? `<p class="learn-question" dir="auto">${esc(question)}</p>` : "")
       + `<div class="learn-thinking" role="status"><span class="learn-spinner"></span><span>Thinking…</span></div>`;
     if (parentId != null) wireFold(node);
     nodes.push(node);
@@ -786,7 +929,8 @@
   function showError(node, e, fallback) {
     const err = document.createElement("p");
     err.className = "learn-error";
-    err.textContent = (e instanceof TypeError ? "Couldn't reach the server — check your connection and try again." : e.message) || fallback;
+    err.textContent = (e.name === "TimeoutError" ? "This is taking too long. Try again."
+      : e instanceof TypeError ? "Couldn't reach the server — check your connection and try again." : e.message) || fallback;
     node.el.appendChild(err);
   }
 
@@ -799,21 +943,29 @@
       if (thinking?.isConnected) thinking.lastElementChild.textContent = "Still thinking… this can take a moment on a slow connection.";
     }, 8000);
     const stopThinking = () => { clearTimeout(slowTimer); thinking?.remove(); };
+    // A reply that goes quiet is given up on: nothing else on the page can start until it ends.
+    const quiet = new AbortController();
+    explaining.add(quiet);
+    let quietTimer;
+    const heard = () => { clearTimeout(quietTimer); quietTimer = setTimeout(() => quiet.abort(new DOMException("", "TimeoutError")), 90_000); };
     try {
+      heard();
       const res = await fetch("/api/learn/explain", {
+        signal: quiet.signal,
         method: "POST",
         headers: { "Content-Type": "application/json" },
         // The upload rides along on every explanation, root and rabbit hole alike, so going
         // deeper stays anchored to the learner's own slides rather than drifting to the topic.
         body: JSON.stringify(materialText ? { ...body, material: materialText } : body),
       });
-      if (!res.ok || !res.body) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
+      if (!res.ok || !res.body) throw new Error((await res.json().catch(() => ({}))).error || httpSaid(res.status));
       const reader = res.body.getReader();
       const dec = new TextDecoder();
-      let buf = "";
+      let buf = "", finished = false;
       for (;;) {
         const { value, done } = await reader.read();
         if (done) break;
+        heard();
         buf += dec.decode(value, { stream: true });
         const events = buf.split("\n\n");
         buf = events.pop();
@@ -822,26 +974,32 @@
           if (!line) continue;
           const msg = JSON.parse(line.slice(5));
           if (msg.error) throw new Error(msg.error);
+          if (msg.done) finished = true;
           if (msg.text) { stopThinking(); node.text += msg.text; renderBlocks(node); }
         }
       }
       if (!node.text) throw new Error("No explanation came back. Try again.");
+      if (!finished) throw new Error("The explanation was cut off. Try again.");
       persist(node);
       updateBanner();
       addExtras(node);   // not awaited: the explanation is usable now
     } catch (e) {
-      node.text = "";     // a half-written explanation isn't saved
+      node.text = "";     // a half-written explanation isn't saved, and what isn't saved can't have branches
+      renderBlocks(node);
       showError(node, e, "Explanation failed.");
     } finally {
+      explaining.delete(quiet);
+      clearTimeout(quietTimer);
       stopThinking();
       endStreaming(node);
-      teachBtn.disabled = nodes.length === 0;
+      teachBtn.disabled = !nodes.some(n => n.text.trim());   // a failed first explanation leaves nothing to teach
     }
   }
 
   function setGoBusy(busy) {
-    goBtn.disabled = busy;
+    goBtn.disabled = busy || fileInput.disabled;
     followBtn.disabled = busy;
+    topicsBtn.disabled = busy;   // the list can't be opened until the writing ends
     goBtn.innerHTML = busy ? '<span class="learn-spinner"></span>Learning…' : "Learn";
   }
 
@@ -855,7 +1013,8 @@
     pending = { nodeId: node.id, blockIdx, text, context };
     const r = range.getBoundingClientRect();
     toolbar.hidden = false;
-    toolbar.style.left = `${r.left + r.width / 2 + window.scrollX}px`;
+    const half = toolbar.offsetWidth / 2 + 8;   // centred on the selection, but never off the screen
+    toolbar.style.left = `${Math.max(half, Math.min(r.left + r.width / 2, window.innerWidth - half)) + window.scrollX}px`;
     toolbar.style.top  = `${r.top + window.scrollY}px`;
   }
 
@@ -866,7 +1025,7 @@
     if (!sel || sel.isCollapsed || sel.rangeCount === 0) { hideToolbar(); return; }
     const range = sel.getRangeAt(0);
     const info = selectionInfo(range);
-    if (!info || info.node.streaming || info.text.length < 2) { hideToolbar(); return; }
+    if (!info || info.node.streaming || (info.text.length < 2 && !han.test(info.text))) { hideToolbar(); return; }   // 熵 is a word
     showToolbarFor(range, info);
   });
 
@@ -889,7 +1048,7 @@
     };
     // Dragging selects characters, not words: widen a boundary that splits a word ("detec|ts")
     // to the whole word. Not for Han characters — no spaces, so "the word" would be the sentence.
-    const inWord = (c) => !!c && /[\p{L}\p{N}]/u.test(c) && !/\p{Script=Han}/u.test(c);
+    const inWord = (c) => !!c && /[\p{L}\p{M}\p{N}]/u.test(c) && !/\p{Script=Han}/u.test(c);
     const parts = blocks.map(b => {
       if (b.dataset.latex != null) return b.dataset.latex;   // an equation is taken whole, as LaTeX
       const full = b.textContent;
@@ -924,10 +1083,10 @@
     const node = createNode(nodeId, label, blockIdx, question, { kind: mode });
     node.el.scrollIntoView({ behavior: "smooth", block: "nearest" });
     if (mode === "visual") return draw(node, { topic, selection: text, parentText });
-    explain(node, {
+    return explain(node, {
       topic, language: langEl.value, chain: chainOf(node), selection: text, parentText, question,
       mode: mode === "simplify" ? "simplify" : undefined,
-    });
+    }).then(() => node);
   }
 
   function branch(mode, question = "") {
@@ -948,28 +1107,29 @@
     startStreaming(node);
     const thinking = node.el.querySelector(".learn-thinking");
     if (thinking) thinking.lastElementChild.textContent = "Drawing… images take 10–20 seconds.";
+    const quiet = new AbortController();   // reset() gives up on it too: until then nothing else can start
+    explaining.add(quiet);
+    const late = setTimeout(() => quiet.abort(new DOMException("", "TimeoutError")), 120_000);
     try {
       const res = await fetch("/api/learn/visual", {
+        signal: quiet.signal,
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.base64) throw new Error(data.error || `HTTP ${res.status}`);
+      if (!res.ok || !data.base64) throw new Error(data.error || httpSaid(res.status));
       showFigure(node, `data:${data.mimeType};base64,${data.base64}`, `Diagram: ${body.selection}`);
-      // Save the picture too, so it's there when the tree is reopened. Signed out, keep the
-      // bytes so saveAll() can upload them after sign-in.
-      const s = store();
-      if (s && topicReady && await topicReady) {
-        node.imagePath = await s.uploadDiagram(node.id, data.base64, data.mimeType);
-        persist(node);
-      } else {
-        node.imageData = { base64: data.base64, mimeType: data.mimeType };
-      }
+      // Save the picture too, so it's there when the tree is reopened. Signed out, the bytes
+      // stay on the node so saveAll() can upload them after sign-in.
+      node.imageData = { base64: data.base64, mimeType: data.mimeType };
+      persist(node);   // not awaited, as for words: a save that hangs must not keep "Learning…" up
       updateBanner();
     } catch (e) {
       showError(node, e, "Image failed.");
     } finally {
+      explaining.delete(quiet);
+      clearTimeout(late);
       thinking?.remove();
       endStreaming(node);
     }
@@ -991,7 +1151,14 @@
     const q = askInput.value.trim();
     if (q) branch("ask", q);
   });
-  askInput.addEventListener("keydown", (e) => { if (e.key === "Escape") hideToolbar(); });
+  // Escape anywhere in the toolbar goes back to the paragraph it was opened from.
+  toolbar.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape" || e.isComposing || e.keyCode === 229) return;
+    const from = pending && byId(pending.nodeId)?.el.querySelector(`:scope > .learn-block[data-block-idx="${pending.blockIdx}"]`);
+    document.getSelection().removeAllRanges();
+    hideToolbar();
+    from?.focus();
+  });
   // Clicking anywhere else abandons the question.
   document.addEventListener("mousedown", (e) => { if (askMode && !toolbar.contains(e.target)) hideToolbar(); });
 
@@ -1002,7 +1169,7 @@
   // dropping the deepest, then oldest, branches first. The root explanation always stays.
   const LEARN_NOTES_BUDGET = 30_000;
 
-  function compileNotes(budget = LEARN_NOTES_BUDGET) {
+  function compileNotes(budget = LEARN_NOTES_BUDGET, given) {
     const depth = (n) => { let d = 0; for (let p = n; p.parentId != null; p = byId(p.parentId)) d++; return d; };
     // Document order: each deep-dive right after the paragraph it came from.
     const ordered = [...treeEl.querySelectorAll(".learn-node")]
@@ -1019,6 +1186,7 @@
       keep.delete(n);
       size -= sections.get(n).length + 2;
     }
+    given?.push(...[...keep].map(n => n.id));
     const dropped = ordered.length - keep.size;
     const header = `What the teacher studied in Learn Mode about "${topic}" (${keep.size} explanation${keep.size === 1 ? "" : "s"}`
       + (dropped ? `; ${dropped} deeper one${dropped === 1 ? "" : "s"} left out for length` : "") + "):";
@@ -1028,7 +1196,11 @@
   const isThisTopic = (sessionTopic) =>
     !!topic && !!sessionTopic && sessionTopic.trim().toLowerCase() === topic.toLowerCase();
 
-  window.pokenLearnNotes = (sessionTopic, budget) => (isThisTopic(sessionTopic) ? compileNotes(budget) : "");
+  let sentIds = [];   // the explanations in the notes the last lesson was given; long trees are cut to fit
+  window.pokenLearnNotes = (sessionTopic, budget) => {
+    sentIds = [];
+    return isThisTopic(sessionTopic) ? compileNotes(budget, sentIds) : "";
+  };
 
   // The saved learn_topics row this session was taught off, so an open question can point back
   // at the tree. Null for a straight-to-teaching session, which is why open_questions.topic_id
@@ -1051,10 +1223,13 @@
   }
 
   // After a teaching session: what the reflection flagged is shaky, what it didn't is a level
-  // better. Only explanations that were actually taught (in the index we sent) move.
+  // better. Only explanations the lesson was given move (see below).
   // Mastery only: the reflection page itself offers the way back, one button per concept.
-  window.pokenLearnReflection = (data) => {
-    const taught = nodes.filter(n => n.text.trim());
+  window.pokenLearnReflection = (data, sessionTopic) => {
+    if (!isThisTopic(sessionTopic)) return;   // the lesson was about something else
+    // In the notes, so it could be taught, and in the index, so a gap in it could be reported.
+    const indexed = window.pokenLearnIndex(sessionTopic).map(n => n.id);
+    const taught = nodes.filter(n => sentIds.includes(n.id) && indexed.includes(n.id));
     if (!taught.length) return;
     const shaky = new Set((data?.gapNodes || []).map(g => g?.nodeId).filter(Boolean));
     for (const node of taught) {
@@ -1073,23 +1248,39 @@
     show();
     topicEl.value = t;
     if (hasUnsavedWork()) { topicEl.focus(); return; }
+    const lesson = document.getElementById("sessionLanguage")?.value;   // not the language of a tree left open
+    if (lesson) langEl.value = lesson;
     form.requestSubmit();
   };
 
   // ── "Learn this" → the paragraph it is actually about ───────────────────
   const STOPWORDS = new Set(("the a an and or but of in on at to for from with as is are was were be been being " +
     "it its this that these those they them their there here how why what when which who whom whose not no " +
-    "can could should would will shall may might do does did done have has had you your we our i").split(" "));
+    "can could should would will shall may might do does did done have has had you your we our i " +
+    // The other lesson languages, or their "why is it not" words alone pass for a match.
+    "que qué por los las una unos unas del como cómo para porque cuando cuándo donde dónde son está están esto esta este pero más muy " +
+    "der das und ist sind nicht warum wie wer wann wenn ein eine einen einem einer den dem des sich auch oder aber mit von für auf " +
+    "les des une est sont pas pourquoi comment quand qui quoi dans avec pour sur que mais ou ces cette elle ils " +
+    "uma umas dos das não são como porquê quando onde com mas mais isso isto essa esse " +
+    "werden wird wurde worden kann können könnte muss müssen haben hat diese dieser " +
+    "peut peuvent être fait font elles leur leurs puede pueden ser tiene tienen hay pode podem tem têm " +
+    "क्या क्यों कैसे कहाँ कौन होता होती होते हैं और नहीं लिए यह वह इस उस करता करती करते " +
+    "لماذا كيف ماذا متى أين هذا هذه ذلك التي الذي على إلى عند تكون يكون ليس " +
+    "为什么 什么 如何 怎么 怎样 我们 你们 他们 它们 这个 那个 这些 那些 一个 可以 需要 因为 所以 但是 不是 就是").split(" "));
 
+  // Chinese is written without spaces, and most of its words are two characters long.
+  const han = /\p{Script=Han}/u;
+  const chinese = Intl.Segmenter && new Intl.Segmenter("zh", { granularity: "word" });   // Firefox before 125 has none
   const wordsOf = (s) => String(s || "").toLowerCase().replace(/\*+/g, " ")
-    .split(/[^\p{L}\p{N}]+/u).filter(w => w.length > 2 && !STOPWORDS.has(w));
+    .replace(/\p{Script=Han}+/gu, run => (chinese ? ` ${Array.from(chinese.segment(run), x => x.segment).join(" ")} ` : run))
+    .split(/[^\p{L}\p{M}\p{N}]+/u).filter(w => w.length > (han.test(w) ? 1 : 2) && !STOPWORDS.has(w));
 
   // How many of the wanted (distinct) words the text contains, longer words weighing more —
   // "photolysis" identifies a paragraph, "process" does not.
   function matchScore(want, text) {
     const have = new Set(wordsOf(text));
     let score = 0;
-    for (const w of want) if (have.has(w)) score += Math.min(w.length, 12);
+    for (const w of want) if (have.has(w)) score += Math.min(han.test(w) ? w.length * 2 : w.length, 12);
     return score;
   }
 
@@ -1102,7 +1293,7 @@
     const blocks = node ? node.el.querySelectorAll(":scope > .learn-block") : treeEl.querySelectorAll(".learn-block");
     let best = null, bestScore = 0;
     for (const el of blocks) {
-      const score = matchScore(want, el.textContent);
+      const score = matchScore(want, el.said ?? el.textContent);
       if (score > bestScore) { best = el; bestScore = score; }
     }
     return bestScore >= 6 ? best : null;
@@ -1131,14 +1322,17 @@
   // Open Questions → Learn Mode, at the paragraph most likely to answer the question.
   // Unlike a reflection concept, the tree usually is not loaded yet: an open question carries a
   // saved topic id, so open that topic first and then search all of its explanations.
-  window.pokenLearnFromQuestion = async ({ topicId: tid, topicTitle, question } = {}) => {
+  window.pokenLearnFromQuestion = async ({ topicId: tid, topicTitle, question, language } = {}) => {
     show();
     clearHighlight();
-    const q = String(question || "").trim();
+    const q = String(question || "").trim(), who = user?.id, at = moves;
+    // Nothing can be opened while an explanation is being written: wait for it, or the question's topic is skipped.
+    while (streamingCount && moves === at && user?.id === who) await new Promise(r => setTimeout(r, 200));
     let ownTopicOpen = false;
     if (tid) {
       // Already open? Don't reload and lose scroll position or unsaved branches.
-      if (tid !== topicId) await openTopic(tid);
+      if (tid !== topicId && await openTopic(tid) === "stayed") return true;
+      if (moves !== at) return true;
       ownTopicOpen = tid === topicId;
       if (ownTopicOpen) {
         const hit = bestBlockFor(null, q);
@@ -1146,9 +1340,10 @@
       }
     }
     // Its own topic had nothing matching — or it has no topic at all. The answer may still be
-    // sitting in something else already studied, so search every saved explanation before
+    // sitting in something else already studied, so search the saved explanations before
     // falling back to writing a new one.
-    if (await openBestSavedMatch(q)) return true;
+    if (await openBestSavedMatch(q, at)) return true;
+    if (moves !== at || user?.id !== who) return true;   // the question was the last person's
     // Nothing better found: if we already opened the question's own topic, stay there.
     if (ownTopicOpen) return true;
 
@@ -1156,8 +1351,21 @@
     // the user on an empty screen.
     const t = String(topicTitle || "").trim();
     if (!t) return false;
+    // A lesson started from setup links to no topic, though one of that name may be saved: that one, not a twin.
+    const list = await store()?.listTopics?.();
+    const same = list?.find(x => x.title.trim().toLowerCase() === t.toLowerCase() && (!language || x.language === language));
+    if (moves !== at || user?.id !== who) return true;
+    const opened = same && (same.id === topicId || await openTopic(same.id) !== false);
+    if (opened && nodes.length) return true;   // an empty one is no answer
+    if (user?.id !== who) return true;
     topicEl.value = t;
+    // What could not be read may well be saved: writing it now would make a twin of it. Learn is theirs to press.
+    if (list === null || (same && !opened)) {
+      if (language && !nodes.length) langEl.value = language;
+      return true;
+    }
     if (hasUnsavedWork()) { topicEl.focus(); return true; }
+    if (language) langEl.value = language;   // not before: the tree still on screen has its own
     form.requestSubmit();
     return true;
   };
@@ -1180,15 +1388,17 @@
     return out;
   }
 
-  // Search every saved explanation for the one that best answers this question, open its topic
+  // Search the saved explanations for the one that best answers this question, open its topic
   // and highlight the paragraph. Postgres does the narrowing (ilike on any of the question's
-  // distinctive words); the scoring that decides the winner happens here, on the same scale the
+  // distinctive words, and returns at most 60 rows in no set order);
+  // the scoring that decides the winner happens here, on the same scale the
   // in-tree matcher uses, so a weak match is rejected rather than opened on a hunch.
-  async function openBestSavedMatch(question) {
+  async function openBestSavedMatch(question, at) {
     const s = store();
     const want = wordsOf(question);
     if (!s || !user || !want.length || typeof s.searchNodes !== "function") return false;
     const hits = await s.searchNodes(want);
+    if (moves !== at) return true;
     if (!hits.length) return false;
     // Score the best PARAGRAPH in each body, not the body as a whole: a long, loosely related
     // explanation otherwise beats a short one that answers the question outright, just by
@@ -1202,7 +1412,7 @@
       }
     }
     if (!best || bestScore < 10 || !best.topicId) return false;   // a weak match is worse than none
-    if (best.topicId !== topicId) await openTopic(best.topicId);
+    if (best.topicId !== topicId && await openTopic(best.topicId) === "stayed") return true;
     if (best.topicId !== topicId) return false;                   // the topic was deleted meanwhile
     const target = bestBlockFor(byId(best.id) || null, question);
     if (target) highlight(target);                                // else: right topic open, no one paragraph stood out
@@ -1248,16 +1458,24 @@
     : Promise.resolve(confirm(opts.body || opts.title));
 
   let topicsRun = 0;
-  async function showTopics() {
+  const NOT_DELETED = "Couldn't delete this. Check your connection and try again.";
+  async function showTopics(notDeleted = []) {
     const run = ++topicsRun;
     const s = store();
     if (!s || !user) { topicsEl.replaceChildren(); return; }
-    const list = await s.listTopics();
+    let list = await s.listTopics();
+    const more = list?.length > 50;
+    if (more) list = list.slice(0, 50);
     if (run !== topicsRun) return;               // a newer call owns the list now
     topicsEl.replaceChildren();
-    if (nodes.length || !list.length) return;   // a tree opened meanwhile, or nothing saved yet
+    if (nodes.length || (list && !list.length)) return;   // a tree opened meanwhile, or nothing saved yet
     const h = document.createElement("div");
     h.className = "learn-topics-title";
+    if (!list) {
+      h.textContent = `${notDeleted.length ? "Not everything was deleted. " : ""}Couldn't load your topics. Check your connection and try again.`;
+      topicsEl.append(h);
+      return;
+    }
     const hText = document.createElement("span");
     hText.textContent = "Your topics";
     const clearAll = document.createElement("button");
@@ -1267,17 +1485,25 @@
     clearAll.addEventListener("click", async () => {
       const n = list.length;
       const ok = await ask({
-        title: `Delete all ${n} topic${n === 1 ? "" : "s"}?`,
+        // The list stops at the newest 50. Only what it shows is deleted: older topics show up next.
+        title: !more ? `Delete all ${n} topic${n === 1 ? "" : "s"}?` : `Delete the ${n} topics listed?`,
         body: "Everything you explored in them will be removed. This can't be undone.",
         confirmLabel: "Delete all",
       });
       if (!ok) return;
+      moves++;
       clearAll.disabled = true;
-      for (const t of list) await s.deleteTopic(t.id);   // failures stay in the list; re-render shows survivors
-      showTopics();
+      const kept = [];
+      for (const t of list) if (!await s.deleteTopic(t.id)) kept.push(t.id);
+      showTopics(kept);
     });
     h.append(hText, clearAll);
     topicsEl.append(h);
+    if (more) {   // only 50 are listed, and the older ones are not gone
+      const note = document.createElement("small");
+      note.textContent = "Only your 50 newest topics are listed.";
+      topicsEl.append(note);
+    }
     for (const t of list) {
       const row = document.createElement("div");
       row.className = "learn-topic";
@@ -1285,11 +1511,16 @@
       open.type = "button";
       open.className = "learn-topic-open";
       const title = document.createElement("span");
+      title.dir = "auto";
       title.textContent = t.title;
       const meta = document.createElement("small");
-      meta.textContent = `${t.language} · ${ago(t.updated_at)}`;
+      meta.textContent = notDeleted.includes(t.id) ? NOT_DELETED : `${t.language} · ${ago(t.updated_at)}`;
       open.append(title, meta);
-      open.addEventListener("click", () => openTopic(t.id));
+      open.addEventListener("click", async () => {
+        if ((await openTopic(t.id)) === false) meta.textContent = await store().topicGone?.(t.id, user?.id)
+          ? "This topic was deleted somewhere else."
+          : "Couldn't open this. Check your connection and try again.";
+      });
       const del = document.createElement("button");
       del.type = "button";
       del.className = "learn-topic-delete";
@@ -1299,8 +1530,10 @@
       del.addEventListener("click", async () => {
         const ok = await ask({ title: "Delete this topic?", body: `Delete "${t.title}" and everything you explored in it?` });
         if (!ok) return;
-        if (await s.deleteTopic(t.id)) row.remove();
-        if (!topicsEl.querySelector(".learn-topic")) topicsEl.replaceChildren();
+        moves++;
+        if (await s.deleteTopic(t.id)) showTopics();   // counts again, and the 51st topic moves up
+        else if (run === topicsRun) meta.textContent = NOT_DELETED;
+        else showTopics([t.id]);                       // the list was drawn again meanwhile
       });
       row.append(open, del);
       topicsEl.append(row);
@@ -1313,10 +1546,15 @@
   function rebuild(title, language, rows, { saved = false } = {}) {
     reset();
     topicsEl.replaceChildren();
-    topic = title;
+    topic = title; topicLang = language;
     topicEl.value = title;
     langEl.value = language;
-    for (const row of rows) {
+    // A parent goes in before its branches whatever the dates say: they come from the clock of whichever
+    // computer made each one, and one that is slow dates a branch before the explanation it grew from.
+    const byRowId = new Map(rows.map(r => [r.id, r])), ordered = new Set();
+    const place = (r) => { if (r && !ordered.has(r)) { place(byRowId.get(r.parent_id)); ordered.add(r); } };
+    rows.forEach(place);
+    for (const row of ordered) {
       if (row.parent_id && !byId(row.parent_id)) continue;   // orphan (shouldn't happen)
       const node = createNode(row.parent_id, row.label, row.after_block, row.question, { id: row.id, kind: row.kind, createdAt: row.created_at, mastery: row.mastery });
       node.el.querySelector(".learn-thinking")?.remove();
@@ -1330,18 +1568,31 @@
         showFigure(node, `data:${row.image_data.mimeType};base64,${row.image_data.base64}`, `Diagram: ${node.label}`);
       } else if (row.image_path) {
         node.imagePath = row.image_path;
-        store()?.diagramUrl(row.image_path).then(url => { if (url && byId(node.id)) showFigure(node, url, `Diagram: ${node.label}`); });
+        store()?.diagramUrl(row.image_path).then(url => {
+          if (!byId(node.id)) return;
+          if (url) showFigure(node, url, `Diagram: ${node.label}`);
+          else showError(node, new Error("This picture couldn't be loaded. Reopen the topic to try again."));
+        });
       }
     }
     teachBtn.disabled = nodes.length === 0;
     window.scrollTo(0, 0);
   }
 
+  let topicAsked = 0;
+  // Goes up when the person leaves Learn, starts something else or deletes a topic. An answer that
+  // was still on its way then must not take the screen back.
+  let moves = 0;
   async function openTopic(id) {
     if (streamingCount) return;
-    const s = store();
+    const s = store(), asked = ++topicAsked, at = moves;
     const data = s && await s.loadTree(id);
-    if (!data) return;
+    // An explanation started, or another topic was picked, while this one loaded.
+    if (streamingCount || asked !== topicAsked || at !== moves) return;
+    if (!data) return false;   // it could not be loaded
+    // Ask only now that there is something to put in its place.
+    if (atRisk() && !(await mayDrop())) return "stayed";
+    if (streamingCount || asked !== topicAsked || at !== moves) return;
     rebuild(data.topic.title, data.topic.language, data.nodes, { saved: true });
     topicId = id;
     topicReady = Promise.resolve(id);
@@ -1356,18 +1607,25 @@
 
   function stashTree() {
     // Only the tree's contents; app.js decides which screen the return from Google opens.
-    const rows = [...nodes].sort((a, b) => a.seq - b.seq).map(n => ({
+    // Not one still being written: it would come back looking finished, and be saved that way.
+    const rows = nodes.filter(n => !n.streaming && worthSaving(n)).sort((a, b) => a.seq - b.seq).map(n => ({
       id: n.id, parent_id: n.parentId, kind: n.kind, label: n.label, question: n.question,
       after_block: n.afterBlock, body: n.text, created_at: n.createdAt,
-      extras: extrasOf(n),
-      image_data: n.imageData || null,
+      extras: extrasOf(n), mastery: n.mastery,
+      image_data: n.imageData || null, image_path: n.imagePath || null,
     }));
-    const stash = { topic, language: langEl.value, rows };
+    // The attached file goes along too: every later explanation is anchored to it.
+    const upload = materialText ? { text: materialText, label: uploadText.textContent, title: uploadEl.title } : null;
+    const stash = { owner, topicId, topic, language: topicLang || langEl.value, rows, upload };
     try { sessionStorage.setItem(STASH_KEY, JSON.stringify(stash)); }
     catch (_) {
       // Over the ~5 MB quota (diagrams are big): keep the text, drop the pictures.
-      try { sessionStorage.setItem(STASH_KEY, JSON.stringify({ ...stash, rows: rows.map(r => ({ ...r, image_data: null })) })); }
-      catch (_) { /* can't stash; the leave warning was the last line of defence */ }
+      const small = { ...stash, rows: rows.map(r => ({ ...r, image_data: null })) };
+      try { sessionStorage.setItem(STASH_KEY, JSON.stringify(small)); }
+      catch (_) {
+        try { sessionStorage.setItem(STASH_KEY, JSON.stringify({ ...small, upload: null })); }
+        catch (_) { /* can't stash; the leave warning was the last line of defence */ }
+      }
     }
   }
 
@@ -1382,17 +1640,15 @@
   async function signIn() {
     const s = store();
     if (!s) return;
-    stashTree();
-    leavingForSignIn = true;
-    if (!(await s.signInWithGoogle())) {
-      leavingForSignIn = false;
-      takeStash();   // didn't leave after all; the tree is still on screen
-      alert("Couldn't start Google sign-in. Please try again.");
-    }
+    window.pokenStashForSignIn();
+    if (!(await s.signInWithGoogle())) window.pokenStayedAtSignIn();
   }
 
   // Any sign-in anywhere may navigate away, so the tree has to be stashed first.
-  window.pokenStashForSignIn = () => { stashTree(); leavingForSignIn = true; };
+  let askedToSignIn = false;
+  window.pokenStashForSignIn = () => { stashTree(); leavingForSignIn = askedToSignIn = true; };
+  // Didn't leave after all: the tree is still on screen, and closing the tab must warn again.
+  window.pokenStayedAtSignIn = () => { leavingForSignIn = false; takeStash(); };
 
   // The control itself is rendered by app.js for every [data-poken-account] mount.
   function renderAccount() {
@@ -1408,10 +1664,16 @@
 
   // Browsers only allow their own generic "Leave site?" dialog here — custom text is ignored.
   window.addEventListener("beforeunload", (e) => {
-    if (leavingForSignIn || user || !hasUnsavedWork()) return;
+    if (leavingForSignIn || !hasUnsavedWork()) return;
     e.preventDefault();
     e.returnValue = "";
   });
+
+  // Back from Google's page without signing in, restored as it was: warn about leaving again.
+  window.addEventListener("pageshow", (e) => { if (e.persisted) { leavingForSignIn = false; takeStash(); } });
+
+  // Stash again on the way out: a slow sign-in leaves later than the click, and the failure message says to reload.
+  window.addEventListener("pagehide", () => { if (askedToSignIn && !user) stashTree(); });
 
   window.pokenScreens?.register("learn", () => show());
 
@@ -1419,6 +1681,8 @@
   let firstAuthEvent = true;
   store()?.onAuthChange((u) => {
     const wasSignedIn = !!user;
+    if (user?.id !== u?.id) { topicAsked++; topicsRun++; topicsEl.replaceChildren(); window.dropQuestion?.(); }   // all were the last person's
+    if (wasSignedIn && user?.id !== u?.id) followInput.value = "";   // and so is a question typed but not sent
     user = u;
     renderAccount();
     topicsBtn.hidden = !user;
@@ -1426,10 +1690,26 @@
       firstAuthEvent = false;
       // Back from Google: rebuild the tree that was on screen. Which screen to open is the
       // return intent's job (app.js), so a sign-in started elsewhere doesn't land in Learn Mode.
-      if (stash?.rows?.length) rebuild(stash.topic, stash.language, stash.rows);
+      if (stash?.rows?.length) { rebuild(stash.topic, stash.language, stash.rows); owner = stash.owner ?? null; topicId = stash.topicId ?? null; topicReady = topicId && Promise.resolve(topicId); }
+      else if (stash?.topic) { topicEl.value = stash.topic; langEl.value = stash.language; owner = stash.owner ?? null; }   // its first explanation failed or was still being written
+      if (stash?.upload) {   // no preview: the file itself did not survive the trip, only its text
+        materialText = stash.upload.text;
+        setUpload("ready", stash.upload.label);
+        uploadEl.title = stash.upload.title;
+      }
+    }
+    if (user) {
+      if (owner && owner !== user.id) { reset(); clearUpload(); topic = ""; topicEl.value = ""; }
+      owner = user.id;
     }
     if (user && !wasSignedIn) saveAll();
-    if (!user && wasSignedIn) { topicReady = null; topicId = null; }   // keep the tree on screen, stop saving
+    if (!user && wasSignedIn) {
+      clearUpload();   // their file must not go along with the next person's topic
+      // A saved tree leaves the screen. One with unsaved work stays, for its owner alone (see above): back in,
+      // all of it is saved again, over itself.
+      if (!hasUnsavedWork()) { reset(); topic = ""; topicEl.value = ""; }
+      else for (const n of nodes) n.saved = false;
+    }
     if (!nodes.length && screen.style.display === "block") showTopics();
     updateBanner();
   });
@@ -1437,15 +1717,19 @@
   // ── Start / navigation ──────────────────────────────────────────────────
   form.addEventListener("submit", (e) => {
     e.preventDefault();
-    const t = topicEl.value.trim();
+    const t = cut(topicEl.value.trim(), 200);   // the database's limit; a filename or concept can be longer
     if (!t || streamingCount) return;
-    topic = t;
+    moves++;
+    if (atRisk()) mayDrop().then(ok => { if (ok && !streamingCount) startTopic(t); });
+    else startTopic(t);
+  });
+  function startTopic(t) {
+    topic = t; topicLang = langEl.value;
     reset();
     topicsEl.replaceChildren();
     hintEl.style.display = "";
-    startSavedTopic(topic, langEl.value);
     explain(createNode(null, "", 0), { topic, language: langEl.value });
-  });
+  }
 
   function show() {
     landing.style.display = "none";
@@ -1461,22 +1745,29 @@
   }
   // Leaving the screen drops the highlight: it marks why you arrived this time, so coming
   // back later must not find the paragraph still yellow.
-  function hide() { hideToolbar(); clearHighlight(); screen.style.display = "none"; }
+  function hide() { moves++; hideToolbar(); clearHighlight(); screen.style.display = "none"; }
 
   // Opening Learn from the landing page always lands on the topics list, never back inside
   // whatever tree happened to still be in memory: the tab is a place to choose from, not a
-  // resume button. (Unsaved work is already flagged by the save banner.)
+  // resume button. Signed out there is no list, and what is on screen is the only copy, so it stays.
   learnFirst.addEventListener("click", () => { toTopicsList(); show(); });
   backBtn.addEventListener("click", () => { hide(); landing.style.display = "flex"; });
   // Leave the current tree (it's saved) and pick another.
   function toTopicsList() {
-    if (streamingCount) return;
+    if (streamingCount || (!user && hasUnsavedWork())) return;   // signed out, this screen is the only copy
+    moves++;
+    if (atRisk()) mayDrop().then(ok => { if (ok && !streamingCount) clearToList(); });
+    else clearToList();
+  }
+  function clearToList() {
     reset();
     topic = "";
     topicEl.value = "";
     showTopics();
   }
   topicsBtn.addEventListener("click", toTopicsList);
+  // A held key is one press: its repeats asked for the same topic again as soon as the answer had landed.
+  topicEl.addEventListener("keydown", (e) => { if (e.repeat && e.key === "Enter") e.preventDefault(); });
   topicsBtn.hidden = !user;   // onAuthChange keeps this in sync
   renderAccount();
 
@@ -1492,7 +1783,7 @@
     window.pokenSeedQuestion = null; // this session is about the topic, not an open question
     teachBtn.disabled = true;
     hide();
-    await connect();
+    await window.pokenConnect();
     teachBtn.disabled = false;
   });
 

@@ -12,7 +12,7 @@ const LINES = [
   "The plant uses that captured energy to stick the water and carbon dioxide together into glucose, which is a sugar, and oxygen comes out as a leftover.",
   "So the oxygen you are breathing right now is basically plant exhaust.",
 ];
-const ws = new WebSocket(`${base}/ws/live?topic=${encodeURIComponent(TOPIC)}&persona=eager&language=English&video=0`);
+const ws = new WebSocket(`${base}/ws/live?topic=${encodeURIComponent(TOPIC)}&persona=eager&language=English&video=0`, { origin: process.env.ORIGIN || 'http://localhost:8000' });
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let turnDone = false;
 ws.on('open', () => ws.send(JSON.stringify({ type: 'ready_to_start' })));

@@ -57,29 +57,30 @@
   async function listTopics() {
     try {
       const ctx = await authed();
-      if (!ctx) return [];
+      if (!ctx) return null;   // signed in, or nobody would ask: the session could not be read
       const { data, error } = await ctx.sb
         .from("learn_topics")
         .select("id, title, language, updated_at")
         .order("updated_at", { ascending: false })
-        .limit(TOPIC_LIST_LIMIT);
+        .limit(TOPIC_LIST_LIMIT + 1);   // one more than is shown, to know there are more
       if (error) throw error;
       return data || [];
     } catch (err) {
       warn("listTopics failed", err);
-      return [];
+      return null;   // not the same as having none
     }
   }
 
-  async function createTopic({ title, language } = {}) {
+  async function createTopic({ id, title, language, user_id } = {}) {
     try {
       const ctx = await authed();
       if (!ctx) return null;
       const { data, error } = await ctx.sb
         .from("learn_topics")
-        .insert(compact({ title, language }))
+        .insert(compact({ id, title, language, user_id }))
         .select("id")
         .single();
+      if (error?.code === "23505" && id) return id;   // already in: an earlier answer was lost
       if (error) throw error;
       return data?.id ?? null;
     } catch (err) {
@@ -92,9 +93,12 @@
     try {
       const ctx = await authed();
       if (!ctx) return false;
-      await removeTopicDiagrams(ctx, id);
+      // The paths go with the topic's rows, so read them first; remove the files only once it is gone.
+      const paths = await topicDiagramPaths(ctx, id);
       const { error } = await ctx.sb.from("learn_topics").delete().eq("id", id);
-      if (error) throw error;
+      // An answer that never came does not mean it was not done: ask before saying it wasn't.
+      if (error && !(await topicGone(id, ctx.userId))) throw error;
+      await removeDiagrams(ctx, id, paths);
       return true;
     } catch (err) {
       warn("deleteTopic failed", err);
@@ -103,7 +107,7 @@
   }
 
   // Best effort: a failure here must not stop the topic itself from being deleted.
-  async function removeTopicDiagrams({ sb, userId }, topicId) {
+  async function topicDiagramPaths({ sb, userId }, topicId) {
     try {
       const { data, error } = await sb
         .from("learn_nodes")
@@ -111,10 +115,18 @@
         .eq("topic_id", topicId)
         .not("image_path", "is", null);
       if (error) throw error;
-      const paths = (data || []).map((n) => n.image_path).filter(Boolean);
-      if (!paths.length) return;
-      const { error: rmErr } = await sb.storage.from(DIAGRAM_BUCKET).remove(paths);
-      if (rmErr) throw rmErr;
+      return (data || []).map((n) => n.image_path).filter(Boolean);
+    } catch (err) {
+      warn(`listing diagrams for topic ${topicId} failed (${userId})`, err);
+      return [];
+    }
+  }
+
+  async function removeDiagrams({ sb, userId }, topicId, paths) {
+    if (!paths.length) return;
+    try {
+      const { error } = await sb.storage.from(DIAGRAM_BUCKET).remove(paths);
+      if (error) throw error;
     } catch (err) {
       warn(`removing diagrams for topic ${topicId} failed (${userId})`, err);
     }
@@ -122,9 +134,19 @@
 
   // ── Nodes ────────────────────────────────────────────────────────────────
   const NODE_COLUMNS = [
-    "id", "topic_id", "parent_id", "kind", "label", "question",
+    "id", "user_id", "topic_id", "parent_id", "kind", "label", "question",
     "after_block", "body", "extras", "image_path", "mastery", "created_at",
   ];
+
+  // True only when the database answered `who` that the topic is not there: to anyone else it always looks gone.
+  async function topicGone(id, who) {
+    try {
+      const ctx = await authed();
+      if (!ctx) return false;
+      const { data, error } = await ctx.sb.from("learn_topics").select("id").eq("id", id).maybeSingle();
+      return !error && !data && (await currentSessionUser())?.id === who;   // not ctx.userId: that one is remembered
+    } catch (_) { return false; }
+  }
 
   async function saveNode(row) {
     try {
@@ -132,6 +154,9 @@
       if (!ctx) return false;
       const payload = {};
       for (const key of NODE_COLUMNS) if (row && row[key] !== undefined) payload[key] = row[key];
+      // "read" is where every row starts and no lesson gives it back. A tree opened before a lesson elsewhere must
+      // not send it over the mark that lesson made.
+      if (payload.mastery === "read") delete payload.mastery;
       const { error } = await ctx.sb
         .from("learn_nodes")
         .upsert(payload, { onConflict: "id" });
@@ -220,8 +245,8 @@
       // would change the query's shape. The caller already keeps letters and digits only; this
       // is belt and braces.
       const safe = (Array.isArray(words) ? words : [])
-        .map(w => String(w).replace(/[^\p{L}\p{N}]/gu, ""))
-        .filter(w => w.length > 2)
+        .map(w => String(w).replace(/[^\p{L}\p{M}\p{N}]/gu, ""))
+        .filter(w => w.length > 2 || /\p{Script=Han}{2}/u.test(w))
         .slice(0, 6);
       if (!ctx || !safe.length) return [];
       const { data, error } = await ctx.sb
@@ -281,35 +306,55 @@
   async function listOpenQuestions({ includeClosed = false } = {}) {
     try {
       const ctx = await authed();
-      if (!ctx) return [];
+      if (!ctx) return null;   // signed in, or nobody would ask: the session could not be read
       let q = ctx.sb
         .from("open_questions")
         .select("id, topic_id, topic_title, language, question, reason, created_at, closed_at")
         .order("created_at", { ascending: false })
-        .limit(OPEN_QUESTION_LIST_LIMIT);
+        .limit(OPEN_QUESTION_LIST_LIMIT + 1);   // one more than is shown, to know there are more
       if (!includeClosed) q = q.is("closed_at", null);
       const { data, error } = await q;
       if (error) throw error;
       return (data || []).map(toOpenQuestion).filter(Boolean);
     } catch (err) {
       warn("listOpenQuestions failed", err);
-      return [];
+      return null;   // not the same as having none
     }
   }
 
-  async function saveOpenQuestions(topic, questions) {
+  async function saveOpenQuestions(topic, questions, retries = [5_000, 60_000], onlyFor = null, again = false) {
+    let ctx;
     try {
-      const ctx = await authed();
-      if (!ctx) return 0;
-      const rows = (Array.isArray(questions) ? questions : [])
+      ctx = await authed();
+      if (!ctx && onlyFor) throw new Error("no session yet");
+      if (again && ctx.userId !== onlyFor) window.pokenQuestionsLost = onlyFor;   // no later try: someone else is signed in
+      if (again) window.pokenQuestionsPending = null;   // set again below if this try fails too
+      if (!ctx || (onlyFor && ctx.userId !== onlyFor)) return 0;
+      let rows = (Array.isArray(questions) ? questions : [])
         .map(q => toOpenQuestionRow(q, topic || {}, ctx.userId))
         .filter(Boolean);
       if (!rows.length) return 0;
-      const { error } = await ctx.sb.from("open_questions").upsert(rows, { onConflict: "id" });
+      if (again) {   // a retry: a later lesson may have saved the same question meanwhile
+        try {
+          const { data } = await ctx.sb.from("open_questions").select("question").eq("topic_title", rows[0].topic_title).is("closed_at", null);
+          rows = rows.filter(r => !data?.some(d => d.question === r.question));
+        } catch (_) { /* better twice than not at all */ }
+        if (!rows.length) return 0;
+      }
+      const upsert = (r) => ctx.sb.from("open_questions").upsert(r, { onConflict: "id" });
+      let { error } = await upsert(rows);
+      // The topic may have been deleted during the lesson: keep the questions without the link.
+      if (error?.code === "23503" && topic?.id) ({ error } = await upsert(rows.map(r => ({ ...r, topic_id: null }))));
       if (error) throw error;
       return rows.length;
     } catch (err) {
       warn("saveOpenQuestions failed", err);
+      // Nothing else holds them once the reflection is up. Same ids, so none is saved twice, and never
+      // into the account of someone who signed in meanwhile.
+      const who = onlyFor || ctx?.userId;
+      if (who && retries.length) setTimeout(() => saveOpenQuestions(topic, questions, retries.slice(1), who, true), retries[0]);
+      else window.pokenQuestionsLost = who;   // the Open questions page says so
+      window.pokenQuestionsPending = who && retries.length ? who : null;
       return 0;
     }
   }
@@ -339,7 +384,7 @@
     signInWithGoogle: () => auth().signIn("learn"),
     signOut: (...a) => auth().signOut(...a),
     onAuthChange: (...a) => auth().onAuthChange(...a),
-    listTopics, createTopic, saveNode, loadTree, deleteTopic, uploadDiagram, diagramUrl, searchNodes,
+    listTopics, topicGone, createTopic, saveNode, loadTree, deleteTopic, uploadDiagram, diagramUrl, searchNodes,
     listOpenQuestions, saveOpenQuestions, closeOpenQuestion, reopenOpenQuestion,
     _openQuestions: { toOpenQuestion, toOpenQuestionRow, OPEN_QUESTION_REASONS },
   };

@@ -6,11 +6,11 @@
   <title>Poken</title>
   <link rel="icon" type="image/svg+xml" href="/logo.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <!-- KaTeX renders Learn Mode's equations. Pinned by integrity hash; the stylesheet doesn't block
-       first paint and the script is deferred, so a slow CDN never holds up the rest of the app. -->
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.18.9/dist/katex.min.css" integrity="sha384-lPx0C4zIUZLpveABMwOFcFeGZwsvKBJfhJ85FN1PYOV7xApBcFMhcAEMVKF8loOI" crossorigin="anonymous" media="print" onload="this.media='all'" />
-  <script id="katexJs" defer src="https://cdn.jsdelivr.net/npm/katex@0.18.9/dist/katex.min.js" integrity="sha384-19KE2cFb3U+RUWmyhBz7aLOGDG8WrRC6hE3oY/HTZZlAAVWYTdmvLC//+TIV3zUx" crossorigin="anonymous"></script>
+       first paint and the script is async (defer would hold back DOMContentLoaded), so a slow CDN never holds up the rest of the app. -->
+  <link id="katexCss" rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.18.9/dist/katex.min.css" integrity="sha384-lPx0C4zIUZLpveABMwOFcFeGZwsvKBJfhJ85FN1PYOV7xApBcFMhcAEMVKF8loOI" crossorigin="anonymous" media="print" />
+  <script id="katexJs" async src="https://cdn.jsdelivr.net/npm/katex@0.18.9/dist/katex.min.js" integrity="sha384-19KE2cFb3U+RUWmyhBz7aLOGDG8WrRC6hE3oY/HTZZlAAVWYTdmvLC//+TIV3zUx" crossorigin="anonymous"></script>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -51,7 +51,7 @@
     #landing-screen {
       position: fixed; inset: 0; background: #FAF9F5;
       display: flex; flex-direction: column; align-items: center;
-      justify-content: center; gap: 2.75rem; z-index: 100;
+      justify-content: center; justify-content: safe center; overflow: hidden auto; gap: 2.75rem; z-index: 100;   /* large text: Sign out scrolls into reach */
     }
     /* ── Poken mascot: .pk-blob ──────────────────────────────────────────
        One shape whose outline morphs; the aura is the same silhouette scaled
@@ -264,9 +264,9 @@
     .setup-lab { grid-column: span 6; }
     .setup-prep { grid-column: span 3; }
     @media (max-width: 1024px) {
-      .setup-growth { grid-column: span 12; }
-      .setup-lab { grid-column: span 12; }
-      .setup-prep { grid-column: span 12; }
+      /* One column: with large text the gaps between twelve are wider than a phone. */
+      .setup-container { grid-template-columns: minmax(0, 1fr); }
+      .setup-growth, .setup-lab, .setup-prep { grid-column: 1; }
     }
     .setup-sidebar-card {
       padding: 1.25rem; margin-bottom: 1rem;
@@ -303,6 +303,7 @@
     .file-drop-zone:hover { border-color: var(--poken-accent); background: rgba(255,115,85,0.06); }
     .file-drop-zone.drag-over { border-color: var(--poken-accent); background: rgba(255,115,85,0.1); border-style: solid; }
     .file-drop-zone.has-files { min-height: auto; padding: 0.65rem 0.75rem; align-items: flex-start; }
+    .file-drop-problem { font-size: 0.8rem; line-height: 1.4; color: #DC2626; }
     .file-drop-icon { font-size: 1.5rem; line-height: 1; opacity: 0.5; }
     .file-drop-label {
       font-size: 0.78rem; color: #9CA3AF; text-align: center; line-height: 1.4;
@@ -336,7 +337,7 @@
       content: ""; flex: 1; height: 1px; background: var(--poken-border-solid);
     }
 
-    .persona-grid { display: grid; grid-template-columns: repeat(3,1fr); gap: 0.75rem; }
+    .persona-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(4.5rem, 1fr)); gap: 0.75rem; }   /* wraps with large text, instead of hiding one */
     .persona-card {
       border: 1px solid var(--poken-border-solid); border-radius: 1rem; padding: 1rem 0.5rem 0.875rem;
       text-align: center; cursor: pointer; user-select: none;
@@ -473,7 +474,7 @@
 
     /* Transcript panel (left) */
     .transcript-panel {
-      width: 300px; min-width: 120px; flex-shrink: 0; background: #F9FAFB; border-right: 1.5px solid #E5E7EB;
+      width: 300px; min-width: 120px; background: #F9FAFB; border-right: 1.5px solid #E5E7EB;
       display: flex; flex-direction: column; overflow: hidden; transition: width 0.2s, min-width 0.2s;
     }
     .transcript-panel.collapsed { width: 0; min-width: 0; overflow: hidden; border-right: none; }
@@ -483,7 +484,8 @@
       border-bottom: 1.5px solid #E5E7EB;
     }
     .transcript-body {
-      flex: 1; overflow-y: auto; padding: 0.75rem; scroll-behavior: smooth;
+      flex: 1; overflow-y: auto; padding: 0.75rem;
+      overflow-anchor: none;   /* and no smooth scrolling: the browser moving it would look like the teacher scrolling back */
     }
     .transcript-body::-webkit-scrollbar { width: 4px; }
     .transcript-body::-webkit-scrollbar-track { background: transparent; }
@@ -499,7 +501,8 @@
     .t-text.cleaning { opacity: 0.5; font-style: italic; }
 
     /* Center column (with toggle buttons) */
-    .session-center-wrap { flex: 1; display: flex; position: relative; min-width: 0; min-height: 0; }
+    /* In a window narrowed mid-lesson the side panels give way, not the board. */
+    .session-center-wrap { flex: 1; display: flex; position: relative; min-width: min(300px, 45%); min-height: 0; }
     .session-center {
       flex: 1; display: flex; flex-direction: column;
       align-items: center; justify-content: center;
@@ -564,7 +567,7 @@
 
     /* Uploaded-document viewer: a draggable sibling of the floating camera */
     .doc-viewer {
-      position: fixed; width: 420px; height: 520px; z-index: 1215;
+      position: fixed; width: 420px; height: min(520px, calc(100vh - 180px)); z-index: 1215;   /* above the lesson's buttons on a laptop */
       display: flex; flex-direction: column;
       background: #fff; border: 1px solid var(--poken-border-solid); border-radius: 12px;
       box-shadow: 0 14px 28px rgba(0,0,0,0.18); overflow: hidden;
@@ -628,7 +631,8 @@
 
     /* Whiteboard toolbar */
     .wb-toolbar {
-      display: none; position: absolute; top: 10px; left: 10px; z-index: 10;
+      display: none; position: absolute; top: 10px; left: 10px; z-index: 11; /* over the status pill: on a small board it sat on the full-screen button */
+      flex-wrap: wrap; max-width: calc(100% - 20px);
       align-items: center; gap: 0.2rem; padding: 0.35rem 0.5rem;
       background: rgba(255,255,255,0.95); backdrop-filter: blur(8px);
       border-radius: 8px; border: 1.5px solid #E5E7EB;
@@ -705,6 +709,7 @@
       bottom: 80px;
       z-index: 1205;
       display: flex !important;
+      max-width: 40vw; /* two widely dragged panels must leave a strip of board between them */
       border: 1.5px solid #E5E7EB;
       box-shadow: 0 14px 36px rgba(0,0,0,0.22);
       background: rgba(249,250,251,0.96);
@@ -748,7 +753,7 @@
 
     /* ── Debug panel (setup page, after crash) ───────────────────────── */
     #debugPanel {
-      position: fixed; z-index: 700; bottom: 20px; left: 50%; transform: translateX(-50%);
+      margin: 1rem auto 20px; /* after the page, never over it: it sat on the reason a lesson did not start */
       width: 600px; max-width: calc(100vw - 40px); max-height: 220px;
       background: #1E1E2E; color: #CDD6F4; border-radius: 10px;
       border: 1.5px solid #F38BA8; box-shadow: 0 8px 32px rgba(243,139,168,0.25);
@@ -834,7 +839,7 @@
 
     /* Coaching panel (right) */
     .coaching-panel {
-      width: 260px; min-width: 120px; flex-shrink: 0; background: #F9FAFB; border-left: 1.5px solid #E5E7EB;
+      width: 260px; min-width: 120px; background: #F9FAFB; border-left: 1.5px solid #E5E7EB;
       display: flex; flex-direction: column; overflow: hidden; transition: width 0.2s, min-width 0.2s;
     }
     .coaching-body { flex: 1; overflow-y: auto; padding: 0.75rem 0.85rem; display: flex; flex-direction: column; justify-content: flex-end; gap: 0.6rem; }
@@ -893,13 +898,16 @@
     .toolbar-spacer { flex: 1; }
 
     /* Toast (in-session file shared) */
+    .setup-error { margin: 0.75rem 0 0; font-size: 0.875rem; color: #B91C1C; text-align: center; }
+
     .session-toast {
       position: fixed; bottom: 100px; left: 50%; transform: translateX(-50%);
       padding: 0.6rem 1rem; background: #111827; color: #fff;
       border-radius: 10px; font-size: 0.8125rem; font-weight: 500;
-      z-index: 1001; opacity: 0; pointer-events: none;
+      z-index: 1216; opacity: 0; pointer-events: none;   /* over the file viewer */
       transition: opacity 0.25s ease;
       box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+      overflow-wrap: anywhere;   /* a long file name ran off both sides of the window */
     }
     .session-toast.visible { opacity: 1; }
     .session-toast > .pk-progress { width: 100%; margin-top: 0.4rem; }
@@ -927,7 +935,7 @@
 
     /* Idle timeout modal */
     #timeoutModal {
-      display: none; position: fixed; inset: 0; z-index: 2000;
+      display: none; position: fixed; inset: 0; z-index: 2200; /* over #pokenConfirm: its countdown ends the lesson */
       background: rgba(0,0,0,0.5); align-items: center; justify-content: center;
       padding: 1rem;
     }
@@ -975,6 +983,13 @@
       gap: 1.5rem;
     }
     #setup-loading.visible { display: flex; }
+    /* The way out of a wait that may never end. It shows up only once the wait is a long one. */
+    .pk-giveup {
+      visibility: hidden; animation: pk-giveup 0s 30s forwards;
+      background: none; border: 1px solid #D1D5DB; border-radius: 999px; padding: 0.5rem 1.25rem;
+      font: inherit; font-size: 0.875rem; color: #374151; cursor: pointer;
+    }
+    @keyframes pk-giveup { to { visibility: visible; } }
     .setup-loading-text { font-size: 0.9375rem; color: #6B7280; text-align: center; max-width: 280px; }
 
     /* ── REFLECTION LOADING ───────────────────────── */
@@ -1298,17 +1313,19 @@
     }
     .learn-back { background: #fff; border: 1px solid var(--poken-border-solid); color: var(--poken-text-secondary); }
     .learn-back:hover { background: #F9FAFB; color: var(--poken-text); }
+    #learnTopicsBtn:disabled { opacity: 0.5; cursor: default; }
     .learn-teach { background: #111827; color: #fff; border: none; margin-left: auto; font-weight: 500; }
     .learn-teach:disabled { background: #D1D5DB; color: #6B7280; cursor: default; }
-    .learn-form { display: flex; gap: 0.5rem; flex: 1 1 100%; order: 2; }
+    .learn-form { display: flex; flex-wrap: wrap; gap: 0.5rem; flex: 1 1 100%; order: 2; }   /* large text: the button goes under, not off the page */
     .learn-form input, .learn-form select {
       font-family: inherit; font-size: 0.9375rem; padding: 0.55rem 0.8rem; border: 1px solid var(--poken-border-solid);
       border-radius: 10px; background: #fff; color: var(--poken-text);
     }
     .learn-form input { flex: 1 1 10rem; min-width: 8rem; }
-    .learn-form select { flex: 0 0 auto; max-width: 11rem; }
+    .learn-form select { flex: 0 1 auto; min-width: 0; max-width: 11rem; }
     .learn-form input:focus, .learn-form select:focus { outline: none; border-color: #9CA3AF; }
     #learnGoBtn {
+      white-space: nowrap;   /* the wrapping rule below would stack its letters */
       font-family: inherit; font-size: 0.875rem; font-weight: 500; padding: 0.55rem 1rem; border: none;
       border-radius: 10px; background: var(--poken-accent); color: #fff; cursor: pointer;
     }
@@ -1316,7 +1333,7 @@
     .learn-upload {
       flex: none; font-family: inherit; font-size: 0.8rem; font-weight: 500; cursor: pointer;
       background: #fff; border: 1px solid var(--poken-border-solid); border-radius: 10px;
-      padding: 0.5rem 0.8rem; color: var(--poken-text-secondary); white-space: nowrap;
+      padding: 0.5rem 0.8rem; color: var(--poken-text-secondary); max-width: 100%;   /* a refused upload says why, in a whole sentence */
       position: relative; overflow: hidden;
     }
     .learn-upload > .pk-progress {
@@ -1379,11 +1396,14 @@
     .learn-node.child.collapsed > .learn-suggest { display: none; }
     .learn-node.child.collapsed > .learn-crumb-row > .learn-crumb::before { content: "… "; }
     .learn-crumb b { color: var(--poken-text); font-weight: 600; }
+    #learn-screen, #questions-screen, #reflection-screen { overflow-wrap: anywhere; }   /* a URL or a long word must not widen the page */
+    #learn-screen table { overflow-wrap: normal; }
     .learn-block { font-size: 1rem; line-height: 1.65; color: var(--poken-text); margin: 0 0 0.9rem; }
     .learn-block::selection, .learn-block *::selection { background: rgba(255, 115, 85, 0.3); }
     .learn-block strong { font-weight: 600; }
     h4.learn-block { font-size: 1rem; font-weight: 600; line-height: 1.4; margin: 1.4rem 0 0.5rem; }
-    ul.learn-block, ol.learn-block { padding-left: 1.4rem; }
+    ul.learn-block, ol.learn-block { padding-inline-start: 1.4rem; }
+    .learn-question::before { content: "Q: "; }   /* kept out of the text, so it cannot set the direction */
     .learn-block > li { margin: 0 0 0.35rem; }
     .learn-block > li::marker { color: var(--poken-text-secondary); }
     .learn-block em { font-style: italic; }
@@ -1470,7 +1490,7 @@
     .learn-table-wrap table { border-collapse: collapse; width: 100%; min-width: 22rem; font-size: 0.94rem; }
     .learn-table-wrap th, .learn-table-wrap td {
       border: 1px solid var(--poken-border-solid); padding: 0.5rem 0.7rem;
-      text-align: left; vertical-align: top;
+      text-align: start; vertical-align: top;
     }
     .learn-table-wrap th { background: #F9FAFB; font-weight: 600; }
     .learn-node.streaming .learn-block:not(:has(~ .learn-block))::after {
@@ -1481,6 +1501,7 @@
     .learn-error { color: #B91C1C; font-size: 0.875rem; margin: 0.5rem 0; }
     .learn-toolbar {
       position: absolute; z-index: 50; transform: translate(-50%, calc(-100% - 8px));
+      width: max-content; max-width: calc(100vw - 1rem);
       background: #111827; border-radius: 10px; padding: 0.25rem; box-shadow: 0 6px 20px rgba(0,0,0,0.18);
     }
     .learn-toolbar::after {
@@ -1492,10 +1513,12 @@
       padding: 0.4rem 0.75rem; border-radius: 7px; cursor: pointer; white-space: nowrap;
     }
     .learn-toolbar button:hover { background: rgba(255,255,255,0.12); }
-    .learn-toolbar-actions { display: flex; gap: 0.125rem; }
+    .learn-toolbar-actions { display: flex; flex-wrap: wrap; gap: 0.125rem; }
     .learn-ask { display: flex; gap: 0.25rem; align-items: center; }
     /* A display rule beats the hidden attribute — without this both were always shown. */
     .learn-toolbar [hidden] { display: none; }
+    p.learn-block, blockquote.learn-block { white-space: pre-line; }   /* poems keep their lines */
+    .katex-mathml { user-select: none; }   /* or a copied formula is pasted twice */
     .learn-term {
       border-bottom: 1.5px dotted var(--poken-accent); cursor: help; position: relative;
     }
@@ -1612,11 +1635,12 @@
        Phones get one screen instead of the app. A phone is touch as the main pointer AND a
        phone-sized screen in either orientation (under 600px wide, or under 500px tall when
        turned sideways), so a tablet, a touchscreen laptop or a narrow desktop window is never
-       locked out. The app still loads underneath; it just isn't shown or reachable. */
+       locked out. The app still loads underneath; it just isn't shown or reachable.
+       A tablet that had the room keeps the app when split screen makes it small: see noteRoom() in app.js. */
     #mobile-block { display: none; }
-    @media (pointer: coarse) and (max-width: 37.5rem), (pointer: coarse) and (max-height: 31.25rem) {
-      body > :not(#mobile-block) { display: none !important; }
-      #mobile-block {
+    @media (pointer: coarse) and (max-width: 600px), (pointer: coarse) and (max-height: 500px) {   /* px: rem grows with the chosen font size, and shut laptops out */
+      body:not(.had-room) > :not(#mobile-block) { display: none !important; }
+      body:not(.had-room) > #mobile-block {
         display: flex; position: fixed; inset: 0; z-index: 2147483647;
         flex-direction: column; align-items: center; justify-content: center; gap: 0.9rem;
         padding: 2rem 1.75rem; text-align: center; background: #FAF9F5;
@@ -1788,8 +1812,8 @@
       <header class="learn-top">
         <button class="learn-back" id="learnBackBtn" type="button">&larr; Back</button>
         <button class="learn-back" id="learnTopicsBtn" type="button">My topics</button>
-        <form class="learn-form" id="learnForm">
-          <input type="text" id="learnTopic" placeholder="What do you want to learn?" autocomplete="off" />
+        <form novalidate class="learn-form" id="learnForm">
+          <input type="text" id="learnTopic" dir="auto" maxlength="200" placeholder="What do you want to learn?" autocomplete="off" />
           <select id="learnLanguage" aria-label="Language">
             <option value="English" selected>English</option>
             <option value="Spanish">Spanish</option>
@@ -1802,8 +1826,8 @@
           </select>
           <button type="submit" id="learnGoBtn">Learn</button>
         </form>
-        <label class="learn-upload" id="learnUploadLabel" title="Upload slides, a PDF or a photo to learn from">
-          <input type="file" id="learnFile" accept=".pdf,.ppt,.pptx,.doc,.docx,.txt,.md,.csv,image/*" hidden />
+        <label class="learn-upload" id="learnUploadLabel" tabindex="0" role="button" title="Upload slides, a PDF or a photo to learn from">
+          <input type="file" id="learnFile" accept=".pdf,.pptx,.docx,.txt,.md,.csv,image/*" hidden />
           <span id="learnUploadText">Upload</span>
           <span class="pk-progress" aria-hidden="true"></span>
         </label>
@@ -1820,8 +1844,8 @@
         <div class="learn-topics" id="learnTopics"></div>
         <div id="learnTree"></div>
       </div>
-      <form class="learn-followup" id="learnFollowup" hidden>
-        <input type="text" id="learnFollowupInput" placeholder="Ask anything else about this topic…" autocomplete="off" maxlength="600" aria-label="Ask a follow-up question" />
+      <form novalidate class="learn-followup" id="learnFollowup" hidden>
+        <input type="text" id="learnFollowupInput" dir="auto" placeholder="Ask anything else about this topic…" autocomplete="off" maxlength="600" aria-label="Ask a follow-up question" />
         <button type="submit" id="learnFollowupBtn">Ask</button>
         <button type="button" class="learn-top-btn" id="learnTopBtn" aria-label="Back to top" title="Back to top" hidden>&uarr;</button>
       </form>
@@ -1841,8 +1865,8 @@
         <button type="button" id="learnSimplifyBtn">Simplify</button>
         <button type="button" id="learnVisualBtn">Show me</button>
       </div>
-      <form class="learn-ask" id="learnAskForm" hidden>
-        <input type="text" id="learnAskInput" placeholder="Ask about the highlighted text…" autocomplete="off" maxlength="600" />
+      <form novalidate class="learn-ask" id="learnAskForm" hidden>
+        <input type="text" id="learnAskInput" dir="auto" placeholder="Ask about the highlighted text…" autocomplete="off" maxlength="600" />
         <button type="submit">Ask</button>
       </form>
     </div>
@@ -1964,7 +1988,7 @@
           <div class="setup-form">
             <div>
               <label class="field-label" for="customTopic">What are you teaching?</label>
-              <input type="text" id="customTopic" placeholder="e.g. How vaccines work" />
+              <input type="text" id="customTopic" placeholder="e.g. How vaccines work" maxlength="200" />
             </div>
             <div>
               <label class="field-label" for="sessionLanguage">Session language</label>
@@ -1982,9 +2006,9 @@
             <div class="materials-section">
               <label class="field-label">Study materials <span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--poken-text-secondary)">(optional)</span></label>
               <div class="file-drop-zone" id="fileDropZone">
-                <input type="file" class="file-drop-input" id="fileInput" multiple accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,.txt,.md,.csv,.doc,.docx" />
+                <input type="file" class="file-drop-input" id="fileInput" multiple accept=".pdf,.pptx,.docx,.png,.jpg,.jpeg,.gif,.webp,.txt,.md,.csv" />
                 <div class="file-drop-icon">&#x1F4CE;</div>
-                <div class="file-drop-label">Drop files here or <span>browse</span><br>PDF, images, text files</div>
+                <div class="file-drop-label">Drop files here or <span>browse</span><br>PDF, slides, Word, images or text, up to 12 MB each</div>
               </div>
               <div class="materials-divider">or paste notes</div>
               <textarea id="materials" placeholder="Paste notes or a reading you'd expect your students to have studied&hellip;"></textarea>
@@ -1995,6 +2019,7 @@
 
             <button id="startBtn" type="button">Start teaching</button>
             <button id="resumeSessionBtn" type="button" class="resume-session-btn" style="display:none">Resume last session</button>
+            <p class="setup-error" id="setupError" role="alert" hidden></p>
           </div>
         </div>
       </main>
@@ -2021,7 +2046,7 @@
     <div id="debugPanel" style="display:none">
       <div class="debug-header">
         <span>Session Debug Log</span>
-        <button onclick="clearDebugPanel()" title="Dismiss">&#x2715;</button>
+        <button id="debugDismissBtn" title="Dismiss">&#x2715;</button>
       </div>
       <div class="debug-body" id="debugPanelBody"></div>
     </div>
@@ -2049,7 +2074,7 @@
         <span class="session-timer" id="sessionTimer">00:00</span>
         <div class="session-status">
           <div class="status-dot" id="statusDot"></div>
-          <span id="statusText">Connecting</span>
+          <span id="statusText" role="status">Connecting</span>
         </div>
       </div>
     </div>
@@ -2191,26 +2216,26 @@
         <button class="toolbar-btn" id="screenToggleBtn" type="button"><span class="icon">&#x1F5A5;</span> Share</button>
         <button class="toolbar-btn" id="uploadMaterialBtn" type="button"><span class="icon">&#x1F4CE;</span> Upload Material</button>
         <button class="toolbar-btn" id="viewMaterialBtn" type="button" hidden><span class="icon">&#x1F4C4;</span> Materials</button>
-        <span class="toolbar-note" id="uploadMaterialHint" title="Allowed: PDF, JPG/JPEG, PNG, GIF, WEBP, TXT, MD, CSV. You can also paste a URL in chat and the student will read it.">
-          PDF/JPG/PNG/TXT/MD/CSV • links via chat supported
+        <span class="toolbar-note" id="uploadMaterialHint" title="Allowed: PDF, PPTX, DOCX, JPG/JPEG, PNG, GIF, WEBP, TXT, MD, CSV. You can also paste a URL in chat and the student will read it.">
+          PDF, slides, Word, images, text • links via chat supported
         </span>
         <div class="toolbar-spacer"></div>
         <button class="toolbar-btn danger" id="stopBtn" type="button"><span class="icon">&#x23F9;&#xFE0F;</span> End session</button>
       </div>
       <div class="session-chat">
-        <input type="text" id="chatInput" placeholder="Type a message&hellip;" />
+        <input type="text" id="chatInput" dir="auto" placeholder="Type a message&hellip;" maxlength="8000" />
         <button id="chatSendBtn" type="button">Send</button>
       </div>
-      <input type="file" id="sessionFileInput" class="file-drop-input" multiple accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,.txt,.md,.csv,.doc,.docx" />
+      <input type="file" id="sessionFileInput" class="file-drop-input" multiple accept=".pdf,.pptx,.docx,.png,.jpg,.jpeg,.gif,.webp,.txt,.md,.csv" />
     </div>
     <div class="session-toast" id="sessionToast" role="status" aria-live="polite"></div>
   </div>
 
   <!-- Idle timeout modal -->
-  <div id="timeoutModal" aria-live="polite" role="dialog" aria-labelledby="timeoutModalTitle">
+  <div id="timeoutModal" role="alertdialog" aria-labelledby="timeoutModalTitle" aria-describedby="timeoutModalText">
     <div class="timeout-modal-inner">
       <h3 id="timeoutModalTitle">Are you still there?</h3>
-      <p>Session closing in <span id="timeoutCountdown">30</span> seconds.</p>
+      <p id="timeoutModalText">Session closing in <span id="timeoutCountdown">30</span> seconds.</p>
       <button type="button" id="timeoutStayBtn">I'm here</button>
     </div>
   </div>
@@ -2244,6 +2269,7 @@
     </div>
     <p class="setup-loading-text" id="setupLoadingText">Preparing your session…</p>
     <span class="pk-progress" aria-hidden="true" style="max-width: 220px;"></span>
+    <button type="button" class="pk-giveup" id="setupGiveUpBtn">Stop waiting</button>
   </div>
 
   <!-- REFLECTION LOADING -->
@@ -2262,6 +2288,7 @@
       </div>
     </div>
     <p class="reflection-loading-text">Your student is writing up their reflection…</p>
+    <button type="button" class="pk-giveup" id="reflectionGiveUpBtn">Stop waiting</button>
   </div>
 
   <!-- REFLECTION -->

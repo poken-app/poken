@@ -6,7 +6,6 @@ import type { GoogleGenAI } from '@google/genai';
 import { pdfTextLayer } from './materials-extract.js';
 
 export interface VisualElement {
-  page?: number;
   label: string;
   type: 'figure' | 'chart' | 'table' | 'equation' | 'diagram' | 'photo' | 'other';
   description: string;
@@ -17,7 +16,7 @@ export interface VisionAnalysisResult {
   visualElements: VisualElement[];
   pageCount?: number;
   filename: string;
-  type: 'pdf' | 'image' | 'text' | 'pptx';
+  type: 'pdf' | 'image';
 }
 
 type VisualType = VisualElement['type'];
@@ -29,8 +28,6 @@ const FAST_MODEL = 'gemini-2.5-flash';
 const NO_THINKING = { thinkingConfig: { thinkingBudget: 0 } };
 // Below this much embedded text per page a PDF is treated as scanned and sent to vision.
 const MIN_TEXT_CHARS_PER_PAGE = 100;
-const MAX_INLINE_PDF_BYTES = 20 * 1024 * 1024;
-const MAX_IMAGE_BYTES = 50 * 1024 * 1024;
 const FILE_POLL_INTERVAL_MS = 3_000;
 const FILE_TIMEOUT_MS = 5 * 60 * 1000;
 
@@ -76,53 +73,52 @@ Format your response with clear section headers.`;
  * Nearly every handout, exported deck and paper carries real text, and reading it locally takes
  * milliseconds and returns all of it. Vision has to re-type the whole document as model output
  * (~20 s for 8 pages), so it is kept for scanned and image-only PDFs, which have no text layer.
- * The trade: a text-layer PDF no longer gets its figures described.
+ * The trade: a text-layer PDF no longer gets its figures described, and scanned pages among typed ones are only named.
  */
-export async function readPdf(ai: GoogleGenAI, buf: Buffer, filename: string): Promise<VisionAnalysisResult> {
+export async function readPdf(ai: GoogleGenAI, buf: Buffer, filename: string, alive: () => boolean = () => true): Promise<VisionAnalysisResult> {
+  let garbled: VisionAnalysisResult | undefined;
   try {
-    const { text, pages } = await pdfTextLayer(buf);
+    const { text, pages, blank } = await pdfTextLayer(buf, alive);
+    // Letters lost (Hindi) or stored as drawn shapes, back to front (Arabic, where 5–10 reads 10–5):
+    // the text layer is there but wrong, so the page has to be looked at.
+    const broken = text.match(/[\u0000\uFFFD\uFB50-\uFDF1\uFE70-\uFEFC]/g)?.length ?? 0;
     if (pages > 0 && text.replace(/\s/g, '').length / pages >= MIN_TEXT_CHARS_PER_PAGE) {
-      return { text: text.trim(), visualElements: [], filename, type: 'pdf', pageCount: pages };
+      const missing = blank.length ? `[Pages with little or no readable text, perhaps scans or pictures: ${blank.slice(0, 50).join(', ')}${blank.length > 50 ? ` and ${blank.length - 50} more` : ''}]\n\n` : '';
+      const read: VisionAnalysisResult = { text: missing + text.trim(), visualElements: [], filename, type: 'pdf', pageCount: pages };
+      if (broken <= text.length / 500) return read;
+      garbled = { ...read, text: '[This file\'s text came out damaged: letters may be missing or in the wrong order. Do not trust its numbers.]\n' + read.text.replace(/\u0000/g, '') };
     }
   } catch (e: any) {
-    console.warn(`[Vision] text layer unreadable for ${filename}, using vision:`, e?.message);
+    if (!alive()) throw e; // nobody is waiting, so don't pay for vision
+    console.warn('[Vision] PDF text layer unreadable, using vision:', e?.message);
   }
-  return analyzePdfWithVision(ai, buf, filename);
+  return analyzePdfWithVision(ai, buf, filename).catch(e => {
+    if (garbled) return garbled; // better than refusing the file
+    throw e;
+  });
 }
 
 async function analyzePdfWithVision(ai: GoogleGenAI, buf: Buffer, filename: string): Promise<VisionAnalysisResult> {
-  let fileUri: string | undefined;
-  // Past the inline request limit, go through the File API (falling back to inline if that fails).
-  if (buf.length > MAX_INLINE_PDF_BYTES) {
-    try {
-      const uploaded = await ai.files.upload({
-        file: new Blob([new Uint8Array(buf)], { type: 'application/pdf' }),
-        config: { displayName: filename },
-      });
-      fileUri = uploaded.uri;
-      await waitForFileActive(ai, uploaded.name!);
-    } catch (e) {
-      console.error('[Vision] File API upload failed, falling back to inline:', e);
-    }
-  }
+  const gen = await ai.models.generateContent({
+    model: FAST_MODEL,
+    contents: [{ role: 'user', parts: [{ inlineData: { mimeType: 'application/pdf', data: buf.toString('base64') } }, { text: PDF_ANALYSIS_PROMPT }] }],
+    config: NO_THINKING,
+  });
+  const raw = (gen.text || '').trim();
+  // Throw, never return an empty result: the callers would add a heading and report the file as read.
+  if (!raw) throw new Error('No text came back for that PDF.');
+  // Kept whole: picking it apart dropped table rows and any figure labelled a little differently.
+  return { text: raw + cutMark(gen), visualElements: [], filename, type: 'pdf' };
+}
 
-  const filePart = fileUri
-    ? { fileData: { fileUri, mimeType: 'application/pdf' } }
-    : { inlineData: { mimeType: 'application/pdf', data: buf.toString('base64') } };
+export const CUT_MARK = '[This file was too long to read in full, or reading it stopped early. The rest of it is missing here.]';
+/** A full quota, a fault at Gemini or no answer from it: not the file's fault, and worth another try. */
+export const isBusy = (e: any) => e?.status === 429 || e?.status >= 500 || /abort|fetch failed/i.test(e?.message);
 
-  try {
-    const gen = await ai.models.generateContent({
-      model: FAST_MODEL,
-      contents: [{ role: 'user', parts: [filePart, { text: PDF_ANALYSIS_PROMPT }] }],
-      config: NO_THINKING,
-    });
-    const raw = (gen.text || '').trim();
-    const { text, visualElements } = parseVisionResponse(raw);
-    return { text: text || raw, visualElements, filename, type: 'pdf' };
-  } catch (e: any) {
-    console.error(`[Vision] PDF analysis failed for ${filename}:`, e.message);
-    return { text: '', visualElements: [], filename, type: 'pdf' };
-  }
+/** Gemini can stop part-way (length, safety, recitation) without an error: what came is not the whole file. */
+export function cutMark(gen: { text?: string; candidates?: { finishReason?: string }[] }): string {
+  const why = gen.candidates?.[0]?.finishReason;
+  return gen.text?.trim() && why && why !== 'STOP' ? '\n\n' + CUT_MARK : '';
 }
 
 /** Full visual understanding of an image, not just OCR. */
@@ -132,37 +128,29 @@ export async function analyzeImageWithVision(
   mimeType: string,
   filename: string,
 ): Promise<VisionAnalysisResult> {
-  const empty = (text: string): VisionAnalysisResult => ({ text, visualElements: [], filename, type: 'image' });
-  if (buf.length > MAX_IMAGE_BYTES) return empty(`[Image too large: ${filename}]`);
+  const gen = await ai.models.generateContent({
+    model: FAST_MODEL,
+    contents: [{
+      role: 'user',
+      parts: [
+        { inlineData: { mimeType: mimeType || 'image/jpeg', data: buf.toString('base64') } },
+        { text: IMAGE_ANALYSIS_PROMPT },
+      ],
+    }],
+    config: NO_THINKING,
+  });
 
-  try {
-    const gen = await ai.models.generateContent({
-      model: FAST_MODEL,
-      contents: [{
-        role: 'user',
-        parts: [
-          { inlineData: { mimeType: mimeType || 'image/jpeg', data: buf.toString('base64') } },
-          { text: IMAGE_ANALYSIS_PROMPT },
-        ],
-      }],
-      config: NO_THINKING,
-    });
+  const raw = (gen.text || '').trim();
+  if (!raw || raw === '[no text]') throw new Error('No text came back for that image.');
 
-    const raw = (gen.text || '').trim();
-    if (!raw || raw === '[no text]') return empty(`[Image: ${filename} — no extractable content]`);
-
-    const type = classify(raw.toLowerCase(), [
-      ['chart', ['chart', 'graph']],
-      ['diagram', ['diagram', 'flow']],
-      ['table', ['table']],
-      ['equation', ['equation', 'formula']],
-      ['photo', ['photo']],
-    ], 'figure');
-    return { text: raw, visualElements: [{ label: filename, type, description: raw.slice(0, 500) }], filename, type: 'image' };
-  } catch (e: any) {
-    console.error(`[Vision] Image analysis failed for ${filename}:`, e.message);
-    return empty(`[Could not analyze image: ${filename}]`);
-  }
+  const type = classify(raw.toLowerCase(), [
+    ['chart', ['chart', 'graph']],
+    ['diagram', ['diagram', 'flow']],
+    ['table', ['table']],
+    ['equation', ['equation', 'formula']],
+    ['photo', ['photo']],
+  ], 'figure');
+  return { text: raw + cutMark(gen), visualElements: [{ label: filename, type, description: raw.slice(0, 500) }], filename, type: 'image' };
 }
 
 /** A VisionAnalysisResult as a markdown block for a Gemini system instruction. */
@@ -171,7 +159,7 @@ export function formatForContext(result: VisionAnalysisResult): string {
   if (result.text.trim()) parts.push('### Content\n' + result.text.trim());
   if (result.visualElements.length) {
     const lines = result.visualElements.map(v =>
-      `- **[${v.type.toUpperCase()}] ${v.label}${v.page ? ` (page ${v.page})` : ''}:** ${v.description}`);
+      `- **[${v.type.toUpperCase()}] ${v.label}:** ${v.description}`);
     parts.push('### Visual Elements\n' + lines.join('\n'));
   }
   return parts.join('\n\n');
@@ -189,16 +177,13 @@ export async function waitForFileActive(
   const start = Date.now();
   let lastReport = 0;
   while (Date.now() - start < FILE_TIMEOUT_MS) {
-    try {
-      const file = await ai.files.get({ name: fileName });
-      if (file.state === 'ACTIVE') return;
-      if (file.state === 'FAILED') throw new Error(`File processing failed: ${fileName}`);
-      if (onWaiting && Date.now() - lastReport > 10_000) {
-        onWaiting(Math.round((Date.now() - start) / 1000), file.state);
-        lastReport = Date.now();
-      }
-    } catch (e: any) {
-      if (e.message?.includes('failed')) throw e;
+    // Only the request is retried. Its errors can say "failed" too ("fetch failed"), so the file's own state decides.
+    const file = await ai.files.get({ name: fileName }).catch(() => null);
+    if (file?.state === 'ACTIVE') return;
+    if (file?.state === 'FAILED') throw new Error(`File processing failed: ${fileName}`);
+    if (file && onWaiting && Date.now() - lastReport > 10_000) {
+      onWaiting(Math.round((Date.now() - start) / 1000), file.state);
+      lastReport = Date.now();
     }
     await new Promise(r => setTimeout(r, FILE_POLL_INTERVAL_MS));
   }
@@ -207,32 +192,4 @@ export async function waitForFileActive(
 
 function classify(s: string, rules: [VisualType, string[]][], fallback: VisualType): VisualType {
   return rules.find(([, words]) => words.some(w => s.includes(w)))?.[0] ?? fallback;
-}
-
-function parseVisionResponse(raw: string): { text: string; visualElements: VisualElement[] } {
-  const textMatch = raw.match(/##\s*TEXT\s*CONTENT\s*\n([\s\S]*?)(?=##\s*VISUAL\s*ELEMENTS|$)/i);
-  const visualMatch = raw.match(/##\s*VISUAL\s*ELEMENTS\s*\n([\s\S]*?)$/i);
-  const visualElements: VisualElement[] = [];
-
-  if (visualMatch) {
-    // **[Type] Label (Page N):** Description
-    const elementRegex = /\*\*\[(\w+)\]\s*([^(]+?)(?:\(Page\s*(\d+)\))?\s*:\*\*\s*(.+)/gi;
-    for (const m of visualMatch[1].trim().matchAll(elementRegex)) {
-      visualElements.push({
-        page: m[3] ? parseInt(m[3], 10) : undefined,
-        label: m[2].trim(),
-        type: classify(m[1].toLowerCase(), [
-          ['figure', ['figure']],
-          ['chart', ['chart', 'graph']],
-          ['table', ['table']],
-          ['equation', ['equation', 'formula']],
-          ['diagram', ['diagram']],
-          ['photo', ['photo']],
-        ], 'other'),
-        description: m[4].trim(),
-      });
-    }
-  }
-
-  return { text: textMatch ? textMatch[1].trim() : raw, visualElements };
 }

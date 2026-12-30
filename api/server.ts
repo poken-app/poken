@@ -1,20 +1,26 @@
 import http from 'node:http';
 import type { IncomingMessage } from 'node:http';
+import { format } from 'node:util';
 import { getRequestListener } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
-import { cors } from 'hono/cors';
+import { bodyLimit } from 'hono/body-limit';
 import { compress } from 'hono/compress';
+import { secureHeaders } from 'hono/secure-headers';
 import { GoogleGenAI, Modality } from '@google/genai';
 import * as types from '@google/genai';
 import { WebSocketServer, WebSocket } from 'ws';
 import { Converter } from 'opencc-js';
+import { allow, clientIp, clip, fetchPublicText, linkNotice, linkText, originAllowed, sharedUrls, reserveUpload, takeTurn, cut } from '../server/guard.js';
 import { registerLearnRoutes } from '../server/learn.js';
 import { extractFromBuffer } from '../server/materials-extract.js';
 import {
   readPdf,
   analyzeImageWithVision,
   formatForContext,
+  cutMark,
+  CUT_MARK,
+  isBusy,
 } from '../server/materials-vision.js';
 import {
   processVideoMaterial,
@@ -35,7 +41,8 @@ process.on('unhandledRejection', (reason) => {
 const LOG_RING_MAX = 500;
 const logRing: { ts: number; level: string; msg: string }[] = [];
 function pushLog(level: string, ...args: any[]) {
-  const msg = args.map(a => typeof a === 'string' ? a : JSON.stringify(a)).join(' ');
+  // format, not JSON.stringify: that throws on circular values, and this runs inside the crash handlers.
+  const msg = format(...args);
   logRing.push({ ts: Date.now(), level, msg });
   if (logRing.length > LOG_RING_MAX) logRing.splice(0, logRing.length - LOG_RING_MAX);
 }
@@ -75,6 +82,45 @@ const HANDOVER_LEAD_MS             = 45_000; // hand the client over this long b
 // SESSION_TIMEOUT_S=120, to rehearse a client handover in two minutes.
 const SESSION_TIMEOUT_MS           = (Number(process.env.SESSION_TIMEOUT_S) || 3600) * 1000;
 const LOGS_KEY                     = process.env.LOGS_KEY || '';
+const LIVE_CONNECT_TIMEOUT_MS      = 15_000;
+
+// ── Abuse limits ─────────────────────────────────────────────────────────────
+const MB = 1024 * 1024;
+const MAX_SOCKETS          = 60;       // per instance; keep below Cloud Run's 80 requests per instance
+const MAX_SOCKETS_PER_IP   = 40;       // a classroom can share one address, and a reconnect briefly holds two
+const START_DEADLINE_MS    = 5 * 60_000; // connect → ready_to_start; and again after each full-sized file piece
+const START_LIMIT_MS       = 30 * 60_000; // however slowly the files arrive; 30 MB takes 14 minutes at 400 kbit/s
+// Bigger closes the connection (1009). ws holds an unfinished message in memory, and JSON.parse can need
+// 20x the size of hostile input, so this stays small and files arrive in pieces (public/app.js, sendFile).
+const MAX_FRAME_BYTES      = 1 * MB;
+const MAX_UNSENT_BYTES     = 4 * MB;   // a browser this far behind is not reading; ~60 s of student speech
+const MAX_AUDIO_BYTES      = 64 * 1024; // one mic chunk is 4 KB
+const MAX_HELD_AUDIO_CHARS = 2.5 * MB; // base64 kept while Gemini reconnects: about 60 s of speech
+const MAX_FILES = 5, MAX_FILE_BYTES = 12 * MB, MAX_FILES_BYTES = 30 * MB; // per connection; public/app.js mirrors these
+const MAX_TEXT_INPUT_CHARS = 8_000;    // chatInput has the same maxlength
+const MAX_CLEANUP_CHARS    = 8_000;
+const MAX_REFLECTION_CHARS = 200_000;  // about two hours of talk; also how much of a lesson is kept
+const MAX_HANDLE_CHARS     = 4_096;
+// The lesson a resume token carries: what the reflection still knows after a reconnect. Must fit MAX_FRAME_BYTES.
+const RESUME_TAIL_CHARS    = 60_000, RESUME_TAIL_ENTRIES = 600;
+const RESUME_HELD_CHARS    = 30_000; // one shared file and plenty of typing
+// Per connection and minute. The page sends 8 mic chunks a second and a picture every 2 s, and can
+// add 50 s of queued speech after a reconnect.
+const AUDIO_BYTES_PER_MIN = 4.5 * MB, PICTURES_PER_MIN = 45, TYPED_PER_MIN = 40, MESSAGES_PER_MIN = 300;
+const FILES_PER_MIN = 150; // per address: a class of 30, five files each
+// Requests per minute, per instance: one address, then everyone. One address can be a class of 30.
+const API_LIMITS: Record<string, { bytes: number; perIp: number; total: number }> = {
+  '/api/cleanup-transcript': { bytes: 64 * 1024, perIp: 3600, total: 7200 }, // about two a second for each person talking
+  '/api/learn/explain':      { bytes: 256 * 1024, perIp: 120, total: 400 },
+  '/api/learn/extras':       { bytes: 64 * 1024, perIp: 120, total: 400 },
+  '/api/learn/visual':       { bytes: 64 * 1024, perIp: 30, total: 60 },
+  '/api/learn/material':     { bytes: 8 * MB, perIp: 45, total: 90 },
+};
+// Most cleanups are a sentence or two, so the characters are what costs money. A class talking at
+// once sends about 1.3 million a minute.
+const CLEANUP_CHARS_PER_MIN = { perIp: 1_500_000, total: 3_000_000 };
+// Finished turns use the expensive model up to here, then the fast one.
+const CLEANUP_PRO_PER_MIN = { perIp: 400, total: 800 };
 
 const VISION_SCREENSHOT_NOTE = '[Fresh screenshot attached. Answer the teacher\'s question briefly — just confirm what you can see in 1-2 short sentences. Do NOT describe the whole image. Do NOT repeat yourself if you already answered a similar question.]';
 
@@ -83,6 +129,7 @@ type LiveSession = Awaited<ReturnType<GoogleGenAI['live']['connect']>>;
 /** Everything a fresh function invocation needs to pick a lesson back up. Held by the browser. */
 type ResumeToken = {
   v: 1;
+  key: string;                       // names this connection, so that its page can replace it
   topic: string; persona: string; language: string; video: boolean;
   handles: Record<string, string>;   // Gemini session-resumption handle, keyed 'solo'
   handleAt: number;                  // when that handle was issued …
@@ -90,6 +137,8 @@ type ResumeToken = {
   digest: string;                    // fallback memory when a handle is missing or rejected
   logTail: SessionEntry[];
   elapsedMs: number;
+  held?: string[];                   // typed or shared while no Gemini session could take it
+  links?: string[];                  // linked pages still being fetched: the next connection fetches them
   issuedAt: number;
 };
 
@@ -106,7 +155,6 @@ const TOPICS = [
 
 type SessionEntry = { role: 'teacher' | 'student'; name: string; text: string; time: number };
 type MediaFlags = { camera?: boolean; whiteboard?: boolean; screen?: boolean };
-const SHARED_URL_REGEX = /https?:\/\/[^\s<>"')\]]+/gi;
 
 // ── Prompt builders ──────────────────────────────────────────────────────────
 
@@ -133,8 +181,8 @@ const ALLOWED_SESSION_LANGUAGES = new Set([
   'Simplified Chinese',
 ]);
 
-function normalizeSessionLanguage(raw: string | null): string {
-  const value = (raw || '').trim();
+function normalizeSessionLanguage(raw: unknown): string {
+  const value = typeof raw === 'string' ? raw.trim() : '';
   return ALLOWED_SESSION_LANGUAGES.has(value) ? value : 'English';
 }
 
@@ -152,7 +200,9 @@ function isAllowedCharForLanguage(ch: string, language: string): boolean {
 }
 
 // Gemini's input transcription emits Traditional characters even in a Simplified session.
-const toSimplified = Converter({ from: 'tw', to: 'cn' });
+const convert = Converter({ from: 'tw', to: 'cn' });
+// 么 stays: a chunk that holds only this character came out as 幺 (什幺 for 什么).
+const toSimplified = (s: string) => s.split('么').map(convert).join('么');
 
 /**
  * Turns one raw ASR chunk into display text.
@@ -160,19 +210,35 @@ const toSimplified = Converter({ from: 'tw', to: 'cn' });
  *  - the word break arrives as a leading space on the chunk, which enforceTranscriptLanguage trims;
  *  - Chinese comes back spaced out ("光 合 作 用"), which is not how the script is written.
  */
+const CJK = String.raw`\p{Script=Han}\u3000-\u303f\uff00-\uff65`;
+// Chinese only: matched on any punctuation, these joined English words ("is-5", 'called"mitosis"').
+const CJK_GAP = new RegExp(String.raw`(?<=[${CJK}])\s+(?=[${CJK}\p{P}])|(?<=\p{P})\s+(?=[${CJK}])`, 'gu');
+const NO_SPACE_BEFORE = new RegExp(String.raw`^(?:[${CJK},.;:!?%)\]}،؟।]|['’](?=\p{L}))`, 'u');
+
 export function transcriptChunk(raw: string, language: string): string {
   const body = enforceTranscriptLanguage(raw, language)
-    .replace(/(?<=[\p{Script=Han}\p{P}])\s+(?=[\p{Script=Han}\p{P}])/gu, '');
+    .replace(CJK_GAP, '');
   if (!body) return '';
-  return /^\s/.test(raw) && !/^[\p{Script=Han}\p{P}]/u.test(body) ? ' ' + body : body;
+  // French puts a space before ? ! ; : %
+  return /^\s/.test(raw) && (!NO_SPACE_BEFORE.test(body) || (language === 'French' && /^[?!;:%]/.test(body))) ? ' ' + body : body;
+}
+
+// A guess by shape. It loses lower-case units and names of three letters or more (mol is listed)
+// and keeps a two-letter piece of a split foreign word.
+const SHORT_WORDS = /^(am|an|as|at|be|by|do|go|he|hi|if|in|is|it|me|my|no|of|oh|on|or|so|to|uh|um|up|us|we)$/i;
+/** DNA, pH, CO, x, ma, sin, Δθ. */
+function isSymbol(run: string): boolean {
+  if (/^\p{Script=Greek}/u.test(run)) return run.length <= 2;
+  if (!/^\p{Script=Latin}/u.test(run)) return false;
+  if (/.\p{Lu}/u.test(run)) return true;
+  return run.length <= 2 ? !SHORT_WORDS.test(run) : /^(sin|cos|tan|log|lim|max|min|exp|mol)$/.test(run);
 }
 
 export function enforceTranscriptLanguage(text: string, language: string): string {
   if (!text) return text;
-  let out = '';
-  for (const ch of text) {
-    if (isAllowedCharForLanguage(ch, language)) out += ch;
-  }
+  // Latin and Greek letters are judged as whole runs: a symbol stays in any lesson, a foreign word does not.
+  let out = text.replace(/\p{Script=Latin}+|\p{Script=Greek}+|[^]/gu, run =>
+    isAllowedCharForLanguage([...run][0], language) || isSymbol(run) ? run : '');
   // Punctuation is Script=Common, so it survives even when every letter around it was stripped
   // (a Chinese reply in an English session arrived as ", . ?"). Drop such residue whole; the
   // teacher path re-emits it from droppedRaw if autoDetectLanguage switches the language.
@@ -217,21 +283,37 @@ const LANGUAGE_ALIASES: [string, string][] = [
   ['hindi', 'Hindi'], ['हिंदी', 'Hindi'], ['हिन्दी', 'Hindi'], ['印地语', 'Hindi'],
   ['arabic', 'Arabic'], ['العربية', 'Arabic'], ['عربي', 'Arabic'], ['阿拉伯语', 'Arabic'],
 ];
-// "switch to", "can you speak in", "say that in", "let's continue in" … followed by a language name.
-const SWITCH_CUE = /\b(switch|change|speak|talk|say|continue|go on|carry on|respond|reply|answer|explain|teach|do (this|it)|let'?s (try|do|go|continue))\b[^.?!]{0,40}?\b(in|to|into|using)\b/i;
-const SWITCH_CUE_CJK = /(用|说|讲|换成|改用|切换到|改成|换到)/;
-const SWITCH_CUE_SPACELESS = /(switch|change|speak|talk|say|continue|explain|teach|doit|dothis|try)(the)?(language)?(to|in|into)?$/;
+// A request is a cue ("switch to", "can you speak", "explain that in", 用, 说) followed by a language that ends its
+// clause. Without that last part, "explain how the French Revolution started" and "let's switch to Chinese dynasties"
+// change the student's language in the middle of a lesson. When in doubt this says no: LANGUAGE_SWITCH_RULE already
+// tells the student to switch when asked, so a missed request costs little and a false one breaks the lesson.
+const FILLER = '(?:it|that|this|again|everything|something|me|us|to|back|over|now|please|language|the|just|only|all|slowly|with|you|our|your|lesson|conversation|speaking|talking|teaching|explaining|going|instead|from|'
+  + LANGUAGE_ALIASES.map(([alias]) => alias.replace(/\s/g, '')).filter(a => /^[a-z]+$/.test(a)).join('|') + ')';
+const VERB = "(?<!n['’]t ?|dont ?|do ?not ?|never ?|not ?to ?|no ?need ?to ?|n['’]t ?(?:ever|want ?you ?to|have ?to|need ?to) ?|stop ?)(?:switch|change|speak|talk|SAY|continue|go ?on|go ?back|carry ?on|respond|reply|repeat|(?<!the ?|an ?)answer|teach|do (?:this|it)|let['’]?s ?(?:try|do|go|continue))";
+const IN = '(?:in|to|into|using)';
+// These two read the text without spaces, because Gemini's speech recognition splits words ("swi tch to chi nese").
+const REQUEST = new RegExp(`${VERB.replace('SAY', '(?<!es|how(?:do|does|would|can|could|to)?(?:you|we|i|they)?(?:all)?)(?:say|explain)').replace(/ \??/g, '')}${FILLER}{0,6}${IN}(?:simple|plain|easy|basic|only|just)?$`);
+const SPEAK = /(?:(?:^|[^\p{L}\p{N}])(?:ok|okay|alright|now|please|so|just|then|everyone|everybody|class|guys|let['’]?s)*|(?:can|could|will|would)(?:you|we)(?:guys|all|both|please|just)*|(?<!n['’]t|dont|donot|never)(?:want|need|like)(?:you|us)(?:all)?to|i(?:want|need|['’]?dlike|wouldlike)to)(?:speak|talk|try|use|backto)$/u;
+const REQUEST_IN_CLAUSE = new RegExp(`\\b${VERB.replace('SAY', '(?<!\\bhow (?:\\w+ ){0,3})(?:say|explain)')}\\b[^.,?!;:]{0,60}\\s${IN}\\s+$`);
+const CLAUSE_ENDS = /^\s*(?:$|[^\p{L}\p{N}\s-]|(?:please|now|instead|again|today|then|too|only|mode|slowly|ok|okay|if|when|until|but|so|because|since|thanks?|from (?:now|here)|right now|one more time|(?:to|with) (?:me|us)|for (?:me|us|now|this|a (?:bit|while|moment|minute)|the rest)|and (?:speak|talk|say|then|keep|continue|explain)|i|i['’]m|we|you|can|could|let['’]?s)(?![\p{L}\p{N}]))/u;
+const REQUEST_CJK = /(?<!(?:(?:[他她它人民国]|(?<!大)家|学生)们?)(?:都|会|也|只|能|可以|经常|通常|常|大多|多|一般|主要)*)(?<!(?<!要)不要|别|不用|不想|不再)(?:用|说|讲|说回|换回|切回|换成|改用|切换到|切换成|改成|换到)$/;
+const CLAUSE_ENDS_CJK = /^(?:$|[^\p{L}\p{N}]|[吗吧呢啊呀哦啦嘛了]|好[吗吧不]|讲|说(?!的|明)|回答|继续|解释|聊|教我|来(?!自)|可以|行|就|[跟和给](?:我|大家)|对话|交流|告诉|提问|问我|再|谢|试)/u;
 
-/** The language the teacher asked to switch to, or null. Survives Gemini's fragmented ASR ("swi tch to chi nese"). */
+/** The language the teacher asked to switch to, or null. */
 export function detectLanguageSwitchRequest(text: string): string | null {
   const lower = text.toLowerCase();
-  const stripped = lower.replace(/\s+/g, '');
+  // `at[i]` is where character i of the text without spaces sits in the original.
+  const at: number[] = [];
+  for (let i = 0; i < lower.length; i++) if (!/\s/.test(lower[i])) at.push(i);
+  const stripped = at.map(i => lower[i]).join('');
   for (const [alias, lang] of LANGUAGE_ALIASES) {
-    const a = alias.replace(/\s+/g, '');
-    const idx = stripped.indexOf(a);
-    if (idx < 0) continue;
-    if (SWITCH_CUE.test(text) || SWITCH_CUE_CJK.test(text)) return lang;
-    if (SWITCH_CUE_SPACELESS.test(stripped.slice(Math.max(0, idx - 24), idx))) return lang;
+    const name = alias.replace(/\s+/g, '');
+    for (let i = stripped.indexOf(name); i >= 0; i = stripped.indexOf(name, i + 1)) {
+      const before = stripped.slice(Math.max(0, i - 70), i), end = at[i + name.length - 1] + 1;
+      if (REQUEST_CJK.test(before) && CLAUSE_ENDS_CJK.test(stripped.slice(i + name.length, i + name.length + 4))) return lang;
+      if (!CLAUSE_ENDS.test(lower.slice(end, end + 30))) continue;
+      if (REQUEST.test(before) || SPEAK.test(before) || REQUEST_IN_CLAUSE.test(lower.slice(Math.max(0, at[i] - 90), at[i]))) return lang;
+    }
   }
   return null;
 }
@@ -266,10 +348,34 @@ export function dominantScript(text: string): Script | null {
   return n / total >= 0.7 ? script : null;
 }
 
+/** The script being spoken. Ten letters since the last Latin one decide, or the English before them hides a sentence. */
+export function spokenScript(heard: string): Script | null {
+  const tail = heard.split(/\p{Script=Latin}/u).pop() ?? '';
+  return dominantScript((tail.match(/\p{L}/gu) || []).length >= 10 ? tail : heard);
+}
+
+/** A term or two inside a CJK, Arabic or Hindi lesson is not a switch to English, however long ("photosynthesis"),
+ * nor is a phrase inside such a sentence. A sentence with four Latin words in a row and no other script is. */
+export function speaksLatin(heard: string): boolean {
+  // The run of sentences at the end with no other script: "That is right. Plants need light." counts as one.
+  const parts = heard.split(/[.!?。！？؟।\n]/).filter(s => /\p{L}/u.test(s));
+  let from = parts.length;
+  while (from && !/[^\P{L}\p{Script=Latin}\p{Script=Greek}]/u.test(parts[from - 1])) from--;
+  const text = parts.slice(from).join(' ');
+  return (text.match(/\p{Script=Latin}/gu) || []).length >= 12
+    && /(?:\p{Script=Latin}[\p{Script=Latin}'’]*(?:[^\p{L}'’]+|$)){4}/u.test(text);
+}
+
 /** A "cleaned" transcript that is a prompt echo or a runaway expansion. */
 export function cleanupLooksBroken(input: string, output: string): boolean {
   if (!output) return true;
-  if (/raw speech-to-text|prior conversation|transcription to correct|<<<|>>>|do not output/i.test(output)) return true;
+  // The prompt's own words, unless the teacher said them: "this loop does not output, or do not output, anything".
+  const echoed = output.match(/raw speech-to-text|prior conversation|transcription to correct|<<<|>>>|do not output/gi);
+  if (echoed?.some(m => !input.toLowerCase().includes(m.toLowerCase()))) return true;
+  // Opens with a refusal, a preamble, a code fence or quotes that the teacher never said ("um i cant" → "I can't" is a good tidy-up).
+  const plain = (s: string) => s.toLowerCase().replace(/['’]/g, '');
+  const opening = plain(output).match(/^(```|["“]|heres |here is |im sorry|i am sorry|i cannot |i cant )/)?.[0];
+  if (opening && !plain(input).includes(opening)) return true;
   return output.length > Math.max(input.length * 3, input.length + 80);
 }
 
@@ -300,7 +406,7 @@ const PERSONA_TRAITS: Record<string, string> = {
 function getStudentInstruction(topic: string, persona: string, materials: string, video: boolean, language: string): string {
   const personaTrait = PERSONA_TRAITS[persona] || PERSONA_TRAITS.eager;
 
-  const hasVisualElements = materials.includes('### Visual Elements') || materials.includes('### Visual Summary');
+  const hasVisualElements = /^#{2,3} visual (elements|summary)/im.test(materials);
   const materialsSection = materials.trim()
     ? `You have the teacher's notes and documents below (PDFs, slides, videos, etc. — kept as reference). You've gone through them but didn't fully understand everything — some parts confused you or didn't stick:\n\n---\n${materials.trim()}\n---\n\nRefer to these naturally as **your notes**: "In the handout it said… but I didn't get…" or "The slide about X — is that the same as what you're saying?" Do not recite long passages; treat them as something you half-understood and want the teacher to clarify.${hasVisualElements ? '\nWhen referencing visual elements from the materials, use the exact labels (e.g., "Figure 3 on page 5", "the chart showing...") so the teacher knows what you\'re referring to.' : ''}`
     : `You have general background knowledge from school and everyday life, but you haven't formally studied this topic. You may have vague familiarity with some terms or ideas, but your understanding is patchy and you have real gaps.`;
@@ -392,7 +498,7 @@ async function classifyEmotion(ai: GoogleGenAI, transcript: string): Promise<str
         }]
       }],
     });
-    const emotion = result.text?.trim().toLowerCase() ?? '';
+    const emotion = result.text?.toLowerCase().replace(/[^a-z]/g, '') ?? ''; // "Curious." is curious
     return VALID_EMOTIONS.has(emotion) ? emotion : null;
   } catch {
     return null;
@@ -432,7 +538,10 @@ async function generateCoachingTip(
         }]
       }],
     });
-    return result.text?.trim() ?? null;
+    // One that stopped part-way says half a thing; one in quotes is the sentence inside them.
+    const stopped = result.candidates?.[0]?.finishReason;
+    if (stopped && stopped !== 'STOP') return null;
+    return result.text?.trim().replace(/^["“]([^"“”]*)["”]$/, '$1') ?? null;
   } catch {
     return null;
   }
@@ -455,8 +564,8 @@ export function parseLearnIndex(nodes: unknown): LearnIndexEntry[] {
     if (!n || typeof n !== 'object') continue;
     const { id, label } = n as { id?: unknown; label?: unknown };
     if (typeof id !== 'string' || typeof label !== 'string') continue;
-    const cleanId = id.trim();
-    const cleanLabel = label.trim();
+    const cleanId = clip(id.trim(), LEARN_INDEX_MAX_ID_CHARS + 1); // +1: too long is still seen as too long
+    const cleanLabel = clip(label.trim(), LEARN_INDEX_MAX_LABEL_CHARS + 1);
     if (!cleanId || cleanId.length > LEARN_INDEX_MAX_ID_CHARS) continue;
     if (!cleanLabel || cleanLabel.length > LEARN_INDEX_MAX_LABEL_CHARS) continue;
     if (seen.has(cleanId)) continue;
@@ -488,6 +597,8 @@ export interface Reflection {
   // Only meaningful when the session was started to answer one specific open question.
   seededAnswered?: boolean;
   uiLabels?: Record<string, string>;
+  // Nothing was assessed, so an empty `gaps` must not read as a perfect lesson.
+  failed?: boolean;
 }
 
 const REFLECTION_UI_LABEL_KEYS = ['title', 'topics', 'vocabulary', 'gaps', 'gapsEmpty', 'revisitCta', 'topicLabel', 'sessionLabel', 'teachAgain', 'backToLearning', 'changeTopic', 'pokeyNoGaps', 'pokeyFewGaps', 'pokeyManyGaps'];
@@ -534,7 +645,7 @@ export function buildReflectionSchema(hasIndex: boolean, hasSeed: boolean = fals
 }
 
 function fallbackReflection(summary: string): Reflection {
-  return { summary, topicsCovered: [], gaps: [], gapNodes: [], keyVocabulary: [], openQuestions: [] };
+  return { summary, topicsCovered: [], gaps: [], gapNodes: [], keyVocabulary: [], openQuestions: [], failed: true };
 }
 
 const reflectionFailed = (topic: string) =>
@@ -543,29 +654,30 @@ const reflectionFailed = (topic: string) =>
 /** Strips transcript artefacts from a question: emphasis asterisks ("actually*cells*") and doubled
  *  spaces. A missing space before a quote ("the whole'getting sick' part") is deliberately left:
  *  telling it from a contraction needs a word list, and guessing wrong turns "don't" into "don t". */
-function cleanQuestionText(raw: string): string {
-  return raw
+function cleanQuestionText(raw: string, language: string): string {
+  const text = raw
     // A space, not nothing: the asterisks are often the only word boundary ("actually*cells*").
-    .replace(/\*+/g, ' ')
+    .replace(/(?<!(?<!\p{L})[A-Za-z])\*{1,3}(?=\p{L})([^*]*(?!\*)[\p{L}\p{P}])\*{1,3}(?![A-Za-z0-9*])/gu, ' $1 ') // only around words: 3*4, f*g and x**2 stay
+    .replace(/(?<![\p{L}\p{N}*])\*\*(?=[^\s*])([^*]*[^\s*])\*\*(?![\p{L}\p{N}*])/gu, '$1') // **pH 7**
+    .replace(/(?<=\p{L}{2})\*+(?=[?.!,;:]|$)|^\s*\*+(?:\s+|$)/gu, '') // a stray one, or nothing but asterisks
     .replace(/\s+/g, ' ')
-    .replace(/\s+([,.;:!?])/g, '$1')
-    .trim()
-    .slice(0, 1000)
+    .replace(language === 'French' ? /\s+([,.])(?![\p{L}\p{N}])/gu : /\s+([,.;:!?])(?![\p{L}\p{N}])/gu, '$1') // ".NET" keeps its space
     .trim();
+  return cut(text, 1000).trim();
 }
 
 const OPEN_QUESTION_REASON_SET = new Set<string>(OPEN_QUESTION_REASONS);
 
 /** Keeps well-formed, de-duplicated open questions. A model-invented reason drops the entry
  *  rather than being coerced, so the database check constraint never rejects one. */
-function openQuestionList(v: unknown): OpenQuestion[] {
+function openQuestionList(v: unknown, language: string): OpenQuestion[] {
   if (!Array.isArray(v)) return [];
   const out: OpenQuestion[] = [];
   const seen = new Set<string>();
   for (const item of v) {
     if (!item || typeof item !== 'object') continue;
     const o = item as Record<string, unknown>;
-    const question = typeof o.question === 'string' ? cleanQuestionText(o.question) : '';
+    const question = typeof o.question === 'string' ? cleanQuestionText(o.question, language) : '';
     const reason = typeof o.reason === 'string' ? o.reason.trim().toLowerCase() : '';
     if (!question || !OPEN_QUESTION_REASON_SET.has(reason)) continue;
     const key = question.toLowerCase();
@@ -577,19 +689,19 @@ function openQuestionList(v: unknown): OpenQuestion[] {
 }
 
 function stringList(v: unknown): string[] {
-  return Array.isArray(v) ? v.filter((s): s is string => typeof s === 'string') : [];
+  return Array.isArray(v) ? [...new Set(v.filter((s): s is string => typeof s === 'string' && !!s.trim()))] : [];
 }
 
 /** Shortens a gap sentence into something usable as a learning topic when the model's label is missing. */
 function gapLabelFrom(text: string): string {
   const bold = text.match(/\*\*(.+?)\*\*/);
-  const plain = (bold ? bold[1] : text).replace(/\*\*/g, '').replace(/[.!?]+\s*$/, '').trim();
+  const plain = (bold ? bold[1] : text).replace(/\*\*/g, '').replace(/(?<![.!?])[.!?]+\s*$/, '').trim();
   return plain.split(/\s+/).slice(0, 6).join(' ');
 }
 
 // Fills defaults, keeps `gaps` a string[] for the UI, and aligns `gapNodes` with it:
 // gapNodes[i].text === gaps[i]; nodeId is one of validIds or null (never a model-invented id).
-export function coerceReflection(parsed: unknown, validIds: string[], topic: string): Reflection {
+export function coerceReflection(parsed: unknown, validIds: string[], topic: string, language = 'English'): Reflection {
   const fb = reflectionFailed(topic);
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return fb;
   const p = parsed as Record<string, unknown>;
@@ -618,7 +730,7 @@ export function coerceReflection(parsed: unknown, validIds: string[], topic: str
     gaps,
     gapNodes,
     keyVocabulary: stringList(p.keyVocabulary),
-    openQuestions: openQuestionList(p.openQuestions),
+    openQuestions: openQuestionList(p.openQuestions, language),
   };
   if (typeof p.seededAnswered === 'boolean') out.seededAnswered = p.seededAnswered;
   const ul = p.uiLabels;
@@ -630,7 +742,7 @@ export function coerceReflection(parsed: unknown, validIds: string[], topic: str
   return out;
 }
 
-async function generateReflection(
+export async function generateReflection(
   ai: GoogleGenAI,
   topic: string,
   sessionLog: SessionEntry[],
@@ -644,11 +756,12 @@ async function generateReflection(
 
   const transcript = sessionLog
     .map(e => `${e.role === 'teacher' ? 'Teacher' : e.name}: ${e.text}`)
-    .join('\n');
+    .join('\n')
+    .slice(-MAX_REFLECTION_CHARS);
   const hasIndex = learnIndex.length > 0;
 
   try {
-    const result = await ai.models.generateContent({
+    const ask = () => ai.models.generateContent({
       model: FAST_MODEL,
       config: {
         responseMimeType: 'application/json',
@@ -689,8 +802,16 @@ async function generateReflection(
         }]
       }],
     });
-
-    return coerceReflection(JSON.parse(result.text?.trim() || '{}'), learnIndex.map(n => n.id), topic);
+    // One more try for a quick refusal (busy or over quota): there is no other way to get this lesson's reflection.
+    // A timeout is not tried again, the teacher has already waited two minutes.
+    const result = await ask().catch(async (e) => {
+      if (![429, 500, 503].includes(e?.status)) throw e;
+      await new Promise(r => setTimeout(r, 2000));
+      return ask();
+    });
+    // A blocked or empty reply must count as failed: without that flag it reads as a perfect lesson.
+    const parsed = JSON.parse(result.text?.trim() || 'null');
+    return parsed?.summary ? coerceReflection(parsed, learnIndex.map(n => n.id), topic, language) : reflectionFailed(topic);
   } catch {
     return reflectionFailed(topic);
   }
@@ -710,7 +831,8 @@ function isVisionRefreshRequest(text: string): boolean {
 // ── Main ─────────────────────────────────────────────────────────────────────
 
 function buildServer(): http.Server {
-  const ai = new GoogleGenAI({ vertexai: false, apiKey: GOOGLE_API_KEY });
+  // The timeout is for the plain requests: one that hangs would hold a file's turn, or a reflection, for 5 minutes.
+  const ai = new GoogleGenAI({ vertexai: false, apiKey: GOOGLE_API_KEY, httpOptions: { timeout: 120_000 } });
 
   function isImageLikeFile(mimeType: string, filename: string): boolean {
     return mimeType.startsWith('image/') || /\.(jpe?g|png|gif|webp)$/i.test(filename);
@@ -734,31 +856,37 @@ function buildServer(): http.Server {
         }],
       });
       const text = (gen.text || '').trim();
-      return text === '[no text]' ? '' : text;
+      return text === '[no text]' ? '' : text + cutMark(gen);
     } catch {
       return '';
     }
   }
 
+  const couldNotRead = (name: string, busy?: boolean) => busy
+    ? `Couldn't read "${name}" just now. Your student hasn't seen it. Share it again in a minute.`
+    : `Couldn't read "${name}". Your student hasn't seen it.`;
+
   /** Vision analysis for PDFs, images and videos; plain text extraction (plus OCR for images) otherwise or on failure. */
-  async function extractMaterialTextWithFallback(name: string, base64: string, mimeType: string, maxChars: number): Promise<{ content: string; error?: string }> {
-    const buf = Buffer.from(base64, 'base64');
+  async function extractMaterialTextWithFallback(name: string, buf: Buffer, mimeType: string, alive: () => boolean): Promise<{ content: string; error?: string; busy?: boolean }> {
     const isPdf = mimeType === 'application/pdf' || name.toLowerCase().endsWith('.pdf');
     const isImage = isImageLikeFile(mimeType, name);
     const isVideo = isVideoMime(mimeType);
 
+    let busy = false;
     if (isPdf || isImage || isVideo) {
       try {
         const formatted = isVideo
           ? formatVideoForContext(await processVideoMaterial(ai, buf, name, mimeType))
-          : formatForContext(isPdf ? await readPdf(ai, buf, name) : await analyzeImageWithVision(ai, buf, mimeType, name));
-        return { content: formatted.slice(0, maxChars) };
+          : formatForContext(isPdf ? await readPdf(ai, buf, name, alive) : await analyzeImageWithVision(ai, buf, mimeType, name));
+        return { content: formatted };
       } catch (e: any) {
-        console.error(`[Poken] Vision analysis failed for ${name}, falling back to text:`, e.message);
+        if (!alive()) throw e;
+        busy = isBusy(e);
+        console.error('[Poken] Vision analysis failed, falling back to text:', e.message);
       }
     }
 
-    let { text, error } = await extractFromBuffer(buf, mimeType, name);
+    let { text, error } = await extractFromBuffer(buf, mimeType, name, alive);
     if (!text.trim() && isImage) {
       const ocrText = await extractImageTextWithAi(buf, mimeType || 'image/jpeg');
       if (ocrText.trim()) {
@@ -767,57 +895,65 @@ function buildServer(): http.Server {
       }
     }
     const trimmed = text.trim();
-    if (!trimmed) return { content: '', error };
-    const content = trimmed.slice(0, maxChars) + (trimmed.length > maxChars ? '\n\n[… truncated …]' : '');
-    return { content };
+    if (!trimmed) return { content: '', busy, error: isImage || isVideo ? 'Could not analyze it. Try again.' : error };
+    return { content: trimmed };
   }
 
-  function extractSharedUrls(text: string): string[] {
-    return [...new Set(text.match(SHARED_URL_REGEX) || [])].slice(0, 2);
-  }
+  const shorten = (text: string, max: number) => text.length > max ? text.slice(0, max) + '\n\n[… truncated …]' : text;
 
-  function htmlToReadableText(html: string): string {
-    return html
-      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-      .replace(/<[^>]+>/g, ' ')
-      .replace(/&nbsp;/gi, ' ')
-      .replace(/&amp;/gi, '&')
-      .replace(/&lt;/gi, '<')
-      .replace(/&gt;/gi, '>')
-      .replace(/&#39;/gi, "'")
-      .replace(/&quot;/gi, '"')
-      .replace(/\s+/g, ' ')
-      .trim();
-  }
-
-  async function fetchUrlContextNote(url: string): Promise<string | null> {
+  async function fetchUrlContextNote(url: string): Promise<{ note: string; cut: boolean } | null> {
     try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 8000);
-      const res = await fetch(url, {
-        signal: controller.signal,
-        headers: { 'User-Agent': 'Poken/1.0 (session-link-reader)' },
-      });
-      clearTimeout(timeout);
-      if (!res.ok) return null;
-      const contentType = (res.headers.get('content-type') || '').toLowerCase();
-      if (!contentType.includes('text/html') && !contentType.includes('text/plain')) return null;
-      const plain = htmlToReadableText(await res.text()).slice(0, 6000);
-      if (!plain) return null;
-      return `[The teacher shared a link: ${url}]\nPage context:\n${plain}`;
+      const { text, cut } = linkText(await fetchPublicText(url));
+      return text ? { note: `[The teacher shared a link: ${url}]\nPage context:\n${text}`, cut } : null;
     } catch {
       return null;
     }
   }
 
   const app = new Hono();
-  app.use('/*', cors());
+  app.use('/*', secureHeaders({
+    strictTransportSecurity: 'max-age=15552000',
+    xFrameOptions: 'DENY',
+    referrerPolicy: 'strict-origin-when-cross-origin',
+    permissionsPolicy: { camera: ['self'], microphone: ['self'], displayCapture: ['self'], geolocation: [] },
+    // Report-only: the browser lists violations in its console and blocks nothing.
+    contentSecurityPolicyReportOnly: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'", 'https://cdn.jsdelivr.net', "'wasm-unsafe-eval'"],
+      styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com', 'https://cdn.jsdelivr.net'],
+      fontSrc: ["'self'", 'https://fonts.gstatic.com', 'https://cdn.jsdelivr.net'],
+      imgSrc: ["'self'", 'data:', 'blob:', 'https://*.googleusercontent.com'],
+      connectSrc: ["'self'", 'https://poken.supabase.co'],
+      workerSrc: ["'self'", 'blob:'], mediaSrc: ["'self'", 'blob:'], frameSrc: ["'self'", 'blob:'],
+      objectSrc: ["'none'"], baseUri: ["'self'"], frameAncestors: ["'none'"],
+    },
+  }));
+
+  // The routes that spend Gemini money. Dropping CORS headers alone would not protect them: another
+  // site can still trigger a request whose answer it cannot read.
+  for (const [path, lim] of Object.entries(API_LIMITS)) {
+    app.use(path, async (c, next) => {
+      if (!originAllowed(c.req.header('origin'))) return c.json({ error: 'Forbidden' }, 403);
+      const ip = clientIp((c.env as { incoming: IncomingMessage }).incoming);
+      if (!allow(`${path}:${ip}`, lim.perIp) || !allow(path, lim.total)) {
+        return c.json({ error: 'Too many requests. Try again in a minute.' }, 429);
+      }
+      await next();
+    });
+    // Before bodyLimit, which reads a body of unknown length into memory to measure it.
+    if (path === '/api/learn/material') app.use(path, async (c, next) => {
+      const release = reserveUpload(Math.min(Number(c.req.header('content-length')) || lim.bytes, lim.bytes));
+      if (!release) return c.json({ error: 'Busy. Try again in a minute.' }, 503);
+      try { await next(); } finally { release(); }
+    });
+    app.use(path, bodyLimit({ maxSize: lim.bytes, onError: (c) => c.json({ error: `Too big. The limit is ${lim.bytes >= MB ? lim.bytes / MB + ' MB' : lim.bytes / 1024 + ' KB'}.` }, 413) }));
+  }
 
   app.get('/api/topics', (c) => c.json({ topics: TOPICS }));
 
   app.get('/api/logs', (c) => {
-    if (LOGS_KEY && c.req.query('key') !== LOGS_KEY) return c.json({ error: 'unauthorized' }, 401);
+    // Closed when the key is missing, and only ever read from a header: URLs end up in request logs.
+    if (!LOGS_KEY || c.req.header('x-poken-logs-key') !== LOGS_KEY) return c.json({ error: 'unauthorized' }, 401);
     const since = Number(c.req.query('since')) || 0;
     return c.json({ logs: since ? logRing.filter(l => l.ts > since) : logRing });
   });
@@ -830,14 +966,21 @@ function buildServer(): http.Server {
     let language = 'English';
     try {
       const body = await c.req.json<{ text: string; topic: string; language?: string; mode?: 'live' | 'final'; speaker?: string; context?: string }>();
-      fallback = body?.text || '';
-      text = (body?.text || '').trim();
-      const topic = body?.topic || '';
+      if (typeof body?.text !== 'string') return c.json({ error: 'text required' }, 400);
+      // Refused, not cut: the page would replace the whole transcript with the shortened one.
+      if (body.text.length > MAX_CLEANUP_CHARS) return c.json({ error: 'That text is too long.' }, 413);
+      fallback = body.text;
+      text = body.text.trim();
+      const topic = clip(body.topic, 200);
       language = normalizeSessionLanguage(body?.language || null);
       const mode = body?.mode === 'live' ? 'live' : 'final';
-      const speaker = (body?.speaker || 'Speaker').trim() || 'Speaker';
-      const context = (body?.context || '').trim().slice(0, 2000);
+      const speaker = clip(body.speaker, 100).trim() || 'Speaker';
+      const context = clip(body.context, 2000).trim();
       if (!text) return c.json({ cleaned: fallback });
+      const ip = clientIp((c.env as { incoming: IncomingMessage }).incoming);
+      if (!allow(`cleanup-chars:${ip}`, CLEANUP_CHARS_PER_MIN.perIp, 60_000, text.length) || !allow('cleanup-chars', CLEANUP_CHARS_PER_MIN.total, 60_000, text.length)) {
+        return c.json({ error: 'Too many requests. Try again in a minute.' }, 429);
+      }
       const simplifiedChinese = language === 'Simplified Chinese'
         ? `- You MUST output simplified Chinese characters (简体字) exclusively. Convert any traditional Chinese characters (繁體字) to their simplified equivalents.\n`
         : '';
@@ -855,7 +998,8 @@ function buildServer(): http.Server {
         `- Output ONLY the corrected transcription — never the instructions, the prior conversation, or any commentary. If nothing needs fixing, output the transcription unchanged.\n\n` +
         (context ? `Prior conversation (for context only, do not output):\n${context}\n\n` : '') +
         `Transcription to correct (between the markers):\n<<<\n${text}\n>>>`;
-      const chosenModel = mode === 'live' ? FAST_MODEL : CLEANUP_MODEL;
+      const pro = mode === 'final' && allow(`cleanup-pro:${ip}`, CLEANUP_PRO_PER_MIN.perIp) && allow('cleanup-pro', CLEANUP_PRO_PER_MIN.total);
+      const chosenModel = pro ? CLEANUP_MODEL : FAST_MODEL;
       const generate = (model: string) => ai.models.generateContent({
         model,
         contents: [{ role: 'user', parts: [{ text: cleanupPrompt }] }],
@@ -867,10 +1011,13 @@ function buildServer(): http.Server {
         if (chosenModel === FAST_MODEL) throw e;
         result = await generate(FAST_MODEL);
       }
+      // A reply that stopped part-way would replace the teacher's words with the first of them.
+      const stopped = result.candidates?.[0]?.finishReason;
+      if (stopped && stopped !== 'STOP') return c.json({ cleaned: text });
       const cleanedRaw = (result.text?.trim() || text).replace(/^<<<\s*|\s*>>>$/g, '').replace(/\s+/g, ' ').trim();
       // Flash occasionally echoes the whole prompt back for very short inputs; never let that reach a bubble.
       if (cleanupLooksBroken(text, cleanedRaw)) {
-        console.warn(`[Poken] cleanup rejected (${cleanedRaw.length} chars for ${text.length} in): "${cleanedRaw.slice(0, 80)}"`);
+        console.warn(`[Poken] cleanup rejected (${cleanedRaw.length} chars for ${text.length} in)`);
         return c.json({ cleaned: text });
       }
       const cleaned = enforceTranscriptLanguage(cleanedRaw, language);
@@ -886,8 +1033,10 @@ function buildServer(): http.Server {
   // ONNX Runtime Web for the browser's Silero VAD (public/speech-gate.js), served from the
   // installed package so the 15 MB runtime is neither committed nor fetched from a CDN.
   const ORT_FILES = new Set(['ort.wasm.min.js', 'ort-wasm-simd-threaded.mjs', 'ort-wasm-simd-threaded.wasm']);
-  app.use('/vendor/ort/:file', async (c, next) => (ORT_FILES.has(c.req.param('file')) ? next() : c.notFound()));
-  app.use('/vendor/ort/*', compress()); // the 15 MB .wasm gzips to under 4 MB
+  // The voice detector is 6 MB and changes rarely. app.js and the rest stay uncached, so a deploy shows at once.
+  app.use('/vendor/*', async (c, next) => { await next(); if (c.res.ok) c.header('Cache-Control', 'public, max-age=86400'); });
+  app.use('/vendor/ort/*', async (c, next) => (ORT_FILES.has(c.req.path.slice('/vendor/ort/'.length)) ? next() : c.notFound()));
+  app.use('/*', compress()); // the page's scripts shrink to a quarter, the 15 MB .wasm to under 4 MB
   app.use('/vendor/ort/*', serveStatic({
     root: './node_modules/onnxruntime-web/dist',
     rewriteRequestPath: (p) => p.replace(/^\/vendor\/ort/, ''),
@@ -895,37 +1044,77 @@ function buildServer(): http.Server {
   app.use('/*', serveStatic({ root: './public' }));
 
   const server = http.createServer(getRequestListener(app.fetch));
-  const wss = new WebSocketServer({ noServer: true });
+  server.requestTimeout = 120_000; // a stalled upload holds its share of the upload budget until this fires
+  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES }); // over it: close code 1009
+  let openSockets = 0;
+  let connectionCount = 0;
+  const socketsByIp = new Map<string, number>();
+  const lessons = new Map<string, () => void>(); // by the key in the resume token: ends that connection and frees its place
 
   server.on('upgrade', (request, socket, head) => {
-    const pathname = new URL(request.url || '/', 'http://localhost').pathname;
-    if (pathname !== '/ws/live') {
-      socket.destroy();
-      return;
+    socket.on('error', () => {});
+    const refuse = (status: string) => { socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`, () => socket.destroy()); };
+    let url: URL;
+    try { url = new URL(request.url || '/', 'http://localhost'); } catch { return refuse('400 Bad Request'); }
+    if (url.pathname !== '/ws/live') return refuse('404 Not Found');
+    if (!originAllowed(request.headers.origin)) return refuse('403 Forbidden');
+    const ip = clientIp(request);
+    // A page that lost its connection gets its own place back. The ping takes up to a minute to notice, and a class
+    // that loses its Wi-Fi together would fill the address with dead connections.
+    lessons.get(url.searchParams.get('resume') || '')?.();
+    if (openSockets >= MAX_SOCKETS || (socketsByIp.get(ip) || 0) >= MAX_SOCKETS_PER_IP || !allow(`ws:${ip}`, 3 * MAX_SOCKETS_PER_IP)) {
+      return refuse('429 Too Many Requests');
     }
-    wss.handleUpgrade(request, socket, head, (ws) => wss.emit('connection', ws, request));
+    wss.handleUpgrade(request, socket, head, (ws) => {
+      openSockets++;
+      socketsByIp.set(ip, (socketsByIp.get(ip) || 0) + 1);
+      const key = crypto.randomUUID();
+      const leave = () => {
+        if (!lessons.delete(key)) return;
+        openSockets--;
+        const left = (socketsByIp.get(ip) || 1) - 1;
+        if (left) socketsByIp.set(ip, left); else socketsByIp.delete(ip);
+        ws.terminate();
+      };
+      lessons.set(key, leave);
+      ws.once('close', leave);
+      wss.emit('connection', ws, request, key);
+    });
   });
 
-  wss.on('connection', (socket: WebSocket, request: IncomingMessage) => {
+  wss.on('connection', (socket: WebSocket, request: IncomingMessage, key: string) => {
     const url = new URL(request.url || '/', 'http://localhost');
+    const ip = clientIp(request);
+    const id = ++connectionCount; // for this connection's own rate counters
+    const alive = () => socket.readyState === WebSocket.OPEN;
 
-    const topic      = url.searchParams.get('topic')     || 'the topic the teacher will explain';
-    let persona      = url.searchParams.get('persona')   || 'eager';  // live: set_persona switches it mid-lesson
+    const topic      = (url.searchParams.get('topic') || '').slice(0, 200) || 'the topic the teacher will explain';
+    let persona      = url.searchParams.get('persona')   || '';  // live: set_persona switches it mid-lesson
+    if (!Object.hasOwn(PERSONA_TRAITS, persona)) persona = 'eager';
     let language     = normalizeSessionLanguage(url.searchParams.get('language'));
+    const spokenBefore = new Set<Script>(); // scripts of the languages this lesson has switched away from
     let rawTeacherWindow = '';   // last ~80 raw transcript chars: script detection across Gemini's one-character chunks
+    let foreignRun = false;      // the teacher's last chunk was held back as another language
     let droppedRaw = '';         // raw text the language filter stripped this utterance; recovered if the language switches
     const video      = url.searchParams.get('video')     === '1';
     const model      = video ? VIDEO_MODEL : AUDIO_MODEL;
     const connectedAt = Date.now();
 
-    console.log('[Poken] New connection | topic:', topic, '| persona:', persona, '| language:', language, '| video:', video);
+    console.log('[Poken] New connection | persona:', persona, '| language:', language, '| video:', video);
 
     // ── Per-connection state ───────────────────────────────────────────────
     const sessionLog: SessionEntry[] = [];
+    let sessionLogChars = 0;
+    function logTurn(role: SessionEntry['role'], name: string, text: string, time = Date.now()) {
+      sessionLog.push({ role, name, text, time });
+      sessionLogChars += text.length;
+      while (sessionLogChars > MAX_REFLECTION_CHARS) sessionLogChars -= sessionLog.shift()!.text.length;
+    }
     let teacherTranscriptBuf = '';
     let coachingCooldown     = 0;
     let reflectionRequested  = false;
     let teacherHasSpoken     = false;
+    let teacherSpeaking      = false;       // between the page's speech_start and speech_end
     let sessionStartedAt     = Date.now();  // reset in onopen so the blackout starts when Live is actually ready
     let sessionReady         = false;
     let tearingDown          = false;
@@ -934,7 +1123,49 @@ function buildServer(): http.Server {
     // Latest media toggles: the default context for coaching tips on typed turns.
     const mediaState = { camera: false, whiteboard: false, screen: false };
 
-    const pendingMaterialFiles: { name: string; base64: string; mimeType: string }[] = [];
+    type SharedFile = { name: string; mimeType: string; buf: Buffer; release: () => void };
+    const pendingMaterialFiles: SharedFile[] = [];
+    let filesTaken = 0;
+    let fileBytesTaken = 0;
+    const notices: string[] = []; // for the teacher once the lesson screen is up
+    /** The file whose pieces are arriving. `refused` holds the sentence for the teacher once a limit is hit. */
+    let arriving: { name: string; mimeType: string; parts: Buffer[]; bytes: number; releases: (() => void)[]; refused: string } | null = null;
+    /** Takes one material_file message: a piece of a file, in order, with `last: false` on all but the last.
+     *  Returns null while more is coming, then the file or a sentence for the teacher.
+     *  Whoever gets the file must call release() once its bytes are no longer needed. */
+    function takeFilePiece(msg: any, refusal = ''): SharedFile | { name: string; refused: string } | null {
+      if (!arriving) {
+        const name = clip(msg.name, 200) || 'file';
+        arriving = { name, mimeType: clip(msg.mimeType, 100) || 'application/octet-stream', parts: [], bytes: 0, releases: [], refused: refusal };
+        if (!refusal && filesTaken >= MAX_FILES) arriving.refused = `"${name}" was not shared. A lesson can take ${MAX_FILES} files.`;
+        else if (!refusal && !allow(`file:${ip}`, FILES_PER_MIN)) arriving.refused = `"${name}" was not shared. Poken is busy, so try again in a minute.`;
+      }
+      const f = arriving;
+      if (!f.refused) {
+        const part = Buffer.from(typeof msg.base64 === 'string' ? msg.base64 : '', 'base64');
+        const cost = part.length + 1024; // tiny pieces cost memory too
+        const release = reserveUpload(cost);
+        if (release) f.releases.push(release);
+        f.parts.push(part);
+        f.bytes += part.length;
+        if (f.bytes > MAX_FILE_BYTES) f.refused = `"${f.name}" is too big. The limit is ${MAX_FILE_BYTES / MB} MB.`;
+        else if (fileBytesTaken + f.bytes > MAX_FILES_BYTES) f.refused = `"${f.name}" was not shared. Files can add up to ${MAX_FILES_BYTES / MB} MB.`;
+        else if (!release) f.refused = `"${f.name}" was not shared. Poken is busy, so try again in a minute.`;
+        else if (msg.last !== false && !f.bytes) f.refused = `"${f.name}" is empty.`;
+        if (f.refused) dropArriving();
+      }
+      if (msg.last === false) return null;
+      arriving = null;
+      if (f.refused) return { name: f.name, refused: f.refused };
+      filesTaken++;
+      fileBytesTaken += f.bytes;
+      return { name: f.name, mimeType: f.mimeType, buf: Buffer.concat(f.parts), release: () => f.releases.forEach(r => r()) };
+    }
+    function dropArriving() {
+      arriving?.releases.splice(0).forEach(r => r());
+      arriving?.parts.splice(0);
+    }
+    let startRequested = false; // a failed start closes the socket, so this never needs resetting
     const MAX_MATERIALS_CHARS = 30_000;
     let materialsContext = '';  // final assembled context, handed to the client for resume
     // Pasted notes arrive as a pre-session `materials_text` frame, never in the URL
@@ -948,7 +1179,7 @@ function buildServer(): http.Server {
     let seedQuestion = '';
 
     // Resume state (set by a `resume` frame before ready_to_start)
-    let resumeInfo: ResumeToken | null = null;
+    let resumed = false;
     let elapsedBaseMs = 0;
     let handleIssuedAt = 0;
     let lastExchangeAt = 0;
@@ -959,7 +1190,13 @@ function buildServer(): http.Server {
     let teacherTurns = 0;
 
     // Blackout: buffer instead of discard, flush in order when the window lifts.
-    const blackoutBuffer: string[] = [];
+    const blackoutBuffer: string[] = []; // '' marks the end of the teacher's turn
+    let heldAudioChars = 0;
+    function holdAudio(base64: string) {
+      blackoutBuffer.push(base64);
+      heldAudioChars += base64.length;
+      while (heldAudioChars > MAX_HELD_AUDIO_CHARS) heldAudioChars -= blackoutBuffer.shift()!.length;
+    }
     let blackoutFlushTimer: ReturnType<typeof setTimeout> | null = null;
     let speechEndSettleTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -977,10 +1214,20 @@ function buildServer(): http.Server {
     let session: LiveSession | null = null;
     const sessionOpenedAt = new Map<string, number>();
     let studentTranscriptBuf = '';
+    // The teacher has said something the student has not finished answering; a swap now would lose the answer.
+    let replyOwed = false;
+    let interrupted = false; // the next turnComplete ends the reply before, not the one owed
+    let replyOpen = false;   // Gemini has begun a reply and not ended it: its audio comes before its first words
+    const midExchange = () => teacherSpeaking || speechEndSettleTimer || teacherTranscriptBuf || replyOwed || studentTranscriptBuf;
+    let sent = 0, arrived = 0; // characters: each ping carries `sent`, and its pong brings it back
 
     function sendJson(data: object) {
       try {
-        if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(data));
+        if (socket.bufferedAmount > MAX_UNSENT_BYTES) return socket.terminate();
+        if (socket.readyState !== WebSocket.OPEN) return;
+        const text = JSON.stringify(data);
+        sent += text.length;
+        socket.send(text);
       } catch (e) {
         console.error('[Poken] sendJson failed (socket may be closing):', e);
       }
@@ -996,7 +1243,15 @@ function buildServer(): http.Server {
     function sendToSession(input: types.LiveSendRealtimeInputParameters) {
       try { session?.sendRealtimeInput(input); } catch (_) {}
     }
+    const heldTexts: string[] = [];
+    // False until the greeting or resume note has gone out: anything sent before it would be read
+    // first, and the note's "stay silent and wait" would then cut off the answer.
+    let primed = false;
     function sendText(text: string) {
+      if (!session || !primed) { // the Gemini session is opening or being swapped
+        if (heldTexts.length < 50) heldTexts.push(text); // more than a minute of typing
+        return;
+      }
       tokenEstimate.textChars += text.length;
       sendToSession({ text });
     }
@@ -1007,18 +1262,26 @@ function buildServer(): http.Server {
     function sendAudio(base64: string) {
       if (!session) {
         // The Gemini session is being swapped — hold audio; the next open flushes it in order.
-        blackoutBuffer.push(base64);
-        if (blackoutBuffer.length > 400) blackoutBuffer.shift();
+        holdAudio(base64);
         return;
       }
       tokenEstimate.audioSec += (base64.length * 0.75) / 32000; // PCM16 mono @16k = 32000 bytes/s
       sendToSession({ audio: { data: base64, mimeType: 'audio/pcm;rate=16000' } });
     }
 
-    // Keep the connection alive through HTTP/1.1 proxies that drop idle sockets.
-    const pingTimer = setInterval(() => {
-      try { if (socket.readyState === WebSocket.OPEN) socket.ping(); } catch (_) {}
-    }, 25_000);
+    // Keep the connection alive through HTTP/1.1 proxies that drop idle sockets, and end one whose other side
+    // has vanished: it would keep its place and its Gemini session. Any bytes count, so a 1 MB message still
+    // arriving over a slow link (its pong queued behind it) is a sign of life.
+    // So is a long answer that a slow link (16 KB/s, 400,000 characters between pings) may still be receiving.
+    let heard = true, quiet = 0;
+    request.socket.on('data', () => { heard = true; });
+    socket.on('pong', d => { arrived = Math.max(arrived, Number(d) || 0); });
+    const pingTimer = setInterval(() => setImmediate(() => { // setImmediate: a pong already waiting is read first
+      if (heard) quiet = 0;
+      else if (++quiet > (sent - arrived) / 400_000) return socket.terminate();
+      heard = false;
+      try { if (socket.readyState === WebSocket.OPEN) socket.ping(String(sent)); } catch (_) {}
+    }), 25_000);
 
     // ── Handover ───────────────────────────────────────────────────────────
     function buildDigest(): string {
@@ -1034,14 +1297,33 @@ function buildServer(): http.Server {
       const handles: Record<string, string> = {};
       if (!opts.dropHandles) resumeHandles.forEach((h, id) => { handles[id] = h; });
       const elapsedMs = elapsedBaseMs + (Date.now() - connectedAt);
+      const logTail: SessionEntry[] = [];
+      for (let i = sessionLog.length - 1, chars = 0; i >= 0 && logTail.length < RESUME_TAIL_ENTRIES && chars < RESUME_TAIL_CHARS; i--) {
+        const text = sessionLog[i].text.slice(0, MAX_TEXT_INPUT_CHARS);
+        chars += text.length;
+        logTail.unshift({ ...sessionLog[i], text });
+      }
+      // What the teacher typed or shared that no session has received yet. Notes about language, persona
+      // and media are left out: the next connection sets those up itself.
+      const held: string[] = [];
+      for (let i = heldTexts.length - 1, chars = 0; i >= 0; i--) {
+        const text = heldTexts[i];
+        if (text.startsWith('[SYSTEM]') || text.startsWith('[MEDIA]') || text === VISION_SCREENSHOT_NOTE) continue;
+        if (chars + text.length > RESUME_HELD_CHARS) continue; // a big file note must not push out typed lines
+        chars += text.length;
+        held.unshift(text);
+      }
       return {
+        held,
+        links: [...pendingLinks],
         v: 1,
+        key,
         topic, persona, language, video,
         handles,
         handleAt: handleIssuedAt,
         lastExchangeAt,
-        digest: buildDigest(),
-        logTail: sessionLog.slice(-60).map(e => ({ ...e, text: e.text.slice(0, 400) })),
+        digest: digestSummary, // the recent lines travel in logTail; a digest holding them too told them again
+        logTail,
         elapsedMs,
         issuedAt: Date.now(),
       };
@@ -1055,13 +1337,37 @@ function buildServer(): http.Server {
     function beginHandover(reason: string, opts: { dropHandles?: boolean } = {}) {
       if (handoverStarted || tearingDown || socket.readyState !== WebSocket.OPEN) return;
       handoverStarted = true;
+      logPendingWords(); // the token is all the next connection knows
       console.log(`[Poken] Handover (${reason}) | est tokens=${estimatedTokens()} | handles=${opts.dropHandles ? 0 : resumeHandles.size}`);
       sendDebug('warn', `Session handover: ${reason}`);
       sendJson({ type: 'session_handover', reason, resumeToken: buildResumeToken(opts) });
     }
 
+    /** Puts what has been said but not yet processed in the log. */
+    function logPendingWords() {
+      if (speechEndSettleTimer) { clearTimeout(speechEndSettleTimer); speechEndSettleTimer = null; }
+      const teacher = teacherTranscriptBuf.trim(), student = studentTranscriptBuf.trim();
+      teacherTranscriptBuf = studentTranscriptBuf = '';
+      if (teacher) logTurn('teacher', 'Teacher', teacher);
+      if (student) logTurn('student', 'Student', student);
+    }
+
+    /** Hands over in a pause, so no sentence or reply is split between two connections. After 20 s it stops waiting. */
+    async function handoverInPause() {
+      for (const end = Date.now() + 20_000; midExchange() && Date.now() < end;) {
+        if (tearingDown) return;
+        await new Promise(r => setTimeout(r, 100));
+      }
+      if (teacherSpeaking && !tearingDown) {
+        closeTeacherTurn();
+        await new Promise(r => setTimeout(r, SPEECH_END_SETTLE_MS));
+      }
+      beginHandover('request timeout');
+    }
+
+    const startDeadline = setTimeout(() => { if (!startRequested) socket.close(1008, 'not started'); }, START_DEADLINE_MS);
     // Cloud Run closes the request — and this socket — at --timeout; hand the client over first.
-    const handoverTimer = setTimeout(() => beginHandover('request timeout'), Math.max(5_000, SESSION_TIMEOUT_MS - HANDOVER_LEAD_MS));
+    const handoverTimer = setTimeout(handoverInPause, Math.max(5_000, SESSION_TIMEOUT_MS - HANDOVER_LEAD_MS));
 
     async function refreshDigestSummary() {
       const transcript = sessionLog.slice(-40).map(e => `${e.role === 'teacher' ? 'Teacher' : e.name}: ${e.text}`).join('\n');
@@ -1119,7 +1425,7 @@ function buildServer(): http.Server {
       }
       reopenTimes.push(now);
       // A session that died young was probably rejected as resumed; rebuild it from the digest.
-      if (age < 10_000 && (resumeInfo || rejoining)) resumeHandles.delete(id);
+      if (age < 10_000 && (resumed || rejoining)) resumeHandles.delete(id);
       reopenGemini(`Gemini session closed after ${Math.round(age / 1000)}s (code ${code}${reason ? ': ' + reason.slice(0, 80) : ''})`);
     }
 
@@ -1135,8 +1441,16 @@ function buildServer(): http.Server {
       rejoining = true;
       console.log(`[Poken] Reopening Gemini session in place (${reason}) | handle=${resumeHandles.has('solo')} | est tokens=${estimatedTokens()}`);
       sendDebug('warn', `Reopening Gemini session: ${reason}`);
+      const cut = studentTranscriptBuf.trim(); // a reply cut off here will never get its turn_complete
+      if (cut) {
+        studentTranscriptBuf = '';
+        logTurn('student', 'Student', cut);
+        sendJson({ type: 'turn_complete' });
+      }
       const old = session;
       session = null; // teacher audio queues in blackoutBuffer until the new session opens
+      primed = false;
+      replyOpen = interrupted = replyOwed = false; // the reply before went with its session
       try { old?.close(); } catch (_) {}
       try {
         await startSolo(materialsContext);
@@ -1154,7 +1468,18 @@ function buildServer(): http.Server {
         // reply; refresh it whenever Gemini issues a newer one so resume never loses a turn.
         if (sessionReady) pushSessionState();
       }
-      if (msg.goAway) reopenGemini(`Gemini goAway${msg.goAway.timeLeft ? ' (' + msg.goAway.timeLeft + ' left)' : ''}`);
+      if (msg.goAway) {
+        const why = `Gemini goAway${msg.goAway.timeLeft ? ' (' + msg.goAway.timeLeft + ' left)' : ''}`, due = session;
+        // goAway comes well ahead of the close, so let an exchange in progress finish first, for up to 8 s. The
+        // reply is not on its way until a moment after the teacher stops, so their turn counts too.
+        const by = Date.now() + 8_000;
+        const swapWhenQuiet = () => {
+          if (session !== due || tearingDown) return;
+          if (midExchange() && Date.now() < by) setTimeout(swapWhenQuiet, 200);
+          else reopenGemini(why);
+        };
+        swapWhenQuiet();
+      }
     }
 
     // ── Teacher speech plumbing ────────────────────────────────────────────
@@ -1172,6 +1497,7 @@ function buildServer(): http.Server {
     function switchLanguage(next: string, source: 'request' | 'detected') {
       if (!ALLOWED_SESSION_LANGUAGES.has(next) || next === language) return;
       const prev = language;
+      spokenBefore.add(scriptOfLanguage(prev));
       language = next;
       rawTeacherWindow = '';
       console.log(`[Poken] Language ${prev} → ${next} (${source})`);
@@ -1183,7 +1509,10 @@ function buildServer(): http.Server {
       sendJson({ type: 'language_changed', language: next, source });
       pushSessionState();
       // Characters stripped before the switch was recognised belong to the teacher's sentence — put them back.
-      const recovered = transcriptChunk(droppedRaw, next).trimStart();
+      let recovered = transcriptChunk(droppedRaw, next);
+      // Keep the word break after a Latin symbol that was already shown.
+      if (!/\p{Script=Latin}$/u.test(teacherTranscriptBuf)) recovered = recovered.trimStart();
+      foreignRun = false;
       droppedRaw = '';
       if (recovered) {
         teacherTranscriptBuf = joinChunk(teacherTranscriptBuf, recovered);
@@ -1194,10 +1523,12 @@ function buildServer(): http.Server {
     /** Script-level auto-detection over a rolling window of raw (unfiltered) transcript text. */
     function autoDetectLanguage(rawChunk: string) {
       rawTeacherWindow = (rawTeacherWindow + rawChunk).slice(-80);
-      const script = dominantScript(rawTeacherWindow);
+      // Back to a language of this lesson: one sentence is enough. A new one needs more, as accented speech is
+      // sometimes written down in another script.
+      const latest = spokenScript(rawTeacherWindow);
+      const script = latest && spokenBefore.has(latest) ? latest : dominantScript(rawTeacherWindow);
       if (!script || script === scriptOfLanguage(language)) return;
-      // A romanized word or two inside a CJK/Arabic/Hindi session is not a switch; a dozen Latin letters is.
-      if (script === 'Latin' && (rawTeacherWindow.match(/\p{Script=Latin}/gu) || []).length < 12) return;
+      if (script === 'Latin' && !speaksLatin(rawTeacherWindow)) return;
       switchLanguage(SCRIPT_LANGUAGE[script], 'detected');
     }
 
@@ -1210,17 +1541,27 @@ function buildServer(): http.Server {
       }
       autoDetectLanguage(rawChunk); // before enforcement, which would strip a new script entirely
       const chunk = transcriptChunk(rawChunk, language);
-      if (!chunk) { if (rawChunk.trim()) droppedRaw += rawChunk; return; }
+      // "a" or "ma" right after held-back words is more of that sentence: kept with it, or a switch would reorder it.
+      const trailing = foreignRun && scriptOfLanguage(language) !== 'Latin' && /^\s*[A-Za-z][a-z]?\s*$/.test(rawChunk);
+      if (!chunk || trailing) { if (rawChunk.trim()) { droppedRaw += rawChunk; foreignRun = true; } return; }
+      foreignRun = false;
       teacherTranscriptBuf = joinChunk(teacherTranscriptBuf, chunk);
       sendJson({ type: 'teacher_transcript', text: chunk });
+      // Words held back by a new session are transcribed after speech_end has already settled: settle again.
+      // Every word restarts the wait, or a slow transcript is logged in two pieces, with a word cut in half.
+      if (!teacherSpeaking && !reflectionRequested) {
+        if (speechEndSettleTimer) speechEndSettleTimer.refresh();
+        else speechEndSettleTimer = setTimeout(() => { speechEndSettleTimer = null; onTeacherSpeechEnd(); }, SPEECH_END_SETTLE_MS);
+      }
     }
 
     function flushBlackout() {
       blackoutFlushTimer = null;
-      if (!blackoutBuffer.length) return;
+      if (!session || !blackoutBuffer.length) return; // startSolo() sets the timer again
       const chunks = blackoutBuffer.splice(0, blackoutBuffer.length);
+      heldAudioChars = 0;
       sendDebug('info', `Blackout lifted — flushing ${chunks.length} buffered audio chunks`);
-      for (const b64 of chunks) sendAudio(b64);
+      for (const b64 of chunks) { if (b64) sendAudio(b64); else sendToSession({ audioStreamEnd: true }); }
     }
 
     function onTeacherAudio(data: Buffer) {
@@ -1228,7 +1569,7 @@ function buildServer(): http.Server {
       const b64 = data.toString('base64');
       const sinceOpen = Date.now() - sessionStartedAt;
       if (sinceOpen < AUDIO_BLACKOUT_MS) {
-        blackoutBuffer.push(b64);
+        holdAudio(b64);
         if (!blackoutFlushTimer) blackoutFlushTimer = setTimeout(flushBlackout, AUDIO_BLACKOUT_MS - sinceOpen);
         sendDebug('info', `Audio buffered (blackout: ${AUDIO_BLACKOUT_MS - sinceOpen}ms left)`);
         return;
@@ -1238,11 +1579,27 @@ function buildServer(): http.Server {
     }
 
     /** Process material_file: vision-analyze, then hand the text to the Live session. */
-    async function processMaterialFile(name: string, base64: string, mimeType: string): Promise<string> {
+    async function processMaterialFile({ name, buf, mimeType }: SharedFile): Promise<string> {
       sendJson({ type: 'material_processing', filename: name });
       try {
-        const { content, error } = await extractMaterialTextWithFallback(name, base64, mimeType, 20_000);
-        sendJson({ type: 'material_processed', filename: name });
+        let { content, error, busy } = await takeTurn(buf.length, alive, () => extractMaterialTextWithFallback(name, buf, mimeType, alive));
+        const cut = content.length > 20_000 || content.includes(CUT_MARK);
+        content = shorten(content, 20_000);
+        if (content) {
+          // A later Gemini session without a resumption handle learns of the file only from here.
+          // When it is full the oldest text goes: the files just shared are the ones being talked about.
+          let all = materialsContext + '\n\n---\n[From file: ' + name + ']\n' + content;
+          // Linked pages make room first: a link must not cost the teacher's notes or files.
+          for (let less = ''; all.length > MAX_MATERIALS_CHARS * 2 && less !== all; ) {
+            less = all;
+            all = all.replace(/\n\n---\n\[The teacher shared a link:(?:(?!\n\n---\n)[\s\S])*/, '');
+          }
+          materialsContext = all.slice(-MAX_MATERIALS_CHARS * 2);
+          sendJson({ type: 'session_context', materialsContext });
+        }
+        sendJson({ type: 'material_processed', filename: name, ...(content
+          ? cut && { reason: `"${name}" was not read in full. Your student only has the first part of it.` }
+          : { failed: true, reason: couldNotRead(name, busy) }) });
         if (content) return `[The teacher has shared a study material: "${name}".]\n\nContent:\n${content}`;
         return `[The teacher has shared a file: "${name}".]${error ? ` (${error})` : ''}`;
       } catch (e: any) {
@@ -1251,15 +1608,29 @@ function buildServer(): http.Server {
       }
     }
 
+    /** Sends the silence and end marker that make Gemini finish transcribing the teacher's turn. */
+    function closeTeacherTurn() {
+      teacherSpeaking = false;
+      replyOwed = true; // here, not when the words have settled: a quick reply can finish before that
+      // Goes through onTeacherAudio so a session still in its blackout queues the silence like any audio.
+      onTeacherAudio(Buffer.from(silencePcmBase64(AUDIO_TAIL_SILENCE_MS), 'base64'));
+      // gemini-3.1-flash-live-preview only closes the teacher's turn on an explicit stream end; 2.5 tolerates it.
+      if (blackoutBuffer.length) holdAudio(''); // after the audio it ends
+      else sendToSession({ audioStreamEnd: true });
+    }
+
     async function onTeacherSpeechEnd(media?: { camera?: boolean; whiteboard?: boolean; screen?: boolean }) {
+      // "Please speak English" in a Chinese lesson is filtered out of the transcript, so read what was held back.
+      const asked = droppedRaw && detectLanguageSwitchRequest(droppedRaw);
+      if (asked) switchLanguage(asked, 'request'); // puts the held words back
       const text = teacherTranscriptBuf.trim();
       teacherTranscriptBuf = '';
       droppedRaw = '';
       if (!text) return;
-      console.log(`[Poken][SpeechEnd] Teacher said: "${text.slice(0, 200)}"`);
+      console.log(`[Poken][SpeechEnd] Teacher said ${text.length} chars`);
       console.log(`[Poken][Tokens] est≈${estimatedTokens()} (audio ${tokenEstimate.audioSec.toFixed(1)}s, text ${tokenEstimate.textChars} chars, frames ${tokenEstimate.frames}) | handles=${resumeHandles.size}`);
 
-      sessionLog.push({ role: 'teacher', name: 'Teacher', text, time: Date.now() });
+      logTurn('teacher', 'Teacher', text);
       lastExchangeAt = Date.now();
       teacherTurns++;
       const requested = detectLanguageSwitchRequest(text);
@@ -1268,7 +1639,7 @@ function buildServer(): http.Server {
       pushSessionState();
 
       if (isVisionRefreshRequest(text)) {
-        console.log('[Poken] Vision refresh requested via speech:', text.slice(0, 80));
+        console.log('[Poken] Vision refresh requested via speech');
         sendJson({ type: 'request_screenshot' });
       }
 
@@ -1279,7 +1650,7 @@ function buildServer(): http.Server {
     function maybeCoach(text: string, media?: MediaFlags) {
       const now = Date.now();
       if (now <= coachingCooldown) return;
-      if (text.split(/\s+/).length < 12) return;   // too short to coach — and must not consume the cooldown
+      if ((text.match(/\p{Script=Han}|[^\s\p{Script=Han}]+/gu)?.length ?? 0) < 12) return; // too short to coach, and must not consume the cooldown (Chinese has no spaces)
       coachingCooldown = now + COACHING_COOLDOWN_MS;
       generateCoachingTip(ai, topic, text, media ?? mediaState).then(tip => {
         if (tip) sendJson({ type: 'coaching_tip', tip });
@@ -1288,62 +1659,93 @@ function buildServer(): http.Server {
 
     async function onStudentSpeech(name: string, text: string) {
       if (!text) return;
-      sessionLog.push({ role: 'student', name, text, time: Date.now() });
+      logTurn('student', name, text);
       lastExchangeAt = Date.now();
+      pushSessionState(); // or a connection dropping now resumes without this reply
       const emotion = await classifyEmotion(ai, text);
       if (emotion) sendJson({ type: 'emotion', state: emotion });
     }
 
     /** Typed teacher input. */
+    const pendingLinks = new Set<string>();
+    const typedEarly: string[] = []; // typed while the lesson was still being prepared: the page shows it as sent
+    async function readLinks(urls: string[], skipped: string[] = []) {
+      // Each notice goes as soon as it is known: a handover or a drop during a later fetch loses what is held back.
+      const tell = (message: string) => { if (message) sendJson({ type: 'notice', message }); };
+      tell(linkNotice([], [], skipped));
+      for (const u of urls) {
+        const note = allow(`link:${ip}`, 30) ? await fetchUrlContextNote(u) : null;
+        pendingLinks.delete(u);
+        if (!note) { tell(linkNotice([clip(u, 60)], [])); continue; }
+        sendText(note.note);
+        if (note.cut) tell(linkNotice([], [clip(u, 60)]));
+        // A later Gemini session without a resumption handle learns of the page only from here.
+        // Only while it fits: a link must not push the teacher's own notes out.
+        const more = materialsContext + '\n\n---\n' + note.note;
+        if (!materialsContext.includes(note.note) && more.length <= MAX_MATERIALS_CHARS * 2) {
+          materialsContext = more;
+          sendJson({ type: 'session_context', materialsContext });
+        }
+      }
+      if (urls.length) pushSessionState(); // the page's token must not have them fetched again
+    }
+
     function onTextInput(userText: string) {
+      // With a reply under way, or one owed and not yet begun, the next turnComplete may be for that one.
+      if (replyOpen || replyOwed) interrupted = true;
+      replyOwed = true;
       markTeacherSpoken('text input');
       const requested = detectLanguageSwitchRequest(userText);
       if (requested) switchLanguage(requested, 'request');
       sendText(userText);
-      sessionLog.push({ role: 'teacher', name: 'Teacher', text: userText, time: Date.now() });
+      logTurn('teacher', 'Teacher', userText);
       lastExchangeAt = Date.now();
+      if (++teacherTurns % 10 === 0) refreshDigestSummary().catch(() => {}); // a typed lesson needs its summary too
+      const all = sharedUrls(userText, Infinity), urls = all.slice(0, 2);
+      for (const u of urls) pendingLinks.add(u);
       pushSessionState();
       if (isVisionRefreshRequest(userText)) {
         console.log('[Poken] Vision refresh requested via text_input');
         sendJson({ type: 'request_screenshot' });
       }
-      const urls = extractSharedUrls(userText);
-      if (urls.length) {
-        (async () => {
-          for (const u of urls) {
-            const note = await fetchUrlContextNote(u);
-            if (note) sendText(note);
-          }
-        })();
-      }
+      void readLinks(urls, all.slice(2));
       maybeCoach(userText);
     }
 
     // ── Session creation ───────────────────────────────────────────────────
     /** Build the materials string (pasted notes + analyzed files, or the resumed context), then create the Live session. */
     async function startSessionWithMaterials() {
-      let fullMaterials = resumeInfo ? resumeMaterialsContext : materials;
+      let fullMaterials = resumed ? resumeMaterialsContext : materials;
       const total = pendingMaterialFiles.length;
+      const cut: string[] = !resumed && materials.length > MAX_MATERIALS_CHARS * 2 ? ['your notes'] : [];
 
       if (total > 0) {
         sendJson({ type: 'info', message: `Analyzing ${total} file${total > 1 ? 's' : ''} with AI vision...` });
         const results = await Promise.allSettled(
-          pendingMaterialFiles.map(async (f, idx) => {
+          // splice, not a copy: the bytes would otherwise stay in memory for the whole lesson.
+          pendingMaterialFiles.splice(0).map(async (f, idx) => {
             sendJson({ type: 'material_progress', filename: f.name, status: 'processing', current: idx + 1, total });
-            const { content } = await extractMaterialTextWithFallback(f.name, f.base64, f.mimeType, MAX_MATERIALS_CHARS);
-            sendJson({ type: 'material_progress', filename: f.name, status: 'done', current: idx + 1, total });
-            return { name: f.name, content };
+            try {
+              const { content, busy } = await takeTurn(f.buf.length, alive, () => extractMaterialTextWithFallback(f.name, f.buf, f.mimeType, alive));
+              return { name: f.name, content, busy };
+            } finally {
+              f.release();
+              sendJson({ type: 'material_progress', filename: f.name, status: 'done', current: idx + 1, total });
+            }
           })
         );
         for (const r of results) {
           if (r.status === 'fulfilled' && r.value.content) {
-            fullMaterials += '\n\n---\n[From file: ' + r.value.name + ']\n' + r.value.content.slice(0, MAX_MATERIALS_CHARS);
+            const { name, content } = r.value;
+            fullMaterials += '\n\n---\n[From file: ' + name + ']\n' + shorten(content, MAX_MATERIALS_CHARS);
+            if (content.includes(CUT_MARK) || content.length > MAX_MATERIALS_CHARS || fullMaterials.length > MAX_MATERIALS_CHARS * 2) cut.push(`"${name}"`);
+          } else if (r.status === 'fulfilled') {
+            notices.push(couldNotRead(r.value.name, r.value.busy));
           }
         }
       }
-      if (fullMaterials.length > MAX_MATERIALS_CHARS * 2) {
-        fullMaterials = fullMaterials.slice(0, MAX_MATERIALS_CHARS * 2) + '\n\n[… truncated …]';
-      }
+      fullMaterials = shorten(fullMaterials, MAX_MATERIALS_CHARS * 2);
+      if (cut.length) notices.push(`Too long to read in full, or reading stopped early: ${cut.join(', ')}. Your student has only the first part, or none of it.`);
       materialsContext = fullMaterials;
       // The client holds this so a handover never re-runs vision analysis.
       sendJson({ type: 'session_context', materialsContext });
@@ -1351,20 +1753,52 @@ function buildServer(): http.Server {
       if (socket.readyState !== WebSocket.OPEN) return;
 
       await startSolo(fullMaterials);
+      if (!sessionReady) return; // it did not open
+      void readLinks([...pendingLinks]); // what the last connection was still fetching
+      for (const t of typedEarly.splice(0)) onTextInput(t);
     }
 
-    /** ai.live.connect with the resumption handle; if the handle is refused, fall back to a fresh session + [RESUME] digest. */
+    /** ai.live.connect only settles when the socket opens, so a refused handshake (bad key, no quota)
+     *  would leave the teacher on "Preparing…" forever. This rejects on an early close, error or timeout. */
+    async function openLive(config: types.LiveConnectConfig, callbacks: any): Promise<LiveSession> {
+      let settled = false;
+      let fail!: (e: Error) => void;
+      const failed = new Promise<never>((_, reject) => { fail = reject; });
+      failed.catch(() => {}); // it also fires on an ordinary close later, when nobody is waiting
+      const timer = setTimeout(() => fail(new Error('timed out')), LIVE_CONNECT_TIMEOUT_MS);
+      const opening = ai.live.connect({
+        model,
+        config,
+        callbacks: {
+          ...callbacks,
+          onopen: () => { if (!settled) callbacks.onopen(); },
+          onerror: (e: any) => { callbacks.onerror(e); fail(new Error(e?.message || 'connection refused')); },
+          onclose: (e: any) => { callbacks.onclose(e); fail(new Error(`closed (code ${e?.code})`)); },
+        },
+      });
+      try {
+        return await Promise.race([opening, failed]);
+      } catch (e) {
+        opening.then(late => late.close()).catch(() => {}); // opened after we gave up
+        throw e;
+      } finally {
+        settled = true;
+        clearTimeout(timer);
+      }
+    }
+
+    /** openLive with the resumption handle; if the handle is refused, fall back to a fresh session + [RESUME] digest. */
     async function connectLive(id: string, cfg: (handle?: string) => types.LiveConnectConfig, callbacks: any): Promise<LiveSession> {
       const handle = resumeHandles.get(id);
       if (handle) {
         try {
-          return await ai.live.connect({ model, config: cfg(handle), callbacks });
+          return await openLive(cfg(handle), callbacks);
         } catch (e: any) {
           console.warn(`[Poken] Resume handle rejected for ${id}, starting fresh: ${e.message ?? e}`);
           resumeHandles.delete(id);
         }
       }
-      return await ai.live.connect({ model, config: cfg(), callbacks });
+      return await openLive(cfg(), callbacks);
     }
 
     /**
@@ -1378,8 +1812,17 @@ function buildServer(): http.Server {
       // its own state by a few seconds, so a handle issued right after an exchange can resume a
       // model that is missing that exchange (seen: the student forgot a word taught 4s earlier).
       // A redundant reminder to a model that does remember is harmless; a lost turn is not.
-      const text = (resumeInfo || rejoining) ? resumeBlock() : greeting;
-      setTimeout(() => { try { getSess()?.sendRealtimeInput({ text }); } catch (_) {} }, GREETING_KICK_DELAY_MS);
+      // A swap or reconnect before anyone has said anything still owes the question the teacher came back to answer.
+      const text = ((resumed || rejoining) && (!seedQuestion || sessionLog.length)) ? resumeBlock() : greeting;
+      setTimeout(() => {
+        const sess = getSess();
+        if (!sess || sess !== session) return; // replaced meanwhile; the next one gets the held texts
+        try { sess.sendRealtimeInput({ text }); } catch (_) {}
+        primed = true;
+        const held = heldTexts.splice(0);
+        for (const t of held) sendText(t);
+        if (held.length) pushSessionState(); // the page's token must not deliver them again
+      }, GREETING_KICK_DELAY_MS);
     }
 
     async function startSolo(fullMaterials: string) {
@@ -1388,24 +1831,29 @@ function buildServer(): http.Server {
       try {
         sess = await connectLive('solo', (h) => liveConfig('Zephyr', instruction, h), {
           onopen: () => {
-            console.log(`[Poken] Live session opened${resumeHandles.has('solo') ? ' (resumed)' : ''}, topic:`, topic);
+            console.log(`[Poken] Live session opened${resumeHandles.has('solo') ? ' (resumed)' : ''}`);
             sendDebug('info', `Gemini Live session opened${resumeHandles.has('solo') ? ' (resumed)' : ''}`);
             sessionStartedAt = Date.now();
             if (rejoining) {
               sendJson({ type: 'info', message: `Reconnected — keep going: ${topic}` });
             } else {
               sendJson({ type: 'session_ready' });
-              sendJson({ type: 'info', message: resumeInfo ? `Reconnected. Keep going: ${topic}` : `Your student is ready. Start explaining: ${topic}` });
+              sendJson({ type: 'info', message: resumed ? `Reconnected. Keep going: ${topic}` : `Your student is ready. Start explaining: ${topic}` });
+              if (notices.length) sendJson({ type: 'notice', message: notices.splice(0).join(' ') });
             }
             afterOpen(() => sess, 'solo', seedQuestion
               ? `The teacher came back specifically to answer a question you asked them last time. Greet them in one short sentence in ${language}, then immediately ask this question again, in your own words, as the same curious student: "${seedQuestion}". Ask ONLY that one question and then wait silently for their answer. Do not preface it with a summary of last time, and do not ask anything else.`
               : `Say a short greeting out loud in ${language} right now (e.g. "Hi, ready when you are!" or "Hey there!"). Say ONLY this greeting — nothing else. Do NOT ask a question. Do NOT mention the topic. Just greet and wait silently.`);
           },
           onmessage: (message: types.LiveServerMessage) => {
-            handleSessionMeta('solo', message);
+            // A session we already replaced still delivers what was on its way. Only the teacher's words
+            // are wanted from it: its reply has been closed, and its handle and goAway are out of date.
+            const replaced = !!sess && sess !== session;
+            if (!replaced) handleSessionMeta('solo', message);
             if (message.serverContent?.inputTranscription?.text) {
               ingestTeacherTranscript(message.serverContent.inputTranscription.text);
             }
+            if (replaced) return;
             if (message.serverContent?.outputTranscription?.text) {
               const chunk = transcriptChunk(message.serverContent.outputTranscription.text, language);
               if (chunk) {
@@ -1418,11 +1866,15 @@ function buildServer(): http.Server {
                 if (part.inlineData?.data) sendJson({ type: 'audio', base64: part.inlineData.data });
               }
             }
+            if (message.serverContent?.modelTurn || message.serverContent?.outputTranscription) replyOpen = true;
+            if (message.serverContent?.interrupted) interrupted = true;
             if (message.serverContent?.turnComplete) {
               sendJson({ type: 'turn_complete' });
               const full = studentTranscriptBuf.trim();
               studentTranscriptBuf = '';
               if (full) onStudentSpeech('Student', full);
+              if (!interrupted) replyOwed = false;
+              replyOpen = interrupted = false;
             }
           },
           onerror: (e: any) => {
@@ -1436,6 +1888,7 @@ function buildServer(): http.Server {
             onGeminiClosed('solo', e?.code, e?.reason || '');
           },
         });
+        if (tearingDown) { try { sess.close(); } catch (_) {} return; } // the teacher left while it was opening
         session = sess;
         sessionReady = true;
         // Audio held during a swap goes out once the new session's blackout window lifts.
@@ -1450,13 +1903,31 @@ function buildServer(): http.Server {
 
     // ── Message handler ────────────────────────────────────────────────────
     socket.on('message', (data: Buffer, isBinary: boolean) => { try {
-      // Pre-session: only materials_text / material_file / learn_index / resume / ready_to_start; everything else (binary included) is dropped.
+      if (isBinary) {
+        // Small chunks count as 1 KB, so the limit also bounds how many there are.
+        if (sessionReady && data.length <= MAX_AUDIO_BYTES && allow(`audio:${id}`, AUDIO_BYTES_PER_MIN, 60_000, Math.max(data.length, 1024))) {
+          teacherSpeaking = true; // after a reconnect the speech_start went to the old connection
+          onTeacherAudio(data);
+        }
+        return;
+      }
+      if (!allow(`message:${id}`, MESSAGES_PER_MIN)) return socket.close(1008, 'too many messages');
+      let parsed: any;
+      try { parsed = JSON.parse(data.toString()); } catch (_) { return; }
+      if (!parsed || typeof parsed !== 'object') return;
+
+      // Pre-session: only the messages below; everything else is dropped.
       if (!sessionReady) {
-        if (isBinary) return;
-        let parsed: any;
-        try { parsed = JSON.parse(data.toString()); } catch (_) { return; }
+        if (parsed.type === 'text_input' && typeof parsed.text === 'string' && parsed.text.trim()) {
+          if (typedEarly.length < 20) typedEarly.push(clip(parsed.text.trim(), MAX_TEXT_INPUT_CHARS));
+          else sendJson({ type: 'notice', message: 'That message was not sent. Wait until your student is ready, then try again.', refused: clip(parsed.text.trim(), MAX_TEXT_INPUT_CHARS) });
+          sendJson({ type: 'typed_ok' }); // answered too, or the page sends it again on a later connection
+          return;
+        }
         if (parsed.type === 'materials_text' && typeof parsed.text === 'string') {
-          materials = parsed.text.slice(0, MAX_MATERIALS_CHARS * 2);
+          materials = clip(parsed.text, MAX_MATERIALS_CHARS * 2 + 1); // one over shows it was cut
+          const links = typeof parsed.pasted === 'string' ? sharedUrls(parsed.pasted, Infinity) : [];
+          if (links.length) notices.push(`Your student hasn't opened ${clip(links[0], 60)}${links.length > 1 ? ' or the other links' : ''} in your notes. Paste ${links.length > 1 ? 'them' : 'it'} into the chat during the lesson.`);
           return;
         }
         if (parsed.type === 'learn_index') {
@@ -1464,32 +1935,48 @@ function buildServer(): http.Server {
           return;
         }
         if (parsed.type === 'seed_question' && typeof parsed.question === 'string') {
-          seedQuestion = parsed.question.trim().slice(0, 1000);
+          seedQuestion = clip(parsed.question.trim(), 1000);
           return;
         }
-        if (parsed.type === 'material_file' && parsed.base64 && parsed.name) {
-          pendingMaterialFiles.push({ name: parsed.name, base64: parsed.base64, mimeType: parsed.mimeType || 'application/octet-stream' });
+        if (parsed.type === 'material_file') {
+          // A slow upload is not an idle connection. Only a full-sized piece counts.
+          if (!startRequested && data.length >= 100_000 && Date.now() - connectedAt < START_LIMIT_MS) startDeadline.refresh();
+          const file = takeFilePiece(parsed, startRequested ? 'The lesson is still starting. Share that file again in a moment.' : '');
+          if (file && 'refused' in file) notices.push(file.refused);
+          else if (file) pendingMaterialFiles.push(file);
           return;
         }
-        if (parsed.type === 'resume' && parsed.token && parsed.token.v === 1) {
+        if (parsed.type === 'resume' && parsed.token && parsed.token.v === 1 && !resumed && !startRequested) {
           const t = parsed.token as ResumeToken;
-          resumeInfo = t;
+          resumed = true; // the token itself is not kept: a hostile one can hold 1 MB of anything
           elapsedBaseMs = Number(t.elapsedMs) || 0;
           handleIssuedAt = Number(t.handleAt) || 0;
           lastExchangeAt = Number(t.lastExchangeAt) || 0;
-          resumeMaterialsContext = String(parsed.materialsContext || '').slice(0, MAX_MATERIALS_CHARS * 2);
+          resumeMaterialsContext = clip(parsed.materialsContext, MAX_MATERIALS_CHARS * 2);
           resumeHandles.clear();
-          for (const [id, h] of Object.entries(t.handles || {})) if (typeof h === 'string' && h) resumeHandles.set(id, h);
-          digestSummary = typeof t.digest === 'string' ? t.digest.slice(0, 4000) : '';
-          for (const e of (Array.isArray(t.logTail) ? t.logTail : []).slice(-60)) {
-            if (e && typeof e.text === 'string') sessionLog.push({ role: e.role === 'teacher' ? 'teacher' : 'student', name: String(e.name || ''), text: e.text, time: Number(e.time) || Date.now() });
+          const handle = t.handles?.solo;
+          if (typeof handle === 'string' && handle && handle.length <= MAX_HANDLE_CHARS) resumeHandles.set('solo', handle);
+          digestSummary = clip(t.digest, 4000);
+          for (const e of (Array.isArray(t.logTail) ? t.logTail : []).slice(-RESUME_TAIL_ENTRIES)) {
+            if (e && typeof e.text === 'string') logTurn(e.role === 'teacher' ? 'teacher' : 'student', clip(e.name, 100), clip(e.text, MAX_TEXT_INPUT_CHARS), Number(e.time) || Date.now());
           }
+          // The token is whatever the page sends, so the limits apply again on the way in. A file note cut here
+          // loses nothing: the file's text is in materialsContext.
+          for (let i = 0, chars = 0, list = (Array.isArray(t.held) ? t.held : []).slice(-50); i < list.length; i++) {
+            const h = clip(list[i], MAX_TEXT_INPUT_CHARS);
+            if (h && (chars += h.length) <= RESUME_HELD_CHARS) heldTexts.push(h);
+          }
+          const links = (Array.isArray(t.links) ? t.links : []).slice(0, 4).map(u => clip(u, MAX_TEXT_INPUT_CHARS)).join(' ');
+          for (const u of sharedUrls(links, 4)) pendingLinks.add(u);
           teacherHasSpoken = true; // mid-lesson: never gate transcription on resume
           console.log(`[Poken] Resume requested | handles=${resumeHandles.size} | log=${sessionLog.length} | elapsed=${Math.round((t.elapsedMs || 0) / 1000)}s`);
           sendDebug('info', `Resuming session (${resumeHandles.size} Gemini handle${resumeHandles.size === 1 ? '' : 's'})`);
           return;
         }
         if (parsed.type === 'ready_to_start') {
+          if (startRequested) return; // each start opens a Gemini session and reads every file again
+          startRequested = true;
+          clearTimeout(startDeadline);
           startSessionWithMaterials().catch(err => {
             console.error('[Poken] startSessionWithMaterials failed:', err);
             fatal(`Failed to start: ${err?.message ?? err}`);
@@ -1499,25 +1986,20 @@ function buildServer(): http.Server {
         return;
       }
 
-      if (isBinary) { onTeacherAudio(data); return; }
-
-      let msg: any;
-      try { msg = JSON.parse(data.toString()); } catch (_) { return; }
-
+      const msg = parsed;
       switch (msg.type) {
         case 'speech_start':
           markTeacherSpoken('speech_start');
+          teacherSpeaking = true;
           // Resumed within the settle window: the next speech_end processes the combined buffer.
           if (speechEndSettleTimer) { clearTimeout(speechEndSettleTimer); speechEndSettleTimer = null; }
           // Interruption is NOT triggered here — speech_start fires on any noise.
           return;
         case 'speech_end': {
-          // Goes through onTeacherAudio so a session still in its blackout queues the silence like any audio.
-          onTeacherAudio(Buffer.from(silencePcmBase64(AUDIO_TAIL_SILENCE_MS), 'base64'));
-          // gemini-3.1-flash-live-preview only closes the teacher's turn on an explicit stream end; 2.5 tolerates it.
-          sendToSession({ audioStreamEnd: true });
+          closeTeacherTurn();
           if (speechEndSettleTimer) clearTimeout(speechEndSettleTimer);
-          const media = msg.media;
+          // Only yes or no: these words go into a prompt.
+          const media = msg.media && { camera: !!msg.media.camera, whiteboard: !!msg.media.whiteboard, screen: !!msg.media.screen };
           speechEndSettleTimer = setTimeout(() => {
             speechEndSettleTimer = null;
             onTeacherSpeechEnd(media);
@@ -1527,16 +2009,31 @@ function buildServer(): http.Server {
         case 'request_reflection':
           if (reflectionRequested) return;
           reflectionRequested = true;
-          generateReflection(ai, topic, sessionLog, language, learnIndex, seedQuestion).then(reflData => { sendJson({ type: 'reflection', data: reflData }); });
+          (async () => {
+            // End often comes right after the last sentence, whose transcript is still on its way.
+            if (teacherSpeaking) closeTeacherTurn();
+            else if (!speechEndSettleTimer && !teacherTranscriptBuf) return;
+            const blackoutLeft = Math.max(0, AUDIO_BLACKOUT_MS - (Date.now() - sessionStartedAt)); // speech still held back
+            await new Promise(r => setTimeout(r, SPEECH_END_SETTLE_MS + blackoutLeft));
+          })().then(() => {
+            if (tearingDown) return;
+            logPendingWords();
+            pushSessionState(); // if the connection drops now, the page asks again with these words included
+            return generateReflection(ai, topic, sessionLog, language, learnIndex, seedQuestion).then(data => sendJson({ type: 'reflection', data }));
+          });
           return;
         case 'text_input':
-          if (typeof msg.text === 'string' && msg.text.trim()) onTextInput(msg.text.trim());
+          if (typeof msg.text !== 'string' || !msg.text.trim()) return;
+          if (allow(`typed:${id}`, TYPED_PER_MIN)) onTextInput(clip(msg.text.trim(), MAX_TEXT_INPUT_CHARS));
+          else sendJson({ type: 'notice', message: 'That message was not sent. Wait a minute, then try again.', refused: clip(msg.text.trim(), MAX_TEXT_INPUT_CHARS) });
+          // After a handover has begun the next connection does not know this line, so the page sends it again.
+          if (!handoverStarted) sendJson({ type: 'typed_ok' });
           return;
         case 'set_persona': {
           // Mid-lesson persona switch, same mechanism as switchLanguage: a [SYSTEM] note, no reopen.
           // The resume token carries `persona`, so a handover rebuilds with the new one.
           const next = typeof msg.persona === 'string' ? msg.persona : '';
-          if (!PERSONA_TRAITS[next] || next === persona) return;
+          if (!Object.hasOwn(PERSONA_TRAITS, next) || next === persona) return;
           console.log(`[Poken] Persona ${persona} → ${next}`);
           persona = next;
           sendText(`[SYSTEM] The teacher changed which student you are. From now on, drop your previous persona entirely and take on this one:\n${PERSONA_TRAITS[next]}\nDo not announce or comment on the change — just continue the lesson as this student, keeping everything you have learned so far.`);
@@ -1554,10 +2051,11 @@ function buildServer(): http.Server {
           return;
         }
         case 'video_frame':
-          if (typeof msg.base64 === 'string') sendImage(msg.base64);
+          if (typeof msg.base64 === 'string' && allow(`picture:${id}`, PICTURES_PER_MIN)) sendImage(msg.base64);
           return;
         case 'vision_screenshot':
-          if (typeof msg.base64 === 'string') {
+          // During a Gemini swap the picture cannot go, so neither may the note that says it is attached.
+          if (session && typeof msg.base64 === 'string' && allow(`picture:${id}`, PICTURES_PER_MIN)) {
             sendImage(msg.base64);
             sendText(VISION_SCREENSHOT_NOTE);
           }
@@ -1566,19 +2064,24 @@ function buildServer(): http.Server {
           // Test hook (never in production): exercise the in-place Gemini reopen on demand.
           if (process.env.NODE_ENV !== 'production') reopenGemini('debug_reopen');
           return;
-        case 'material_file':
-          if (msg.base64 && msg.name) {
-            const name = String(msg.name);
-            const mimeType = String(msg.mimeType || 'application/octet-stream');
-            console.log(`[Poken] Received study material: ${name} (${mimeType})`);
-            processMaterialFile(name, msg.base64, mimeType)
-              .then(sendText)
-              .catch(e => {
-                console.error('[Poken] material_file extract failed', e);
-                sendText(`[The teacher has shared a file: "${name}".]`);
-              });
+        case 'material_file': {
+          const file = takeFilePiece(msg);
+          if (!file) return;
+          if ('refused' in file) {
+            // The page waits for an answer to every file it sends.
+            sendJson({ type: 'material_processed', filename: file.name, failed: true, reason: file.refused });
+            return;
           }
+          console.log(`[Poken] Received study material (${file.mimeType})`);
+          processMaterialFile(file)
+            .then(sendText)
+            .catch(e => {
+              console.error('[Poken] material_file extract failed', e);
+              sendText(`[The teacher has shared a file: "${file.name}".]`);
+            })
+            .finally(file.release);
           return;
+        }
         default:
           return;
       }
@@ -1590,8 +2093,11 @@ function buildServer(): http.Server {
 
     function teardown() {
       tearingDown = true;
+      clearTimeout(startDeadline);
       clearTimeout(handoverTimer);
       clearInterval(pingTimer);
+      for (const f of pendingMaterialFiles.splice(0)) f.release();
+      dropArriving();
       if (blackoutFlushTimer) { clearTimeout(blackoutFlushTimer); blackoutFlushTimer = null; }
       if (speechEndSettleTimer) { clearTimeout(speechEndSettleTimer); speechEndSettleTimer = null; }
       try { session?.close(); } catch (_) {}
