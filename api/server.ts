@@ -136,6 +136,7 @@ type ResumeToken = {
   lastExchangeAt: number;            // … vs the last logged turn: an older handle is missing turns
   digest: string;                    // fallback memory when a handle is missing or rejected
   logTail: SessionEntry[];
+  said?: number;
   elapsedMs: number;
   held?: string[];                   // typed or shared while no Gemini session could take it
   links?: string[];                  // linked pages still being fetched: the next connection fetches them

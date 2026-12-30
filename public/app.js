@@ -3416,7 +3416,7 @@ async function connect(opts = {}) {
 
       // Teacher transcript: new teacher turn — close any open student entry first.
       if (msg.type === "teacher_transcript" && msg.text) {
-        const before = unfinishedLine?.line === msg.line ? unfinishedLine.text : "";
+        const before = unfinishedLine && unfinishedLine.line === msg.line ? unfinishedLine.text : "";
         unfinishedLine = { line: msg.line, text: (before + msg.text).slice(-8000) };
         lastWordsHeardAt = Date.now();
         resetIdleTimer();
