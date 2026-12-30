@@ -24,6 +24,20 @@ for (const [language, texts] of Object.entries({
   German: ['Could you explain that in German?'], Hindi: ['OK. Switch from English to Hindi'],
   Arabic: ['change the language to Arabic, I am tired'], Portuguese: ['please say that again in Portuguese'],
 })) for (const text of texts) assert.equal(detectLanguageSwitchRequest(text), language, text);
+// every offered language can be asked in, for every other; a mention of one is never a request
+const ORDER = ['Simplified Chinese', 'English', 'Spanish', 'French', 'German', 'Portuguese', 'Hindi', 'Arabic'];
+for (const [names, asks, mentions] of [
+  ['中文 英语 西班牙语 法语 德语 葡萄牙语 印地语 阿拉伯语', ['请说{}。', '你能用{}解释一下吗？'], ['用{}来说，这叫水。', '我的朋友会说{}。', '他每天都说{}。', '我不会说{}。']],
+  ['chino inglés español francés alemán portugués hindi árabe', ['¿Puedes hablar en {}?', 'Habla en {}, por favor.', 'cambia a {}'], ['En {} esto se llama agua.', 'Mi amigo habla {}.', 'No cambies a {}.', 'Mi abuela, cuando se enfada, habla en {}.']],
+  ['chinois anglais espagnol français allemand portugais hindi arabe', ['Tu peux parler en {} ?', "Parle {}, s'il te plaît."], ['Mon ami parle {}.', 'Ne passe pas en {}.', 'En {} on appelle ça de l’eau.']],
+  ['Chinesisch Englisch Spanisch Französisch Deutsch Portugiesisch Hindi Arabisch', ['Kannst du mir das auf {} erklären?', 'Sprich bitte {}.'], ['Mein Freund spricht {}.', 'Wechsle nicht zu {}.', 'Auf {} heißt das Wasser.']],
+  ['chinês inglês espanhol francês alemão português híndi árabe', ['Você pode falar em {}?', 'Fale em {}, por favor.'], ['Meu amigo fala {}.', 'Não mude para {}.', 'Em {} isso se chama água.']],
+  ['चीनी अंग्रेज़ी स्पेनिश फ्रेंच जर्मन पुर्तगाली हिंदी अरबी', ['क्या आप {} में बोल सकते हैं?', 'कृपया {} में समझाइए।'], ['मेरा दोस्त {} बोलता है।', '{} में मत बोलो।', '{} में इसे पानी कहते हैं।']],
+  ['صينية إنجليزية إسبانية فرنسية ألمانية برتغالية هندية عربية', ['هل يمكنك التحدث بال{}؟', 'من فضلك تحدث بال{}.'], ['صديقي يتحدث ال{}.', 'لا تتحدث بال{}.', 'بال{} يسمى هذا ماء.']],
+] as [string, string[], string[]][]) names.split(' ').forEach((name, i) => {
+  for (const ask of asks) assert.equal(detectLanguageSwitchRequest(ask.replace('{}', name)), ORDER[i], ask.replace('{}', name));
+  for (const mention of mentions) assert.equal(detectLanguageSwitchRequest(mention.replace('{}', name)), null, mention.replace('{}', name));
+});
 // not requests: a lesson that mentions a language or a people
 for (const text of [
   'Let me explain how the French Revolution started in 1789.', "I'll explain the Chinese remainder theorem in three steps.",

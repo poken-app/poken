@@ -236,6 +236,8 @@ estimates are logged per teacher turn (`[Poken][Tokens]`).
   "explain how the French Revolution started" and "let's switch to Chinese dynasties". When in doubt it says
   no, because the student's own instructions also tell it to switch when asked. It took four tries: add
   phrases of both kinds to `scripts/test-language.ts` before changing it.
+  Asked in Spanish, French, German, Portuguese, Hindi or Arabic, the request must be a whole sentence
+  (`SWITCH_PHRASES`, plus polite words): a new phrasing goes into that table with a mention that must not match it.
 - **Auto-detection** — `dominantScript()` over a rolling 80-char window of *raw* teacher
   transcript text, before `enforceTranscriptLanguage` (which would otherwise strip the new
   script entirely). The window matters: Gemini streams CJK **one character per chunk**, so

@@ -282,6 +282,7 @@ const LANGUAGE_ALIASES: [string, string][] = [
   ['portuguese', 'Portuguese'], ['português', 'Portuguese'], ['portugues', 'Portuguese'], ['葡萄牙语', 'Portuguese'],
   ['hindi', 'Hindi'], ['हिंदी', 'Hindi'], ['हिन्दी', 'Hindi'], ['印地语', 'Hindi'],
   ['arabic', 'Arabic'], ['العربية', 'Arabic'], ['عربي', 'Arabic'], ['阿拉伯语', 'Arabic'],
+  ['西班牙文', 'Spanish'], ['法文', 'French'], ['德文', 'German'], ['葡萄牙文', 'Portuguese'], ['葡语', 'Portuguese'], ['印地文', 'Hindi'], ['阿拉伯文', 'Arabic'],
 ];
 // A request is a cue ("switch to", "can you speak", "explain that in", 用, 说) followed by a language that ends its
 // clause. Without that last part, "explain how the French Revolution started" and "let's switch to Chinese dynasties"
@@ -296,8 +297,68 @@ const REQUEST = new RegExp(`${VERB.replace('SAY', '(?<!es|how(?:do|does|would|ca
 const SPEAK = /(?:(?:^|[^\p{L}\p{N}])(?:ok|okay|alright|now|please|so|just|then|everyone|everybody|class|guys|let['’]?s)*|(?:can|could|will|would)(?:you|we)(?:guys|all|both|please|just)*|(?<!n['’]t|dont|donot|never)(?:want|need|like)(?:you|us)(?:all)?to|i(?:want|need|['’]?dlike|wouldlike)to)(?:speak|talk|try|use|backto)$/u;
 const REQUEST_IN_CLAUSE = new RegExp(`\\b${VERB.replace('SAY', '(?<!\\bhow (?:\\w+ ){0,3})(?:say|explain)')}\\b[^.,?!;:]{0,60}\\s${IN}\\s+$`);
 const CLAUSE_ENDS = /^\s*(?:$|[^\p{L}\p{N}\s-]|(?:please|now|instead|again|today|then|too|only|mode|slowly|ok|okay|if|when|until|but|so|because|since|thanks?|from (?:now|here)|right now|one more time|(?:to|with) (?:me|us)|for (?:me|us|now|this|a (?:bit|while|moment|minute)|the rest)|and (?:speak|talk|say|then|keep|continue|explain)|i|i['’]m|we|you|can|could|let['’]?s)(?![\p{L}\p{N}]))/u;
-const REQUEST_CJK = /(?<!(?:(?:[他她它人民国]|(?<!大)家|学生)们?)(?:都|会|也|只|能|可以|经常|通常|常|大多|多|一般|主要)*)(?<!(?<!要)不要|别|不用|不想|不再)(?:用|说|讲|说回|换回|切回|换成|改用|切换到|切换成|改成|换到)$/;
-const CLAUSE_ENDS_CJK = /^(?:$|[^\p{L}\p{N}]|[吗吧呢啊呀哦啦嘛了]|好[吗吧不]|讲|说(?!的|明)|回答|继续|解释|聊|教我|来(?!自)|可以|行|就|[跟和给](?:我|大家)|对话|交流|告诉|提问|问我|再|谢|试)/u;
+const REQUEST_CJK = /(?<!(?:(?:[他她它人民国]|(?<!大)家|学生|朋友|老师|同事|孩子|那里|这里|那边|这边|[爸妈哥姐弟妹])们?)(?:都|会|也|只|能|可以|经常|通常|常|大多|多|一般|主要|每天|平时|总是|一直|在家)*)(?<!(?<!要)不要|别|不用|不想|不再|(?<!会)不会|(?<!能)不能|不太会)(?:用|说|讲|说回|换回|切回|换成|改用|切换到|切换成|改成|换到)$/;
+const CLAUSE_ENDS_CJK = /^(?:$|[^\p{L}\p{N}]|[吗吧呢啊呀哦啦嘛了]|好[吗吧不]|讲|说(?!的|明)|回答|继续|解释|聊|教我|来(?![自说讲看])|可以|行|就|[跟和给](?:我|大家)|对话|交流|告诉|提问|问我|再|谢|试)/u;
+
+// The same in the other languages the app offers. Here the request has to be a sentence of its own, give or take polite
+// words: "my friend speaks French", "in French this is called…" and "don't switch to French" are then never one.
+// `names` are in the order of SWITCH_NAMES_ORDER, `ask` holds {L} where the name goes. Spaces do not count.
+const SWITCH_NAMES_ORDER = ['Simplified Chinese', 'English', 'Spanish', 'French', 'German', 'Portuguese', 'Hindi', 'Arabic'];
+const SWITCH_PHRASES: { names: string; polite: string; ask: string[] }[] = [
+  { // Spanish
+    names: '(chino|mandarín) inglés (español|castellano) francés alemán portugués hindi árabe',
+    polite: 'por favor|porfa|ahora|sí|vale|bueno|ok|okay|oye|entonces|mejor|a partir de ahora|desde ahora|otra vez|de nuevo|un momento|un rato|si puedes|gracias|ya|y',
+    ask: ['(habla|hable|hablen|hablad) en {L}', '(cambia|cambie|cambiad|cambiemos|cambiamos|cambiar) (a|al) {L}', 'hablemos (en)? {L}',
+      '(explica|explícalo|explícame|explique|dilo|dime|responde|contesta|repite|repítelo|sigue|sigamos|continúa|continuemos|enséñame) (eso|esto|lo|me|todo|otra vez|de nuevo)? en {L}',
+      '(puedes|puede|podrías|podría|pueden|podemos|podríamos|quiero que|quisiera que|me gustaría que|vamos a|quiero) (me|lo|me lo)? (hablar|hables|hablemos|explicar|expliques|decir|seguir|continuar|cambiar|responder|repetir) (me|lo|melo|eso)? (en|a|al)? {L}',
+      'en {L} por favor'],
+  },
+  { // French
+    names: '(chinois|mandarin) anglais espagnol français allemand portugais hindi arabe',
+    polite: "s'il te plaît|s'il vous plaît|stp|svp|maintenant|alors|d'accord|ok|okay|bon|merci|encore|encore une fois|plutôt|à partir de maintenant|désormais|et",
+    ask: ['(parle|parlez|parlons) (moi|nous)? (en)? {L}', '(passe|passez|passons|change|changez|changeons) (au|à l\'|en|pour le|pour l\') {L}',
+      "(explique|expliquez|répète|répétez|réponds|répondez|continue|continuez|continuons|dis|dites) (moi|ça|le|nous)? (encore|encore une fois)? en {L}",
+      "(peux tu|tu peux|pouvez vous|vous pouvez|pourrais tu|pourriez vous|on peut|pouvons nous|est ce qu'on peut|est ce que tu peux|est ce que vous pouvez|je voudrais que tu|j'aimerais que tu|je veux que tu) (me|nous|le|l'|me l')? (parler|parles|expliquer|expliques|répondre|continuer|passer|répéter) (ça|le)? (en|au|à l')? {L}",
+      'en {L} (s\'il te plaît|s\'il vous plaît)'],
+  },
+  { // German
+    names: 'chinesisch englisch spanisch französisch deutsch portugiesisch hindi arabisch',
+    polite: 'bitte|jetzt|mal|ab jetzt|ab sofort|von jetzt an|ok|okay|also|dann|danke|noch mal|nochmal|lieber|und',
+    ask: ['(sprich|sprecht|sprechen sie|sprechen wir|red|rede|reden wir) (bitte|jetzt|mal)? (auf)? {L}',
+      '(kannst du|könnt ihr|können sie|können wir|lass uns|lasst uns) (bitte|jetzt|mal)? (das|es|mir|uns)? (das|es|mir|uns)? (bitte)? (auf)? {L} (sprechen|reden|erklären|antworten|sagen|weitermachen|wechseln)',
+      '(wechsle|wechsel|wechseln sie|wechseln wir) (bitte)? (zu|auf|ins) {L}',
+      '(erklär|erkläre|erklären sie|antworte|sag|wiederhole|mach weiter|weiter) (das|es)? (mir|uns)? (bitte|mal|noch mal)? auf {L}', 'auf {L} bitte'],
+  },
+  { // Portuguese
+    names: '(chinês|mandarim) inglês espanhol francês alemão português (hindi|híndi) árabe',
+    polite: 'por favor|agora|então|ok|okay|tá|está bem|obrigado|obrigada|de novo|outra vez|a partir de agora|e',
+    ask: ['(fale|fala|falem|vamos falar|falemos) em {L}', '(mude|muda|mudar|troque|troca|vamos mudar) (para|pra|pro) (o)? {L}',
+      '(explique|explica|responda|responde|repita|repete|continue|continua|diga) (isso|me|de novo)? em {L}',
+      '(pode|podes|poderia|podemos|você pode|você poderia|quero que você|gostaria que você|vamos|quero) (me)? (falar|fale|explicar|explique|responder|continuar|repetir|mudar) (isso)? (em|para)? {L}',
+      'em {L} por favor'],
+  },
+  { // Hindi
+    names: '(चीनी|मंदारिन) (अंग्रेज़ी|इंग्लिश) (स्पेनिश|स्पैनिश) (फ्रेंच|फ्रांसीसी) जर्मन पुर्तगाली (हिंदी|हिन्दी) अरबी',
+    polite: 'कृपया|प्लीज़|अब|अब से|ज़रा|ठीक है|क्या|आप|तुम|हम|चलो|आइए|ना|फिर से|इसे|यह|मुझे|धन्यवाद',
+    ask: ['{L} (में|भाषा में)? (बोलो|बोलिए|बोलिये|बोलें|बात करो|बात करिए|बात कीजिए|बात करें|बात करते हैं|समझाओ|समझाइए|समझाएं|जवाब दो|जवाब दीजिए|बताओ|बताइए|जारी रखो|जारी रखें|पढ़ाओ|पढ़ाइए)',
+      '{L} (में|भाषा में)? (बोल|बात कर|समझा|बता|जवाब दे) (सकते|सकती) (हो|हैं)', '{L} (में)? (स्विच करो|स्विच करें|बदलो|बदलें|बदल दीजिए)', '{L} में (कृपया|प्लीज़)'],
+  },
+  { // Arabic
+    names: '(صينية|صيني) (إنجليزية|انكليزية|إنجليزي) (إسبانية|اسباني) (فرنسية|فرنسي) (ألمانية|ألماني) (برتغالية|برتغالي) (هندية|هندي) (عربية|عربي)',
+    polite: 'من فضلك|لو سمحت|رجاء|رجاءً|الآن|حسنا|طيب|من الآن|شكرا|مرة أخرى|و',
+    ask: ['(تحدث|تكلم|تحدثي|تكلمي|اشرح|اشرحها|أجب|رد|أكمل|استمر|تابع|قل|أعد) (معي|لي|ذلك|هذا)? (باللغة ال|بال|ب) {L}',
+      '(هل)? (يمكنك|تستطيع|بإمكانك|ممكن) (أن)? (تتحدث|التحدث|تتكلم|الكلام|تشرح|الشرح|تجيب) (معي|لي|ذلك)? (باللغة ال|بال|ب|ال)? {L}',
+      '(لنتحدث|لنتكلم|دعنا نتحدث|فلنتحدث|هيا نتحدث) (باللغة ال|بال|ب) {L}',
+      '(حول|غير|انتقل|لننتقل|بدل) (اللغة)? (إلى اللغة ال|إلى ال|إلى|لل) {L}', '(باللغة ال|بال|ب) {L} (من فضلك|لو سمحت)'],
+  },
+];
+/** Letters only, without accents, so that neither a split word nor "ingles" for "inglés" hides a request. */
+const bare = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f\u093c\u064b-\u065f]/g, '');
+const pattern = (s: string) => bare(s).replace(/[\s'’]+/g, '');
+const SWITCH_REQUESTS = SWITCH_PHRASES.flatMap(({ names, polite, ask }) => names.split(' ').map((name, i) => {
+  const filler = `(?:${pattern(polite)})*`;
+  return [new RegExp(`^${filler}(?:${ask.map(a => pattern(a).replaceAll('{l}', pattern(name))).join('|')})${filler}$`), SWITCH_NAMES_ORDER[i]] as const;
+}));
 
 /** The language the teacher asked to switch to, or null. */
 export function detectLanguageSwitchRequest(text: string): string | null {
@@ -314,6 +375,12 @@ export function detectLanguageSwitchRequest(text: string): string | null {
       if (!CLAUSE_ENDS.test(lower.slice(end, end + 30))) continue;
       if (REQUEST.test(before) || SPEAK.test(before) || REQUEST_IN_CLAUSE.test(lower.slice(Math.max(0, at[i] - 90), at[i]))) return lang;
     }
+  }
+  // Commas do not end a sentence here: "when she is angry, speaks French" would become a request.
+  for (const sentence of lower.split(/[.!?;…。！？؟।¿¡\n]+/)) {
+    const said = bare(sentence).replace(/[^\p{L}\p{M}]+/gu, '');
+    const found = SWITCH_REQUESTS.find(([re]) => re.test(said));
+    if (found) return found[1];
   }
   return null;
 }
