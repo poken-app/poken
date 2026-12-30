@@ -473,9 +473,9 @@
       failUpload(`Too big (max ${MAX_UPLOAD_MB} MB)`, 4000);
       return;
     }
-    if (waiting) delete waiting.upload;   // a file picked meanwhile is the newer one
     setUpload("busy", "Reading…");
     const mine = ++uploads, began = Date.now();
+    if (waiting) delete waiting.upload;   // a file picked meanwhile is the newer one
     try {
       const res = await fetch("/api/learn/material", {
         method: "POST",
