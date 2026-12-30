@@ -37,6 +37,9 @@ Append decisions here as they are made (date, decision, why).
   "Preparing your session" and the reflection show "Stop waiting" after 30 s. Stopping keeps the lesson for Resume.
 - 2026-12-28: **"You taught this" goes only to explanations the lesson was given** (in its notes and in the index of the
   first 60). Which of them were really covered would need a change to the reflection prompt.
+- 2026-12-30: **Diagrams are labelled in the learner's language.** The words around them stay English like the rest of
+  the page. How well the image model draws each script cannot be tested without live calls: after the deploy the owner
+  looks at one Arabic, one Hindi and one Chinese diagram, and if labels are garbled we go back to English for that script.
 - 2026-12-28: **A lesson stored in the browser carries its owner**, checked when it is read. A lesson started signed out
   belongs to whoever signs in first; nobody else is offered its Resume or gets its open questions.
 - 2026-12-28: **A Learn topic keeps its ids through a sign-out.** The same person coming back saves over the same rows.

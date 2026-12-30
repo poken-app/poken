@@ -418,11 +418,11 @@ const checks = {
     for (const id of ['setupGiveUpBtn', 'reflectionGiveUpBtn']) assert.ok(css.includes(`class="pk-giveup" id="${id}">Stop waiting</button>`), id);
     assert.match(css, /@keyframes pk-giveup \{ to \{ visibility: visible; \} \}/);
   },
-  'Learn: a picture whose save hangs does not keep Learning up': async () => {
-    const b = browser(), c = b.ctx, made = [];
+  'Learn: a picture whose save hangs does not keep Learning up, and is asked for in the learner\'s language': async () => {
+    const b = browser(), c = b.ctx, made = []; let asked;
     const make = c.document.createElement; c.document.createElement = t => { const e = make(t); made.push(e); return e; };
     c.pokenStore = { onAuthChange: cb => { c.auth = cb; }, listTopics: async () => [], createTopic: async t => t.id, saveNode: async () => true, uploadDiagram: () => new Promise(() => {}) };
-    c.fetch = async url => url.includes('visual') ? { ok: true, json: async () => ({ base64: 'aGk=', mimeType: 'image/png' }) }
+    c.fetch = async (url, o) => url.includes('visual') ? (asked = JSON.parse(o.body), { ok: true, json: async () => ({ base64: 'aGk=', mimeType: 'image/png' }) })
       : new Response('data: {"text":"Cells are small."}\n\ndata: {"done":true}\n\n');
     b.load('learn.js'); c.auth({ id: 'u' });
     b.el('learnTopic').value = 'Cells'; await b.el('learnForm').fire('submit'); await wait(30);
@@ -431,8 +431,10 @@ const checks = {
     root.querySelectorAll = () => [block];
     c.document.getSelection = () => ({ rangeCount: 1, removeAllRanges() {}, getRangeAt: () => ({ startContainer: block, endContainer: block, intersectsNode: () => true, getBoundingClientRect: () => ({ left: 0, top: 0, width: 1 }) }) });
     b.el('learn-screen').style.display = 'block'; await c.document.fire('selectionchange', {});
+    b.el('learnLanguage').value = 'Arabic';
     b.el('learnVisualBtn').click(); await wait(30);
     assert.equal(b.run('document.getElementById("learnGoBtn").disabled'), false);
+    assert.equal(asked.language, 'Arabic');
   },
   'Learn: nothing is asked about a mark that a retry saved, or one on a topic that is gone': async () => {
     for (const gone of [false, true]) {

@@ -281,7 +281,7 @@ export function registerLearnRoutes(app: Hono, ai: GoogleGenAI, normalizeLanguag
     });
   });
 
-  // "Get images": POST { topic, selection, parentText } → { base64, mimeType }
+  // "Get images": POST { topic, selection, parentText, language } → { base64, mimeType }
   app.post('/api/learn/visual', async (c) => {
     let body: any;
     try { body = await c.req.json(); } catch { return c.json({ error: 'Invalid JSON' }, 400); }
@@ -289,9 +289,10 @@ export function registerLearnRoutes(app: Hono, ai: GoogleGenAI, normalizeLanguag
     const selection = clean(body?.selection, 600);   // an image prompt needs the idea, not paragraphs
     const parentText = block(body?.parentText, 2_000);
     if (!topic || !selection) return c.json({ error: 'topic and selection required' }, 400);
+    const language = normalizeLanguage(body?.language ?? null);
     const prompt = `Draw a clear, accurate educational diagram that explains "${selection}" (topic: ${topic}).
 Context it appeared in: ${parentText}
-Style: clean flat-vector textbook illustration on a white background, simple shapes, arrows showing flow or cause and effect, a few short legible labels in English. No title banner, no decorative clutter, no photorealism.`;
+Style: clean flat-vector textbook illustration on a white background, simple shapes, arrows showing flow or cause and effect, a few short legible labels in ${language}. No title banner, no decorative clutter, no photorealism.`;
     try {
       const result = await ai.models.generateContent({
         model: IMAGE_MODEL,
