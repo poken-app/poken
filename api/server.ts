@@ -394,9 +394,12 @@ const NEGATIONS: Record<string, RegExp> = {
 /** The digit numbers in the order written, and how many negations. Number words are left to the prompt. */
 function numbersAndNegations(text: string, language: string): string {
   const negation = NEGATIONS[language] ?? NEGATIONS.English;
+  // In these "," is the decimal sign and "." or a space sets off thousands: German "3,141" is pi, "3.141" is not.
+  const thousands = /^(?:Spanish|French|German|Portuguese)$/.test(language)
+    ? /(?<![\d.,])[1-9]\d{0,2}(?:[. ]\d{3})+(?!\d)/g : /(?<![\d.])\d+(?:[,٬]\d{3})+(?!\d)/g;
   let s = text.normalize('NFKC').toLowerCase()
     .replace(/[٠-٩۰-۹०-९]/g, d => { const code = d.charCodeAt(0); return String(code >= 0x966 && code <= 0x96f ? code - 0x966 : code & 15); })
-    .replace(/(?<=\d)[,٬](?=\d{3}(?!\d))/g, '')
+    .replace(thousands, n => n.replace(/\D/g, ''))
     .replace(/(\d)(?:[,.٫]| \. )(?=\d)/g, '$1.') // "3 . 5" is one number, "3, 5" two
     .replace(/(?<!\p{L})(?:minus|menos|moins|negative|negativo)(?!\p{L})|माइनस|سالب|负/gu, '-');
   // A dash after a number is a range or a subtraction ("3-5", "5 - 3"), not a sign.

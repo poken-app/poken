@@ -44,7 +44,8 @@ Append decisions here as they are made (date, decision, why).
   new ids at sign-out, as before, saved the whole topic twice.
 - 2026-12-29: **A tidied transcript line that changes a digit number, or gains or loses a negation, is dropped** and the
   line as heard stays. The prompt asks the model not to convert between number words and digits; a conversion is refused.
-  A spoken minus directly before a digit counts as the sign. It knowingly misses: a number word changed to another number
+  A spoken minus directly before a digit counts as the sign. In
+  Spanish, French, German and Portuguese "," is the decimal sign and "." or a space sets off thousands. It knowingly misses: a number word changed to another number
   word, a negation moved to another clause, "not" swapped for "never", "un-"/"ir-" words, Arabic ما, units.
 - 2026-12-29: **A lost connection is retried for 90 seconds; a refusal three times.** A drop of up to a minute should heal
   without the teacher doing anything, and the waits reach at most 15 seconds, so one that long is back within the 90. A
