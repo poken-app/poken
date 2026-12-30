@@ -2177,6 +2177,34 @@ const checks = {
     assert.equal(p.run('lastError'), null);
     p.run('disconnect(true)');
   },
+  'a lesson that is over leaves no ping timer on the server': async () => {
+    const set = globalThis.setInterval, clear = globalThis.clearInterval, beats = new Set();
+    try {
+      globalThis.clearInterval = t => { beats.delete(t); clear(t); };
+      for (const how of ['leave', 'End']) {
+        const p = await lesson(() => { globalThis.setInterval = (f, ms) => { const t = set(f, ms); if (ms === 10_000) beats.add(t); return t; }; });
+        globalThis.setInterval = set;
+        assert.equal(beats.size, 1);
+        p.type('hi'); await until('token', () => p.run('!!resumeToken'));
+        if (how === 'leave') p.run('disconnect(true)'); else await p.el('stopBtn').click();
+        await until(`the timer to be cleared after ${how}`, () => !beats.size, 3_000);
+      }
+    } finally { globalThis.setInterval = set; globalThis.clearInterval = clear; }
+  },
+  'refusals of a lesson that was given up are not counted against the next': async () => {
+    const p = await droppable();
+    cfg.refuse = () => true;
+    try {
+      p.sockets[0].terminate();
+      await until('giving up', () => p.run('ws === null'));
+      p.run('clearTimeout(setupTimer); showSetup()');
+      const n = p.sockets.length;
+      await p.el('resumeSessionBtn').click();
+      await until('giving up again', () => p.run('ws === null'));
+      assert.equal(p.sockets.length - n, 3);
+    } finally { cfg.refuse = undefined; }
+    p.run('clearTimeout(setupTimer)');
+  },
   'a network drop much longer than three tries heals by itself, and keeps the line typed during it': async () => {
     const p = await droppable();
     p.net.state = 'down'; p.sockets[0].terminate();
