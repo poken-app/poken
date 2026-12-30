@@ -216,6 +216,7 @@ const RESUME_WINDOW_MS    = 90_000; // a network that is down is tried for this 
 const RESUME_MAX_DELAY_MS = 10_000;
 const RESUME_OPEN_MS      = 15_000; // one attempt's own end: a socket can sit unopened for minutes,
 const RESUME_READY_MS     = 45_000; // or open and then never hear that the lesson is ready
+const SILENCE_MS          = 25_000; // the server sends something every 10 s at least
 const STABLE_SESSION_MS   = 60_000; // Gemini can accept a session and then close it, so session_ready alone proves nothing
 const STORED_SESSION_KEY  = "poken_session";
 const STORED_SESSION_TTL_MS = 15 * 60 * 1000;
@@ -3102,7 +3103,8 @@ async function connect(opts = {}) {
   sock.binaryType = "arraybuffer";
   ws = sock;
   let attemptTimer = null;
-  // A reconnect that hears nothing is ended here. close() alone can take as long as the network does to
+  let ready = false, beats = false;   // beats: this server sends pings, so silence means something
+  // A reconnect or a lesson that hears nothing is ended here. close() alone can take as long as the network does to
   // report it, so onclose is run at once.
   const abandon = () => {
     if (ws !== sock) return;
@@ -3208,6 +3210,8 @@ async function connect(opts = {}) {
   sock.onmessage = async event => {
     const stale = ws !== sock;
     if (stale && oldWs !== sock) return; // a socket we've fully abandoned
+    // Without a token there is nothing to reconnect with, so the socket is left alone.
+    if (!stale && beats && ready && resumeToken) endAttemptIn(SILENCE_MS);
 
     // Binary audio
     if (event.data instanceof ArrayBuffer) { await playPcm24k(event.data); return; }
@@ -3216,13 +3220,18 @@ async function connect(opts = {}) {
     try {
       const msg = JSON.parse(event.data);
       if (stale && !STALE_SOCKET_OK.has(msg.type)) return;
+      if (msg.type === "ping") {
+        beats = true;
+        if (ready && resumeToken) endAttemptIn(SILENCE_MS);
+        return;
+      }
 
       // Session is ready: server has created the Live session with pre-session materials in context; start mic/camera/timer now
       if (msg.type === "session_ready") {
         debugLog('info', resuming ? 'Session resumed' : 'Gemini Live session ready');
         const setupLoading = document.getElementById("setup-loading");
         if (setupLoading) { setupLoading.classList.remove("visible"); setupLoading.style.display = "none"; }
-        sessionReady = true;
+        sessionReady = ready = true;
         clearTimeout(attemptTimer);
         lastError = null; // a lesson that is back must not blame its next ending on this one
         lastWordsHeardAt = Date.now();

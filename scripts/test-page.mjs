@@ -2011,6 +2011,42 @@ const checks = {
       assert.equal(back.b.el('materials').value, notes);
     }
   },
+  'a connection that goes silent without closing is noticed, and the line typed into it arrives': async () => {
+    const real = globalThis.setInterval;
+    globalThis.setInterval = (f, ms) => real(f, ms === 10_000 ? 50 : ms);   // the server's ping
+    let p;
+    try {
+      p = await lesson(p => {
+        const later = p.ctx.setTimeout; p.ctx.setTimeout = (f, ms) => later(f, ms === 25_000 ? 400 : ms);
+      });
+    } finally { globalThis.setInterval = real; }
+    p.type('hi'); await until('token', () => p.run('!!resumeToken'));
+    await wait(600);   // longer than the silence allowed: the pings keep it
+    assert.equal(p.sockets.length, 1);
+    p.sockets[0].onmessage = null;   // nothing more arrives, and no close event
+    p.type('TYPEDINTOSILENCE');
+    await until('a new connection', () => p.sockets.length > 1 && !p.run('handoverInProgress'));
+    await until('the typed line', () => JSON.stringify(live.at(-1).got).includes('TYPEDINTOSILENCE'));
+    p.run('disconnect(true)');
+  },
+  'a handover whose new connection hangs is given its own end and tried again': async () => {
+    const p = await droppable({ open: 100 });
+    p.net.state = 'hang'; p.run('beginClientHandover(null, "test")');
+    await until('a second try', () => p.sockets.length > 2);
+    p.net.state = 'up';
+    await until('the lesson back', () => !p.run('handoverInProgress'));
+    p.run('disconnect(true)');
+  },
+  'End pressed while the network is down gets the reflection once it is back': async () => {
+    const p = await droppable();
+    p.net.state = 'down'; p.sockets[0].terminate();
+    await until('a few tries', () => p.sockets.length > 5);
+    await p.el('stopBtn').click();
+    await until('a few more', () => p.sockets.length > 8);
+    p.net.state = 'up';
+    await until('the reflection', () => got(p, 'reflection').length);
+    p.run('disconnect(true)');
+  },
   'a network drop much longer than three tries heals by itself, and keeps the line typed during it': async () => {
     const p = await droppable();
     p.net.state = 'down'; p.sockets[0].terminate();
