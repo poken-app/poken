@@ -124,6 +124,8 @@ server answered with an error) or three sessions the server gave up on within a 
 counter for drops and refusals, either Gemini closing every session reconnected forever, or two short Wi-Fi drops ended
 a lesson. `resumeFailures` only sets how long to wait. Each attempt ends itself if the socket has not opened in 15 s,
 or the lesson is not ready 45 s after that.
+A browser cannot see WebSocket pings, so the server also sends `{type:'ping'}` every 10 s, and a page that has had one
+drops a lesson socket silent for 25 s. A lesson whose owner has signed out ends instead of reconnecting.
 A replaced Gemini session can still deliver messages: only the teacher's words are used from it.
 Words typed while no Gemini session could take them (`heldTexts`) travel in the token too, limited again on the way in
 because the token is whatever the page sends.

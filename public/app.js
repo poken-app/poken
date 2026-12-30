@@ -274,6 +274,13 @@ window.addEventListener("beforeunload", e => {
 
 let accountId, lessonAccount; // who is signed in, and who started the lesson
 let resumedLearnTopic = null; // the Learn tree does not survive a reload; which topic it was must
+const ownerGone = () => !!lessonAccount && lessonAccount !== accountId;
+/** A lesson does not reconnect for whoever is at the computer after its owner has signed out. */
+function endForSignOut() {
+  lastError = "You are signed out, so the lesson was not reconnected.";
+  disconnect();
+}
+
 function storeSessionForResume() {
   // A lesson still running after its owner left must not come back as the next person's "Resume last session".
   if (!resumeToken || (lessonAccount && lessonAccount !== accountId)) return;
@@ -2366,7 +2373,7 @@ function startIdleCheck() {
   lastActivityTimestamp = Date.now();
   if (idleCheckInterval) return;
   idleCheckInterval = setInterval(() => {
-    if (!wsOpen() || awaitingReflection) return; // it can take two minutes, and nothing is asked of the teacher
+    if (!wsOpen() || handoverInProgress || awaitingReflection) return; // it can take two minutes, and nothing is asked of the teacher
     if (timeoutModal?.classList.contains("visible")) return;
     if (Date.now() - lastActivityTimestamp >= IDLE_WARN_MS) showTimeoutModal();
   }, IDLE_CHECK_MS);
@@ -2748,6 +2755,7 @@ window.addEventListener("DOMContentLoaded", () => {
     lessonAccount ||= user?.id; // a lesson begun signed out becomes that of whoever signs in during it
     accountId = user?.id;
     storeSessionForResume();   // a guest's lesson has an owner from here on
+    if (handoverInProgress && ownerGone()) endForSignOut();
     updateResumeButton();
     if (!before || before === accountId) return;
     customTopic.value = materialsEl.value = "";
@@ -3153,6 +3161,7 @@ async function connect(opts = {}) {
     if (ws !== sock) return; // replaced by a handover — ignore
     debugLog('error', `WebSocket closed (code ${ev.code}${ev.reason ? ': ' + ev.reason : ''})`);
     resetMaterialAnalyses(sessionReady && !!resumeToken);
+    if (ownerGone()) return endForSignOut();
     // Speech sent into a connection that was already dead is gone, and only the missing transcript shows it.
     // A typed line it had taken is known to the next session, which waits for the teacher to speak first.
     if (sessionReady && !handoverInProgress && !awaitingReflection && (Date.now() - typedUnanswered < 120_000 || (lastSpeechFrameTime - lastWordsHeardAt > 3000
