@@ -2106,6 +2106,36 @@ const checks = {
       p.run('clearTimeout(setupTimer)');
     }
   },
+  'a second drop long after the first still gets the reflection': async () => {
+    const p = await droppable();
+    let skew = 0; p.ctx.skew = () => skew;
+    p.run('{ const real = Date.now; Date.now = () => real() + skew(); }');
+    p.net.state = 'down'; p.sockets[0].terminate();
+    await until('retrying', () => p.sockets.length > 2);
+    p.run('awaitingReflection = true');   // End was pressed, and the reflection is still being written
+    p.net.state = 'up';
+    await until('the lesson back', () => !p.run('handoverInProgress'));
+    assert.deepEqual([p.run('outageSince'), p.run('resumeFailures'), p.run('refusals')], [0, 0, 0]);
+    skew = 100_000;
+    const n = p.sockets.length; p.sockets.at(-1).terminate();
+    await until('another try', () => p.sockets.length > n);
+    assert.equal(p.run('lastError'), null);
+    p.run('disconnect(true)');
+  },
+  'a planned handover does not reconnect the lesson of an owner who has signed out': async () => {
+    let auth;
+    const p = page(port); cfg.openDelay = 100;
+    p.ctx.pokenAuth = { onAuthChange: f => { auth = f; } };
+    p.fire('DOMContentLoaded'); auth({ id: 'a' });
+    await p.run('connect()'); await until('lesson', () => p.run('sessionReady'));
+    p.run(`wsSend(JSON.stringify({ type: 'text_input', text: 'hi' }))`); await until('token', () => p.run('!!resumeToken'));
+    auth(null);
+    p.run('beginClientHandover(null, "test")');
+    await wait(100);
+    assert.equal(p.sockets.length, 1);
+    assert.equal(p.run('ws || resumeToken'), null);
+    p.run('clearTimeout(setupTimer)');
+  },
   'a network drop much longer than three tries heals by itself, and keeps the line typed during it': async () => {
     const p = await droppable();
     p.net.state = 'down'; p.sockets[0].terminate();

@@ -3059,6 +3059,9 @@ async function connect(opts = {}) {
   // In-session handover: the session screen is already up, so nothing on it is reset.
   const freshScreen = !resuming || (sessionScreen.style.display !== "flex" && !awaitingReflection);
 
+  // Every reconnect of a lesson on screen comes through here: a retry, and a planned handover.
+  if (!freshScreen && ownerGone()) return endForSignOut();
+
   if (freshScreen) {
     lessonAccount = accountId;
     lastError = null;
@@ -3164,7 +3167,6 @@ async function connect(opts = {}) {
     if (ws !== sock) return; // replaced by a handover — ignore
     debugLog('error', `WebSocket closed (code ${ev.code}${ev.reason ? ': ' + ev.reason : ''})`);
     resetMaterialAnalyses(sessionReady && !!resumeToken);
-    if (ownerGone()) return endForSignOut();
     // Speech sent into a connection that was already dead is gone, and only the missing transcript shows it.
     // A typed line it had taken is known to the next session, which waits for the teacher to speak first.
     if (sessionReady && !handoverInProgress && !awaitingReflection && (Date.now() - typedUnanswered < 120_000 || (lastSpeechFrameTime - lastWordsHeardAt > 3000
@@ -3250,10 +3252,9 @@ async function connect(opts = {}) {
         updateActivity();
         startIdleCheck();
         clearTimeout(stableTimer);
-        if (!awaitingReflection) {
-          resumeFailures = refusals = outageSince = 0; // the outage is over
-          stableTimer = setTimeout(() => { stableTimer = null; shortSessions = 0; }, STABLE_SESSION_MS);
-        }
+        // Ready is the end of an outage, reflection or not: the next drop is a new one.
+        resumeFailures = refusals = outageSince = 0;
+        stableTimer = setTimeout(() => { stableTimer = null; shortSessions = 0; }, STABLE_SESSION_MS);
         if (!resuming && sessionLearnNotes) {
           showSessionToast("Your student has read your Learn notes on this topic", "success");
           hideSessionToastIn(4000);
