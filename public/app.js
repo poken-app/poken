@@ -3350,7 +3350,7 @@ async function connect(opts = {}) {
       }
 
       // Handover / resume bookkeeping
-      if (msg.type === "session_context") { materialsContext = msg.materialsContext || ""; }
+      if (msg.type === "session_context") { materialsContext = msg.materialsContext || ""; storeSessionForResume(); }
       if (msg.type === "typed_ok") { unheard.shift(); typedUnanswered = Date.now(); }
       if (msg.type === "notice" && msg.message) {
         showProblem(msg.message);

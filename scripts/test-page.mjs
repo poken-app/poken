@@ -876,6 +876,18 @@ const checks = {
     assert.equal(p.el('sessionToast').textContent, 'Switched to Hindi');
     p.run('disconnect(true)');
   },
+  'a file shared just before a reload is in the lesson stored for Resume': async () => {
+    const p = await lesson();
+    p.ctx.Blob = Blob;
+    p.run('readFileBase64 = async () => "aGk="');
+    p.type('hello'); await until('a stored lesson', () => p.run('loadStoredSession()'));
+    await wait(1_000);
+    p.ctx.a = Object.assign(new Blob(['hi'], { type: 'text/plain' }), { name: 'F1MARK.txt' });
+    p.run('sendSessionMaterialFile(a)');
+    await until('the answer', () => got(p, 'material_processed').length);
+    assert.match(p.run('loadStoredSession().materialsContext'), /F1MARK/);
+    p.run('disconnect(true)');
+  },
   'a file the student does not have is not listed, and one shared before the lesson is ready is refused': async () => {
     const p = await lesson();
     p.ctx.Blob = Blob;
