@@ -70,32 +70,37 @@ export async function processVideoMaterial(
     throw new Error(`Failed to upload video: ${e.message}`);
   }
 
-  console.log(`[Video] Waiting for File API processing...`);
-  await waitForFileActive(ai, fileName, (elapsed, state) => {
-    console.log(`[Video] Still processing... (${elapsed}s elapsed, state: ${state})`);
-  });
-  console.log(`[Video] File is ACTIVE and ready`);
-
-  console.log(`[Video] Running analysis...`);
   try {
-    const gen = await ai.models.generateContent({
-      model: FAST_MODEL,
-      contents: [{
-        role: 'user',
-        parts: [
-          { fileData: { fileUri, mimeType: mime } },
-          { text: VIDEO_ANALYSIS_PROMPT },
-        ],
-      }],
+    console.log(`[Video] Waiting for File API processing...`);
+    await waitForFileActive(ai, fileName, (elapsed, state) => {
+      console.log(`[Video] Still processing... (${elapsed}s elapsed, state: ${state})`);
     });
-    const raw = (gen.text || '').trim();
-    // Blocked or empty: a result would be a bare heading, reported as a video that was read.
-    if (!raw) throw new Error('no text came back');
-    console.log(`[Video] Analysis complete: ${raw.length} chars`);
-    // Kept whole: picking it apart by heading dropped chapter lines written a little differently.
-    return { text: raw, filename, cut: cutMark(gen).trim() };
-  } catch (e: any) {
-    throw new Error(`Video analysis failed: ${e.message}`);
+    console.log(`[Video] File is ACTIVE and ready`);
+
+    console.log(`[Video] Running analysis...`);
+    try {
+      const gen = await ai.models.generateContent({
+        model: FAST_MODEL,
+        contents: [{
+          role: 'user',
+          parts: [
+            { fileData: { fileUri, mimeType: mime } },
+            { text: VIDEO_ANALYSIS_PROMPT },
+          ],
+        }],
+      });
+      const raw = (gen.text || '').trim();
+      // Blocked or empty: a result would be a bare heading, reported as a video that was read.
+      if (!raw) throw new Error('no text came back');
+      console.log(`[Video] Analysis complete: ${raw.length} chars`);
+      // Kept whole: picking it apart by heading dropped chapter lines written a little differently.
+      return { text: raw, filename, cut: cutMark(gen).trim() };
+    } catch (e: any) {
+      throw new Error(`Video analysis failed: ${e.message}`);
+    }
+  } finally {
+    // Not awaited: the delete must never delay or replace the result. Google drops a missed file later.
+    ai.files.delete({ name: fileName }).catch((e) => console.warn(`[Video] Could not delete ${fileName}: ${e.message}`));
   }
 }
 
