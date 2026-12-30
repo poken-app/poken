@@ -35,9 +35,9 @@ for (const [text, language] of [
 ] as const) assert.equal(detectLanguageSwitchRequest(text), language, text);
 // orders after a word or two, "need", and words run together
 for (const [language, texts] of Object.entries({
-  'Simplified Chinese': ['现在用中文', '现在讲中文', '接下来用中文', '接下来说中文', '先用中文', '你用中文回答', 'I need you to explain in Chinese', 'switchtochinese', 'everyone explain it in Chinese please', 'Vale, habla en chino'],
-  English: ['现在说英语', '再用英语解释一下', 'i need to speak English', 'we need you to speak English', 'Please speakEnglish'],
-  French: ['给我用法语讲'], German: ['后面都说德语'], Spanish: ['下面用西班牙语'],
+  'Simplified Chinese': ['现在用中文', '现在讲中文', '接下来用中文', '接下来说中文', '先用中文', '你用中文回答', 'I need you to explain in Chinese', 'switchtochinese', 'everyone explain it in Chinese please', 'Vale, habla en chino', '中文够了现在说中文', '不如用中文', '要不说中文', '今天说中文', '请说Chinese吧', 'CanyouguysspeakChinese?', 'idontknowhowtosayitsopleaseswitchtochinese'],
+  English: ['we want you to speak English', '中文够了现在说英语', '要不说英语', '好的。Now we do this in English', '再用英语解释一下', 'i need to speak English', 'we need you to speak English', 'Please speakEnglish'],
+  French: ['给我用法语讲'], German: ['后面都说德语', '往后就用德语'], Spanish: ['下面用西班牙语', 'canyouspeakspanish', 'we want you to speak Spanish'],
 })) for (const text of texts) assert.equal(detectLanguageSwitchRequest(text), language, text);
 // each of these is stopped by one objection only: the name is not the language to speak, past, someone else, a condition
 for (const text of ['Please look at the French', '昨天请用中文', 'Please, they speak French', 'If it rains we will speak French, please', 'Habla en inglés si hablas, por favor no',
