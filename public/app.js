@@ -206,6 +206,7 @@ let resumeFailures     = 0;    // failed attempts since the lesson was last read
 let refusals           = 0;    // those the server answered with a refusal, which more waiting will not change
 let outageSince        = 0;    // when the connection was lost; 0 while there is one
 let outageDue          = 0;    // when the latest timer of a lesson or a retry was due
+let onlineRestarted    = false; // the 90 seconds were started again once, for the network coming back
 let abandonAttempt     = null; // ends the reconnect now being made, as if it had closed
 let shortSessions      = 0;    // sessions in a row that the server gave up on soon after they were ready, or asks for one reflection lost
 let stableTimer        = null; // running while a new connection is too young to count as recovered
@@ -2960,6 +2961,7 @@ function disconnect(keepScreen = false) {
   resumeFailures = 0;
   refusals = 0;
   outageSince = 0;
+  onlineRestarted = false;
   shortSessions = 0;
   resumeToken = null;
   materialsContext = "";
@@ -3015,7 +3017,7 @@ const typedLines = () => [...unheard, ...handoverQueue].filter(f => typeof f ===
  *  coming up, so the outage counts from now. Asked when a timer fires and when a socket closes, as either can come
  *  first on waking. Forgiven once: the same due time never excuses a later wait. */
 function forgiveSleep() {
-  if (!outageSince || Date.now() - outageDue <= 30_000) return;
+  if (!outageSince || Date.now() - outageDue <= 10_000) return;
   outageSince = Date.now();
   outageDue = Infinity;
 }
@@ -3043,7 +3045,8 @@ function scheduleResume(reason) {
 // The network is back: try at once, and count the outage from here.
 window.addEventListener("online", () => {
   if (!outageSince) return;
-  outageSince = Date.now();
+  // Once an outage: a network that keeps coming back must not have a dead server tried for ever.
+  if (!onlineRestarted) { onlineRestarted = true; outageSince = Date.now(); }
   if (ws?.readyState === 0) abandonAttempt?.(); // begun without a network, it may never open
   if (!resumeRetryTimer) return;
   clearTimeout(resumeRetryTimer);
@@ -3281,6 +3284,7 @@ async function connect(opts = {}) {
         const dropped = !!outageSince;   // not a planned handover, which waits for a pause
         // Ready is the end of an outage, reflection or not: the next drop is a new one.
         resumeFailures = refusals = outageSince = 0;
+        onlineRestarted = false;
         if (!awaitingReflection) stableTimer = setTimeout(() => { stableTimer = null; shortSessions = 0; }, STABLE_SESSION_MS);
         if (!resuming && sessionLearnNotes) {
           showSessionToast("Your student has read your Learn notes on this topic", "success");
