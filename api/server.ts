@@ -379,6 +379,42 @@ export function cleanupLooksBroken(input: string, output: string): boolean {
   return output.length > Math.max(input.length * 3, input.length + 80);
 }
 
+// French leaves out "ne": speech drops it and tidying puts it back. "isnot" is "is not" with the space missing.
+const NEGATIONS: Record<string, RegExp> = {
+  English: /^(?:no|not|never|nothing|none|nor|without|cannot|(?:is|are|was|were|do|does|did|will|would|should|could|must|has|have|had)(?:not|nt)|cant|wont|.*n['’]t)$/,
+  Spanish: /^(?:no|noes|nunca|jamás|ni|nada|nadie|sin|ningún|ninguna?|tampoco)$/,
+  French: /^(?:pas|jamais|rien|aucune?|non|sans|ni)$/,
+  German: /^(?:nicht\p{L}*|nie|niemals|niemand|nein|ohne|kein(?:e[nmrs]?)?)$/u,
+  Portuguese: /^(?:não|nao|nunca|jamais|nem|nada|ninguém|nenhuma?|sem)$/,
+  Hindi: /^(?:नहीं|नही|न|ना|मत|बिना)$/,
+  Arabic: /^[وف]?(?:لا|لم|لن|ليس|ليست|بدون|غير)$/,
+  'Simplified Chinese': /^[不没沒无無未非别勿]$/,
+};
+
+/** The digit numbers in the order written, and how many negations. Number words are left to the prompt. */
+function numbersAndNegations(text: string, language: string): string {
+  const negation = NEGATIONS[language] ?? NEGATIONS.English;
+  let s = text.normalize('NFKC').toLowerCase()
+    .replace(/[٠-٩۰-۹०-९]/g, d => { const code = d.charCodeAt(0); return String(code >= 0x966 && code <= 0x96f ? code - 0x966 : code & 15); })
+    .replace(/(?<=\d)[,٬](?=\d{3}(?!\d))/g, '')
+    .replace(/(\d)(?:[,.٫]| \. )(?=\d)/g, '$1.'); // "3 . 5" is one number, "3, 5" two
+  const numbers = s.match(/(?:(?<![a-z\d])[-−])?\d+(?:\.\d+)*/g) ?? [];
+  // 非常 and 特别 deny nothing.
+  if (language === 'Simplified Chinese') s = s.replace(/非常|[特区分个级类性告]别|别的/g, ' ');
+  let negations = 0, last = '';
+  for (const [word] of s.matchAll(/\p{Script=Han}|[\p{L}\p{M}]+(?:['’]\p{L}+)*/gu)) {
+    if (/^(?:um+|uh+|er+|erm)$/.test(word)) continue;
+    if (negation.test(word) && word !== last) negations++; // "no no it is" is one
+    last = word;
+  }
+  return `${numbers.join(' ')}|${negations}`;
+}
+
+/** A tidied line that changes a number, or gains or loses a negation, teaches something else. */
+export function cleanupChangesMeaning(input: string, output: string, language: string): boolean {
+  return numbersAndNegations(input, language) !== numbersAndNegations(output, language);
+}
+
 function languageInstruction(language: string): string {
   if (language === 'Simplified Chinese') {
     return `## Language
@@ -991,6 +1027,7 @@ function buildServer(): http.Server {
         `- Fix homophones and technical terms using topic context and ${language} spelling conventions.\n` +
         `- Use prior conversation context to disambiguate words, names, and phrasing.\n` +
         `- Keep the same order and meaning; do not summarize or add ideas.\n` +
+        `- Keep every number and every negation as said; do not turn number words into digits or digits into words.\n` +
         simplifiedChinese +
         (mode === 'live'
           ? `- This is a live partial stream. Make spacing and grammar readable immediately, but preserve unfinished wording.\n`
@@ -1021,6 +1058,11 @@ function buildServer(): http.Server {
         return c.json({ cleaned: text });
       }
       const cleaned = enforceTranscriptLanguage(cleanedRaw, language);
+      // Judged after the language filter, on what would actually be shown.
+      if (cleaned && cleanupChangesMeaning(text, cleaned, language)) {
+        console.warn('[Poken] cleanup rejected (a number or a negation changed)');
+        return c.json({ cleaned: text });
+      }
       return c.json({ cleaned: cleaned || text });
     } catch {
       const fallbackCleaned = enforceTranscriptLanguage(text || fallback, language);

@@ -3,7 +3,8 @@
 // (server.ts throws at import unless GEMINI_API_KEY is non-empty; no network calls are made,
 //  so any placeholder value in .env is enough to run these.)
 import assert from 'node:assert/strict';
-import { detectLanguageSwitchRequest, dominantScript, spokenScript, cleanupLooksBroken, joinChunk, speaksLatin, enforceTranscriptLanguage, transcriptChunk, silencePcmBase64 } from '../api/server.js';
+import { readFileSync } from 'node:fs';
+import { detectLanguageSwitchRequest, dominantScript, spokenScript, cleanupLooksBroken, joinChunk, speaksLatin, enforceTranscriptLanguage, transcriptChunk, silencePcmBase64, cleanupChangesMeaning } from '../api/server.js';
 // api/server.ts logs uncaught errors and carries on; here a failed assertion has to fail the run.
 process.removeAllListeners('uncaughtException').removeAllListeners('unhandledRejection');
 
@@ -106,6 +107,25 @@ assert.equal(Buffer.from(silencePcmBase64(0), 'base64').length, 0);
 assert.equal(transcriptChunk('光 合 作 用 需 要 阳 光 , 水 。', 'Simplified Chinese'), '光合作用需要阳光,水。');
 assert.equal(transcriptChunk('叶 绿 素 absorbs 光', 'Simplified Chinese'), '叶绿素光'); // Latin stripped, Han joined
 assert.equal(transcriptChunk(' water and carbon dioxide', 'English'), ' water and carbon dioxide');
+// A tidied line never changes a number or gains or loses a negation.
+const tidyings: [string, string, string, boolean][] = [ // language, heard, tidied, refused
+  ['English', '3 . 5 metres', '3.5 metres.', false], ['English', '1000 people', '1,000 people', false], ['English', 'i cant', "I can't.", false],
+  ['English', 'do not move', "Don't move.", false], ['English', "its not not true", "It's not true.", false], ['English', 'um no no it is', 'No, it is.', false],
+  ['English', 'it isnot hard', 'It is not hard.', false], ['French', 'je sais pas', 'Je ne sais pas.', false], ['Hindi', '३.५ है', '3.5 है।', false],
+  ['Simplified Chinese', '看下这个', '看一下这个。', false],
+  ['English', 'it is 3.5', 'it is 35', true], ['English', 'minus -5', 'minus 5', true], ['English', 'water is not a metal', 'water is a metal', true],
+  ['English', 'water is a metal', 'water is not a metal', true], ['English', 'it isnot hard', 'It is hard.', true], ['English', "i can't", 'I can', true],
+  ['English', 'three point five', '3.5', true], // converted against the prompt: the raw line stays
+  ['Spanish', 'no es 5', 'Es 5.', true], ['French', "ce n'est pas vrai", "C'est vrai.", true], ['German', 'das ist kein Metall', 'Das ist ein Metall.', true],
+  ['Portuguese', 'não é', 'É.', true], ['Hindi', 'यह नहीं है', 'यह है', true], ['Arabic', 'لا يمكن', 'يمكن', true],
+  ['Simplified Chinese', '这不是金属', '这是金属。', true], ['Arabic', 'هو ٢٥', 'هو 52', true],
+];
+for (const [language, heard, tidy, refused] of tidyings) assert.equal(cleanupChangesMeaning(heard, tidy, language), refused, `${language}: ${heard} -> ${tidy}`);
+
+// The page does not put a space inside a number when the line was tidied between "3." and "5".
+const spaced = new Function(`return ${readFileSync(new URL('../public/app.js', import.meta.url), 'utf8').match(/const spaced = (.*);/)![1]}`)();
+assert.equal(spaced({ rawText: 'It is 3.' }, '5'), '5');
+assert.equal(spaced({ rawText: 'It is done.' }, 'Next'), ' Next');
 console.log('language + cleanup checks OK');
 
 // Greek letters used as symbols stay; Greek words still go.

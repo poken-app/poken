@@ -413,6 +413,12 @@ const checks: [string, () => Promise<void>][] = [
     httpReply = part;
     const tidied: any = await (await to('/api/cleanup-transcript', JSON.stringify({ text: 'the first half and the second', topic: 'x' }), 'application/json')).json();
     assert.equal(tidied.cleaned, 'the first half and the second');
+    // A tidy-up that drops a "not" or moves a decimal point is not shown; an honest one is.
+    for (const [heard, reply, shown] of [['water is not a metal', 'Water is a metal.', 'water is not a metal'], ['it is 3.5', 'It is 35.', 'it is 3.5'], ['it is 3 . 5', 'It is 3.5.', 'It is 3.5.']]) {
+      httpReply = () => JSON.stringify({ candidates: [{ content: { parts: [{ text: reply }] }, finishReason: 'STOP' }] });
+      const got: any = await (await to('/api/cleanup-transcript', JSON.stringify({ text: heard, topic: 'x' }), 'application/json')).json();
+      assert.equal(got.cleaned, shown);
+    }
     httpReply = () => null;
     const busy = await to('/api/learn/material', new Uint8Array([1, 2, 3]), 'image/png');
     assert.equal(busy.status, 503);
