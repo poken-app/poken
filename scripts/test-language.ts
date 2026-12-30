@@ -24,6 +24,15 @@ for (const [language, texts] of Object.entries({
   German: ['Could you explain that in German?'], Hindi: ['OK. Switch from English to Hindi'],
   Arabic: ['change the language to Arabic, I am tired'], Portuguese: ['please say that again in Portuguese'],
 })) for (const text of texts) assert.equal(detectLanguageSwitchRequest(text), language, text);
+// inside a longer sentence, other verbs, wishes; and lines that only tell of a language
+for (const [text, language] of [
+  ['She is a bit lost, so could you carry on in español for her', 'Spanish'], ["I'd rather you explained it in Deutsch", 'German'],
+  ["It's easier for me in Mandarin", 'Simplified Chinese'], ['Mir wäre es lieber, wenn du auf Französisch weitermachst', 'French'],
+  ['从现在开始麻烦你讲德语', 'German'], ['मेरे लिए चीनी में आसान होगा', 'Simplified Chinese'],
+  ['我奶奶只会讲普通话', null], ['请别改用英语', null], ['乍得人说阿拉伯语吗', null], ['去年我们用法语上课', null],
+  ['My grandmother usually speaks Mandarin at dinner', null], ['If we lived in Lyon we would have to speak French', null],
+  ['Meu colega só fala em inglês', null], ['कल हमने स्पेनिश में पढ़ा था', null],
+] as const) assert.equal(detectLanguageSwitchRequest(text), language, text);
 // every offered language can be asked in, for every other; a mention of one is never a request
 const ORDER = ['Simplified Chinese', 'English', 'Spanish', 'French', 'German', 'Portuguese', 'Hindi', 'Arabic'];
 for (const [names, asks, mentions] of [
