@@ -198,17 +198,25 @@ const checks: [string, () => Promise<void>][] = [
     } finally { refuseLive = false; }
   }],
   ['a file waiting for the lesson to start is not held twice', async () => {
-    const real = Buffer.concat, size = 2 * MB, joins: number[] = [];
+    const real = Buffer.concat, size = 2 * MB, joins: (readonly Uint8Array[])[] = [];
+    const { takeTurn } = await import('../server/guard.js');
+    let free = () => {};
     const c = await connect();
-    Buffer.concat = ((list: readonly Uint8Array[], total?: number) => { const b = real(list, total); if (b.length === size) joins.push(b.length); return b; }) as typeof Buffer.concat;
+    Buffer.concat = ((list: readonly Uint8Array[], total?: number) => { const b = real(list, total); if (b.length === size) joins.push(list); return b; }) as typeof Buffer.concat;
     try {
       share(c, 'waiting.txt', size);
       await received([c]);
       assert.equal(joins.length, 0); // the pieces are the only copy while it waits
+      void takeTurn(100 * MB, () => true, () => new Promise<void>(r => { free = r; })); // someone else's file is being read
       c.send({ type: 'ready_to_start' });
+      await until('the file to queue', () => c.of('material_progress').length);
+      await received([c]);
+      assert.equal(joins.length, 0); // nor while it waits for its turn
+      free();
       await until('session_ready', () => c.of('session_ready').length);
       assert.equal(joins.length, 1);
-    } finally { Buffer.concat = real; c.ws.close(); }
+      assert.equal(joins[0].length, 0); // and the pieces are let go once joined
+    } finally { free(); Buffer.concat = real; c.ws.close(); }
   }],
   ['6. upload limits, before and during a lesson', async () => {
     const { c, gem } = await lesson({}, c => {
