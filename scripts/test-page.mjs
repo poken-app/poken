@@ -2146,6 +2146,31 @@ const checks = {
     }
     p.run('disconnect(true)');
   },
+  'the network coming back starts the 90 seconds again once, not every time': async () => {
+    const p = await droppable();
+    let skew = 0; p.ctx.skew = () => skew;
+    p.run('{ const real = Date.now; Date.now = () => real() + skew(); }');
+    p.net.state = 'down'; p.sockets[0].terminate();
+    await until('waiting', () => p.run('!!resumeRetryTimer'));
+    p.fire('online');   // the one restart
+    p.run('outageDue = Infinity'); skew += 90_000;   // no sleep in this: the time is the outage's own
+    p.fire('online');
+    await until('giving up', () => p.run('ws === null'), 3_000);
+    p.run('clearTimeout(setupTimer)');
+  },
+  'a sleep that ends soon after a try was due is not counted': async () => {
+    const p = await droppable({ open: 15_000 });
+    let skew = 0; p.ctx.skew = () => skew;
+    p.run('{ const real = Date.now; Date.now = () => real() + skew(); }');
+    p.net.state = 'hang'; p.sockets[0].terminate();
+    await until('a try in flight', () => p.sockets.length === 2);
+    p.run('outageSince -= 60_000');
+    skew = 35_000;   // past the try's 15 s by 20
+    p.sockets[1].terminate();
+    await until('another try', () => p.sockets.length > 2);
+    assert.equal(p.run('lastError'), null);
+    p.run('disconnect(true)');
+  },
   'time a laptop spent asleep does not count against the outage': async () => {
     const p = await droppable({ first: 300 });
     let skew = 0; p.ctx.skew = () => skew;
@@ -2242,31 +2267,6 @@ const checks = {
       assert.equal(p.run('debugEvents.length'), 0);
       assert.equal(p.el('debugPanel').style.display, 'none');
     }
-  },
-  'the network coming back starts the 90 seconds again once, not every time': async () => {
-    const p = await droppable();
-    let skew = 0; p.ctx.skew = () => skew;
-    p.run('{ const real = Date.now; Date.now = () => real() + skew(); }');
-    p.net.state = 'down'; p.sockets[0].terminate();
-    await until('waiting', () => p.run('!!resumeRetryTimer'));
-    p.fire('online');   // the one restart
-    p.run('outageDue = Infinity'); skew += 90_000;   // no sleep in this: the time is the outage's own
-    p.fire('online');
-    await until('giving up', () => p.run('ws === null'), 3_000);
-    p.run('clearTimeout(setupTimer)');
-  },
-  'a sleep that ends soon after a try was due is not counted': async () => {
-    const p = await droppable({ open: 15_000 });
-    let skew = 0; p.ctx.skew = () => skew;
-    p.run('{ const real = Date.now; Date.now = () => real() + skew(); }');
-    p.net.state = 'hang'; p.sockets[0].terminate();
-    await until('a try in flight', () => p.sockets.length === 2);
-    p.run('outageSince -= 60_000');
-    skew = 35_000;   // past the try's 15 s by 20
-    p.sockets[1].terminate();
-    await until('another try', () => p.sockets.length > 2);
-    assert.equal(p.run('lastError'), null);
-    p.run('disconnect(true)');
   },
   'a network drop much longer than three tries heals by itself, and keeps the line typed during it': async () => {
     const p = await droppable();
