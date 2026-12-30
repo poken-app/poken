@@ -2243,6 +2243,16 @@ const checks = {
       assert.equal(p.el('debugPanel').style.display, 'none');
     }
   },
+  'a duplicated tab that drops early leaves the original connected': async () => {
+    const a = await droppable(), b = page(port);
+    b.ctx.sessionStorage.setItem('poken_session', a.run('sessionStorage.getItem("poken_session")'));
+    await b.el('resumeSessionBtn').click(); await until('the copy resumed', () => b.run('sessionReady'));
+    b.sockets[0].terminate();
+    await until('the copy back', () => b.sockets.length === 2 && !b.run('handoverInProgress'));
+    assert.equal(a.sockets.length, 1);
+    assert.ok(a.run('wsOpen()'));
+    a.run('disconnect(true)'); b.run('disconnect(true)');
+  },
   'a network drop much longer than three tries heals by itself, and keeps the line typed during it': async () => {
     const p = await droppable();
     p.net.state = 'down'; p.sockets[0].terminate();
