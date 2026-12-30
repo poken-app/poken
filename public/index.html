@@ -590,7 +590,7 @@
     }
     .doc-viewer-close:hover { background: #E5E7EB; color: var(--poken-text); }
     .doc-viewer-body { flex: 1; min-height: 0; overflow: auto; }
-    .doc-viewer-body > iframe, .doc-viewer-body > img { width: 100%; height: 100%; border: 0; display: block; }
+    .doc-viewer-body > iframe, .doc-viewer-body > img, .doc-viewer-body > video { width: 100%; height: 100%; border: 0; display: block; }
     .doc-viewer-body > img { max-width: 100%; height: auto; object-fit: contain; }
     .session-center.dual-media .camera-container {
       aspect-ratio: auto;
@@ -2217,7 +2217,7 @@
         <button class="toolbar-btn" id="uploadMaterialBtn" type="button"><span class="icon">&#x1F4CE;</span> Upload Material</button>
         <button class="toolbar-btn" id="viewMaterialBtn" type="button" hidden><span class="icon">&#x1F4C4;</span> Materials</button>
         <span class="toolbar-note" id="uploadMaterialHint" title="Allowed: PDF, PPTX, DOCX, JPG/JPEG, PNG, GIF, WEBP, TXT, MD, CSV. You can also paste a URL in chat and the student will read it.">
-          PDF, slides, Word, images, text • links via chat supported
+          PDF, slides, Word, images, text, video • links via chat supported
         </span>
         <div class="toolbar-spacer"></div>
         <button class="toolbar-btn danger" id="stopBtn" type="button"><span class="icon">&#x23F9;&#xFE0F;</span> End session</button>

@@ -1678,6 +1678,11 @@ function renderDocInto(container, doc) {
   } else if (doc.mimeType.includes("officedocument")) {
     container.textContent = "No preview for this file type."; // whether the student read it, the notice says
     return;
+  } else if (doc.mimeType.startsWith("video/")) {
+    // Not the iframe: that plays at once with sound, and downloads a format it can't show.
+    el = document.createElement("video");
+    el.controls = el.playsInline = true;
+    el.onerror = () => { container.textContent = "This browser can't play this video."; };
   } else {
     el = document.createElement("iframe");
     el.title = doc.name;

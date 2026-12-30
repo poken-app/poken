@@ -1271,6 +1271,35 @@ const checks = {
     await p.run('sendSessionMaterialFile(clip)'); assert.equal(p.run('sessionDocs[0]?.mimeType'), 'video/quicktime');
     p.run('disconnect(true)');
   },
+  'a shared video waits to be played, and says so when the browser cannot show it': async () => {
+    const p = await lesson();
+    p.run(`var box = document.createElement('div'); renderDocInto(box, { name: 'a.avi', mimeType: 'video/x-msvideo', url: 'blob:x' })`);
+    assert.deepEqual([...p.run('[box.children[0].tagName, box.children[0].controls, !!box.children[0].autoplay]')], ['VIDEO', true, false]);
+    p.run('box.children[0].onerror()'); assert.equal(p.run('box.textContent'), "This browser can't play this video.");
+    p.run('disconnect(true)');
+  },
+  'Learn refuses a video before sending it, and sends a file by its own type': async () => {
+    const p = await lesson(), sent = [];
+    p.ctx.fetch = async (url, o) => { sent.push(o.headers['Content-Type']); return { ok: true, json: async () => ({ text: 'x' }) }; };
+    p.ctx.URL.createObjectURL = () => 'blob:x';
+    p.ctx.Blob = class {};
+    p.el('learn-screen').style.display = 'block'; p.load('learn.js');
+    const pick = async (name, type) => { p.el('learnFile').files = [{ name, type, size: 9 }]; await p.el('learnFile').fire('change'); await wait(20); };
+    await pick('a.mp4', 'video/mp4');
+    assert.deepEqual(sent, []);
+    assert.equal(p.el('learnUploadText').textContent, 'Learn reads a PDF, slides, Word, an image or text');
+    await pick('marks.csv', 'application/vnd.ms-excel'); await pick('photo.PNG', '');
+    assert.deepEqual(sent, ['text/csv', 'image/png']);
+    p.run('disconnect(true)');
+  },
+  'the screen and the refusals name everything a file may be': async () => {
+    const p = await lesson(), html = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+    assert.match(p.run("fileProblem({ name: 'a.mkv', size: 9 }, 'video/x-matroska')"), /PDF, slides, Word, an image, text or a video/);
+    assert.match(html, /PDF, slides, Word, images, text or video, up to 12 MB each/);
+    assert.match(html, /PDF, slides, Word, images, text, video • links via chat supported/);
+    assert.match(html, /title="Upload a PDF, slides, Word, an image or text to learn from, up to 8 MB"/);
+    p.run('disconnect(true)');
+  },
   'a font or formula host that never answers cannot leave the page blank': () => {
     const html = fs.readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
     const outside = (html.match(/<link[^>]*>/g) || []).filter(l => /rel="stylesheet"/.test(l) && /href="https:/.test(l));
