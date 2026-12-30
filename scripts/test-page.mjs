@@ -1989,6 +1989,24 @@ const checks = {
     assert.match(lines('Student')[0], /chlorophyll/);
     p.run('disconnect()');
   },
+  'another account never sees the lesson on screen, and its owner coming back keeps it': async () => {
+    for (const [next, dropped] of [['b', true], ['b', false], ['a', true]]) {
+      let auth;
+      const p = page(port); cfg.openDelay = 100;
+      p.ctx.pokenAuth = { onAuthChange: f => { auth = f; } };
+      p.fire('DOMContentLoaded'); auth({ id: 'a' });
+      await p.run('connect()'); await until('lesson', () => p.run('sessionReady'));
+      p.run(`wsSend(JSON.stringify({ type: 'text_input', text: 'hi' }))`); await until('token', () => p.run('resumeToken?.logTail?.length > 0'));
+      p.el('transcriptBody').innerHTML = 'ALINE';
+      if (dropped) { p.net.state = 'down'; p.sockets[0].terminate(); await until('retrying', () => p.run('handoverInProgress')); }
+      auth(null);
+      auth({ id: next });   // while the ended lesson is still on screen
+      const [screen, words] = [p.run('sessionScreen.style.display'), p.el('transcriptBody').innerHTML];
+      if (next === 'a') assert.deepEqual([screen, words], ['flex', 'ALINE']);
+      else assert.deepEqual([screen, words, p.run('ws')], ['none', '', null]);
+      p.run('disconnect(true)');
+    }
+  },
   'a lesson stored for Resume is offered to its owner, not to another account that arrived with the page': async () => {
    for (const [who, shown] of [['A', 'block'], ['B', 'none']]) {
     const on = []; const b = browser({ addEventListener: (t, f) => { if (t === 'DOMContentLoaded') on.push(f); } }); const c = b.ctx;
@@ -2241,24 +2259,6 @@ const checks = {
       assert.equal(p.el('setupError').hidden, true);
       assert.equal(p.run('debugEvents.length'), 0);
       assert.equal(p.el('debugPanel').style.display, 'none');
-    }
-  },
-  'another account never sees the lesson on screen, and its owner coming back keeps it': async () => {
-    for (const [next, dropped] of [['b', true], ['b', false], ['a', true]]) {
-      let auth;
-      const p = page(port); cfg.openDelay = 100;
-      p.ctx.pokenAuth = { onAuthChange: f => { auth = f; } };
-      p.fire('DOMContentLoaded'); auth({ id: 'a' });
-      await p.run('connect()'); await until('lesson', () => p.run('sessionReady'));
-      p.run(`wsSend(JSON.stringify({ type: 'text_input', text: 'hi' }))`); await until('token', () => p.run('!!resumeToken'));
-      p.el('transcriptBody').innerHTML = 'ALINE';
-      if (dropped) { p.net.state = 'down'; p.sockets[0].terminate(); await until('retrying', () => p.run('handoverInProgress')); }
-      auth(null);
-      auth({ id: next });   // while the ended lesson is still on screen
-      const [screen, words] = [p.run('sessionScreen.style.display'), p.el('transcriptBody').innerHTML];
-      if (next === 'a') assert.deepEqual([screen, words], ['flex', 'ALINE']);
-      else assert.deepEqual([screen, words, p.run('ws')], ['none', '', null]);
-      p.run('disconnect(true)');
     }
   },
   'a network drop much longer than three tries heals by itself, and keeps the line typed during it': async () => {
