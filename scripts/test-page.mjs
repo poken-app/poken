@@ -670,6 +670,20 @@ const checks = {
     p.run('disconnect(true); done()'); await shared;
     assert.equal(p.run('sessionDocs.length'), 0);
   },
+  'words on screen survive a drop in the middle of the sentence, once': async () => {
+    const p = await lesson();
+    const times = () => p.run('JSON.stringify(resumeToken?.logTail || [])').split('MIDWORDS').length - 1;
+    p.run('beginTeacherTurn(); wsSend(new Int16Array(2048).buffer)');
+    await wait(200);
+    p.gem.say({ inputTranscription: { text: 'MIDWORDS' } });
+    await until('the token', () => times());
+    assert.equal(times(), 1);
+    p.run('endTeacherTurn()');
+    p.gem.say({ outputTranscription: { text: 'ok' } }); p.gem.say({ turnComplete: true });
+    await until('the answer in the token', () => p.run('JSON.stringify(resumeToken.logTail)').includes('"ok"'));
+    assert.equal(times(), 1);
+    p.run('disconnect(true)');
+  },
   'a handover waits for the sentence to end, and for its answer': async () => {
     const p = await lesson();
     p.type('pausetest');

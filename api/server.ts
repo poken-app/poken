@@ -1307,6 +1307,9 @@ function buildServer(): http.Server {
         chars += text.length;
         logTail.unshift({ ...sessionLog[i], text });
       }
+      // Words still being said are on the teacher's screen: a drop now must not lose them.
+      const saying = teacherTranscriptBuf.trim().slice(0, MAX_TEXT_INPUT_CHARS);
+      if (saying) logTail.push({ role: 'teacher', name: 'Teacher', text: saying, time: Date.now() });
       // What the teacher typed or shared that no session has received yet. Notes about language, persona
       // and media are left out: the next connection sets those up itself.
       const held: string[] = [];
@@ -1536,6 +1539,8 @@ function buildServer(): http.Server {
       switchLanguage(SCRIPT_LANGUAGE[script], 'detected');
     }
 
+    let sayingPush: NodeJS.Timeout | null = null;
+
     /** Teacher ASR chunk: language-enforced, logged, relayed. */
     function ingestTeacherTranscript(rawChunk: string) {
       if (!teacherHasSpoken) {
@@ -1551,6 +1556,8 @@ function buildServer(): http.Server {
       foreignRun = false;
       teacherTranscriptBuf = joinChunk(teacherTranscriptBuf, chunk);
       sendJson({ type: 'teacher_transcript', text: chunk });
+      // ponytail: at most one token a second, so the last second before a drop can still be lost
+      sayingPush ??= setTimeout(() => { sayingPush = null; if (!handoverStarted) pushSessionState(); }, 1_000);
       // Words held back by a new session are transcribed after speech_end has already settled: settle again.
       // Every word restarts the wait, or a slow transcript is logged in two pieces, with a word cut in half.
       if (!teacherSpeaking && !reflectionRequested) {
