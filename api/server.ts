@@ -1123,7 +1123,7 @@ function buildServer(): http.Server {
     // Latest media toggles: the default context for coaching tips on typed turns.
     const mediaState = { camera: false, whiteboard: false, screen: false };
 
-    type SharedFile = { name: string; mimeType: string; buf: Buffer; release: () => void };
+    type SharedFile = { name: string; mimeType: string; bytes: number; take: () => Buffer; release: () => void };
     const pendingMaterialFiles: SharedFile[] = [];
     let filesTaken = 0;
     let fileBytesTaken = 0;
@@ -1159,7 +1159,9 @@ function buildServer(): http.Server {
       if (f.refused) return { name: f.name, refused: f.refused };
       filesTaken++;
       fileBytesTaken += f.bytes;
-      return { name: f.name, mimeType: f.mimeType, buf: Buffer.concat(f.parts), release: () => f.releases.forEach(r => r()) };
+      // Joined only when its turn comes: a second copy of every waiting file is the peak when a class shares at once.
+      const take = () => { const whole = Buffer.concat(f.parts); f.parts.length = 0; return whole; };
+      return { name: f.name, mimeType: f.mimeType, bytes: f.bytes, take, release: () => f.releases.forEach(r => r()) };
     }
     function dropArriving() {
       arriving?.releases.splice(0).forEach(r => r());
@@ -1579,10 +1581,10 @@ function buildServer(): http.Server {
     }
 
     /** Process material_file: vision-analyze, then hand the text to the Live session. */
-    async function processMaterialFile({ name, buf, mimeType }: SharedFile): Promise<string> {
+    async function processMaterialFile({ name, bytes, take, mimeType }: SharedFile): Promise<string> {
       sendJson({ type: 'material_processing', filename: name });
       try {
-        let { content, error, busy } = await takeTurn(buf.length, alive, () => extractMaterialTextWithFallback(name, buf, mimeType, alive));
+        let { content, error, busy } = await takeTurn(bytes, alive, () => extractMaterialTextWithFallback(name, take(), mimeType, alive));
         const cut = content.length > 20_000 || content.includes(CUT_MARK);
         content = shorten(content, 20_000);
         if (content) {
@@ -1726,7 +1728,7 @@ function buildServer(): http.Server {
           pendingMaterialFiles.splice(0).map(async (f, idx) => {
             sendJson({ type: 'material_progress', filename: f.name, status: 'processing', current: idx + 1, total });
             try {
-              const { content, busy } = await takeTurn(f.buf.length, alive, () => extractMaterialTextWithFallback(f.name, f.buf, f.mimeType, alive));
+              const { content, busy } = await takeTurn(f.bytes, alive, () => extractMaterialTextWithFallback(f.name, f.take(), f.mimeType, alive));
               return { name: f.name, content, busy };
             } finally {
               f.release();

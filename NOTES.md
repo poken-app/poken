@@ -369,6 +369,8 @@ future model swap goes quiet:
   unanswered lines again on the next connection. Any new early return in that message must still answer, or a line
   is sent twice.
 - Reading files takes turns (`takeTurn()`): 30 people sharing a 3 MB photo at once peaked at 350 MB locally.
+  A file waiting for its turn is kept as the pieces it arrived in: joining it on arrival left a second copy of
+  every file in memory just when all of them were there.
 - The timed handover waits until nobody is speaking and no answer is owed (at most 20 s), then puts words still being processed in the token. The
   token is all the next connection knows.
 - `--max-old-space-size` does not count buffers, so the PDF helper watches its own memory. Real PDFs peaked at
