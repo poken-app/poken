@@ -35,6 +35,12 @@ Append decisions here as they are made (date, decision, why).
   learner went on writing there, and only their own next question or note brings it back.
 - 2026-12-28: **No wait without a way out.** A request to Supabase is given up after 30 s (pictures and files 120 s), and
   "Preparing your session" and the reflection show "Stop waiting" after 30 s. Stopping keeps the lesson for Resume.
+- 2026-12-29: **A lost connection is retried for 90 seconds; a refusal three times.** A drop of up to a minute should heal
+  without the teacher doing anything, and the waits reach at most 15 seconds, so one that long is back within the 90. A
+  server that says no, or closes three lessons soon after they were ready, will not be changed by waiting. Waits are
+  spread from half to one and a half times 1, 2, 4, 8, then 10 seconds, so a class behind one address does not return in
+  step: 30 laptops coming back together are 30 connections against a limit of 120 a minute and 40 open at once. The
+  browser's `online` event tries at once and starts the 90 seconds again.
 - 2026-12-28: **"You taught this" goes only to explanations the lesson was given** (in its notes and in the index of the
   first 60). Which of them were really covered would need a change to the reflection prompt.
 - 2026-12-28: **A lesson stored in the browser carries its owner**, checked when it is read. A lesson started signed out
