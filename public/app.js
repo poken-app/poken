@@ -3006,6 +3006,16 @@ function disconnect(keepScreen = false) {
 
 const typedLines = () => [...unheard, ...handoverQueue].filter(f => typeof f === "string" && f.includes('"type":"text_input"'));
 
+/** setTimeout for a wait that is part of an outage. Firing far later than asked means the computer slept: that time
+ *  was not spent trying, and Wi-Fi may still be coming up, so the outage is counted from now. */
+function outageTimer(fire, ms) {
+  const due = Date.now() + ms;
+  return setTimeout(() => {
+    if (outageSince && Date.now() - due > 30_000) outageSince = Date.now();
+    fire();
+  }, ms);
+}
+
 /** Reconnect with the resume token after a backoff. Idempotent while a retry is pending. */
 function scheduleResume(reason) {
   if (resumeRetryTimer) return;
@@ -3014,11 +3024,8 @@ function scheduleResume(reason) {
   const delay = Math.round(Math.min(1000 * Math.pow(2, Math.max(resumeFailures, shortSessions)), RESUME_MAX_DELAY_MS) * (0.5 + Math.random()));
   debugLog('warn', `Resuming in ${delay}ms: ${reason}`);
   setStatus("Reconnecting…", "");
-  const due = Date.now() + delay;
-  resumeRetryTimer = setTimeout(() => {
+  resumeRetryTimer = outageTimer(() => {
     resumeRetryTimer = null;
-    // Far later than asked: the laptop slept. That time was not spent trying, and Wi-Fi may still be coming up.
-    if (Date.now() - due > 30_000) outageSince = Date.now();
     connect({ resume: true });
   }, delay);
 }
@@ -3133,7 +3140,7 @@ async function connect(opts = {}) {
     try { sock.close(); } catch (_) {}
     closed({ code: 4000, reason: "no answer" });
   };
-  const endAttemptIn = ms => { clearTimeout(attemptTimer); attemptTimer = setTimeout(abandon, ms); };
+  const endAttemptIn = ms => { clearTimeout(attemptTimer); attemptTimer = outageTimer(abandon, ms); };
   if (resuming) { abandonAttempt = abandon; endAttemptIn(RESUME_OPEN_MS); }
 
   sock.onopen = async () => {
@@ -3260,6 +3267,7 @@ async function connect(opts = {}) {
         updateActivity();
         startIdleCheck();
         clearTimeout(stableTimer);
+        const dropped = !!outageSince;   // not a planned handover, which waits for a pause
         // Ready is the end of an outage, reflection or not: the next drop is a new one.
         resumeFailures = refusals = outageSince = 0;
         if (!awaitingReflection) stableTimer = setTimeout(() => { stableTimer = null; shortSessions = 0; }, STABLE_SESSION_MS);
@@ -3270,6 +3278,11 @@ async function connect(opts = {}) {
         if (resuming) {
           if (oldWs) { oldWs.onclose = null; try { oldWs.close(); } catch (_) {} oldWs = null; }
           handoverInProgress = false;
+          // The rest of a reply that was cut off is not coming: the next one gets its own line, below what was typed.
+          if (dropped) {
+            if (currentStudentEntry) cleanupEntry(currentStudentEntry, false).catch(() => {});
+            currentStudentEntry = lastEntryOf.student = null;
+          }
           const queued = [...unheard.splice(0), ...handoverQueue];
           handoverQueue = [];
           for (const frame of queued) { noteTyped(frame); try { sock.send(frame); } catch (_) {} }
