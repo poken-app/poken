@@ -2212,13 +2212,23 @@ const checks = {
     } finally { cfg.refuse = undefined; }
     p.run('clearTimeout(setupTimer)');
   },
-  'a lesson that goes silent before its first exchange ends and says so': async () => {
-    const p = await lesson(p => { const later = p.ctx.setTimeout; p.ctx.setTimeout = (f, ms) => later(f, ms === 25_000 ? 300 : ms); });
-    assert.equal(p.run('resumeToken'), null);
-    p.sockets[0].onmessage = null;
-    await until('the end', () => p.run('ws === null'), 3_000);
-    assert.match(p.run('lastError'), /start again/);
-    p.run('clearTimeout(setupTimer)');
+  'a drop or a silence before anything is said starts the same lesson again, greeted once': async () => {
+    for (const how of ['drop', 'silence']) {
+      const n = live.length;
+      const p = await lesson(p => {
+        p.run("materialsEl.value = 'NOTESFORTHEFIRSTMINUTE'");
+        const later = p.ctx.setTimeout; p.ctx.setTimeout = (f, ms) => later(f, ms === 25_000 && how === 'silence' ? 2_000 : ms);   // longer than the greeting takes to be asked for
+      });
+      await until('the greeting asked for', () => JSON.stringify(live[n].got).includes('Say a short greeting'));
+      if (how === 'drop') p.sockets[0].terminate(); else p.sockets[0].onmessage = null;
+      await until('the lesson back', () => p.sockets.length === 2 && !p.run('handoverInProgress'), 4_000);
+      await until('the student told to go on', () => JSON.stringify(live.at(-1).got).includes('[RESUME]'));
+      const sent = JSON.stringify(live.slice(n).map(e => e.got));
+      assert.equal(sent.split('Say a short greeting').length - 1, 1);
+      assert.match(JSON.stringify(live.at(-1).got[0]), /NOTESFORTHEFIRSTMINUTE/);
+      await until('the first session closed', () => live[n].socket.readyState === 3);
+      p.run('disconnect(true)');
+    }
   },
   'the next account does not see the notice or the log of a lesson ended by a sign-out': async () => {
     for (const soon of [false, true]) {   // signing in after the setup screen is back, and before

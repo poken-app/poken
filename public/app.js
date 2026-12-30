@@ -3250,7 +3250,7 @@ async function connect(opts = {}) {
   sock.onmessage = async event => {
     const stale = ws !== sock;
     if (stale && oldWs !== sock) return; // a socket we've fully abandoned
-    // Silent before the first token, there is nothing to reconnect with: the lesson ends and says so.
+    // Silent with no token (a server that has not sent one), there is nothing to reconnect with: onclose says so.
     if (!stale && beats && ready) endAttemptIn(SILENCE_MS);
 
     // Binary audio

@@ -118,7 +118,8 @@ close. Exercise it on demand with the `debug_reopen` WebSocket message (ignored 
 The `[RESUME]` digest block is sent on **every** resume/reopen, handle or not — a handle issued seconds after an exchange can lag Gemini's state and resume a model missing that exchange (the smoke test's secret word was forgotten twice); the redundant reminder costs nothing. The resume token carries the handle, a digest of the lesson, the last 60,000 characters of the log (at most 600 entries), settings
 and elapsed time; `session_state` (a fresh token) is pushed after every teacher turn and whenever
 Gemini issues a new handle, and mirrored to `sessionStorage` — so unexpected socket closes
-reconnect by themselves, and a reloaded tab gets **Resume last session**.
+reconnect by themselves, and a reloaded tab gets **Resume last session**. The first one is pushed with `session_ready`,
+so a drop before anything is said is an ordinary reconnect: the student is not asked to greet again.
 `public/app.js` gives up after 90 s without a connection (`outageSince`), or after three refusals (`refusals`: the
 server answered with an error) or three sessions the server gave up on within a minute (`shortSessions`). While a
 reflection is awaited, `shortSessions` counts instead the ready connections lost, so it is asked for three times at most. With one

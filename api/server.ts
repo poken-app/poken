@@ -1843,6 +1843,7 @@ function buildServer(): http.Server {
             } else {
               sendJson({ type: 'session_ready' });
               sendJson({ type: 'ping' }); // the page times silence from its first ping: not ten seconds from now
+              pushSessionState(); // a drop before anything is said reconnects like any other, and the page's key frees this place
               sendJson({ type: 'info', message: resumed ? `Reconnected. Keep going: ${topic}` : `Your student is ready. Start explaining: ${topic}` });
               if (notices.length) sendJson({ type: 'notice', message: notices.splice(0).join(' ') });
             }
