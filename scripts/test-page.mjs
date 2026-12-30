@@ -2345,6 +2345,23 @@ const checks = {
     assert.equal(p.el('transcriptBody').innerHTML, '');
     p.run('disconnect(true)');
   },
+  'waking up is forgiven whether the socket or the timer speaks first, and only once': async () => {
+    for (const first of ['error', 'timer']) {
+      const p = await droppable({ open: first === 'timer' ? 300 : 15_000 });
+      let skew = 0; p.ctx.skew = () => skew;
+      p.run('{ const real = Date.now; Date.now = () => real() + skew(); }');
+      p.net.state = 'hang'; p.sockets[0].terminate();
+      await until('a try in flight', () => p.sockets.length === 2);
+      skew = 3_600_000;   // asleep
+      if (first === 'error') p.sockets[1].terminate();
+      await until('another try', () => p.sockets.length > 2);
+      assert.equal(p.run('lastError'), null);
+      p.run('outageSince = 1');   // now a real outage, with no sleep: nothing excuses it
+      p.sockets.at(-1).terminate();
+      await until('giving up', () => p.run('ws === null'));
+      p.run('clearTimeout(setupTimer)');
+    }
+  },
   // Last: the connections to Gemini it holds back arrive late.
   'a reconnect that opens but is never ready is ended and tried again': async () => {
     const p = await droppable({ ready: 300 });
