@@ -274,8 +274,8 @@ const LANGUAGE_SWITCH_RULE = `If the teacher asks to switch to another language,
 // ── Mid-session language switching ──────────────────────────────────────────
 // A sentence asks for a switch when it names another offered language as the one to speak in ("in X", "speak X"), with
 // words that ask, wish or say "from now on" to the student or "us", and nothing against it: "not", talk about a word,
-// someone else, the past, a condition. When in doubt this says no: the student is also told to switch when asked and the
-// page has a language button, while a wrong switch breaks the lesson. One set of lists for all the languages.
+// someone else, the past, a condition. When in doubt this says no: the student is also told to switch when asked,
+// while a wrong switch breaks the lesson. One set of lists for all the languages.
 const NAMES: [language: string, names: string, chinese: string][] = [
   ['Simplified Chinese', 'simplified chinese|chinese|mandarin|mandarim|chino|chinois|chinesisch|chinês|चीनी|मंदारिन|صينية|صيني|ماندرين', '中文|汉语|普通话|华语|国语|中国话'],
   ['English', 'english|inglés|anglais|englisch|inglês|अंग्रेज़ी|इंग्लिश|إنجليزية|إنجليزي|انكليزية|انكليزي', '英语|英文'],

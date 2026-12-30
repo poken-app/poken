@@ -233,7 +233,8 @@ estimates are logged per teacher turn (`[Poken][Tokens]`).
   rule for all the languages: another offered language named as the one to speak in, with words that ask, wish or say
   "from now on", and nothing against it (a "not", talk about a word, someone else, the past, a condition). Widen the
   word lists, not the logic, and give each new word a line that must not match. When in doubt it says no: the student's
-  own instructions also tell it to switch, and the page has a language button.
+  own instructions also tell it to switch. The page has no language control during a lesson (see DECISIONS.md for
+  what a missed request costs).
 - **Auto-detection** — `dominantScript()` over a rolling 80-char window of *raw* teacher
   transcript text, before `enforceTranscriptLanguage` (which would otherwise strip the new
   script entirely). The window matters: Gemini streams CJK **one character per chunk**, so
