@@ -2151,6 +2151,32 @@ const checks = {
     await until('the lesson back', () => !p.run('handoverInProgress'));
     p.run('disconnect(true)');
   },
+  'the answer after a drop starts its own line, and one after a planned handover does not': async () => {
+    for (const [how, finished] of [['drop', false], ['drop', true], ['handover', false]]) {
+      const p = await droppable();
+      const say = text => live.at(-1).say({ outputTranscription: { text } });
+      const line = () => p.run('lastEntryOf.student?.rawText');
+      say('So plants make food by '); await until('the half reply', () => /food by/.test(line()));
+      if (finished) { live.at(-1).say({ turnComplete: true }); await until('closed', () => p.run('!currentStudentEntry')); }
+      if (how === 'drop') p.sockets[0].terminate(); else p.run('beginClientHandover(null, "test")');
+      await until('the lesson back', () => p.sockets.length === 2 && !p.run('handoverInProgress'));
+      say('Osmosis is water moving.'); await until('the answer', () => /Osmosis/.test(line()));
+      assert.equal(/food by/.test(line()), how === 'handover', `${how}: ${line()}`);
+      p.run('disconnect(true)');
+    }
+  },
+  'sleeping while a reconnect is being tried does not give the lesson up': async () => {
+    const p = await droppable({ open: 300 });
+    let skew = 0; p.ctx.skew = () => skew;
+    p.run('{ const real = Date.now; Date.now = () => real() + skew(); }');
+    p.net.state = 'hang'; p.sockets[0].terminate();
+    await until('a try in flight', () => p.sockets.length === 2);
+    skew = 3_600_000;   // asleep, and the try's timer fires on waking
+    p.net.state = 'up';
+    await until('the lesson back', () => !p.run('handoverInProgress'));
+    assert.equal(p.run('lastError'), null);
+    p.run('disconnect(true)');
+  },
   'a network drop much longer than three tries heals by itself, and keeps the line typed during it': async () => {
     const p = await droppable();
     p.net.state = 'down'; p.sockets[0].terminate();
