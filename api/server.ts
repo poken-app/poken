@@ -139,6 +139,7 @@ type ResumeToken = {
   elapsedMs: number;
   held?: string[];                   // typed or shared while no Gemini session could take it
   links?: string[];                  // linked pages still being fetched: the next connection fetches them
+  taken?: string[];                  // ids of the last typed lines taken: the page may send one again
   issuedAt: number;
 };
 
@@ -1320,6 +1321,7 @@ function buildServer(): http.Server {
       return {
         held,
         links: [...pendingLinks],
+        taken: takenLines,
         v: 1,
         key,
         topic, persona, language, video,
@@ -1672,6 +1674,7 @@ function buildServer(): http.Server {
 
     /** Typed teacher input. */
     const pendingLinks = new Set<string>();
+    const takenLines: string[] = [];
     const typedEarly: string[] = []; // typed while the lesson was still being prepared: the page shows it as sent
     async function readLinks(urls: string[], skipped: string[] = []) {
       // Each notice goes as soon as it is known: a handover or a drop during a later fetch loses what is held back.
@@ -1973,6 +1976,7 @@ function buildServer(): http.Server {
           }
           const links = (Array.isArray(t.links) ? t.links : []).slice(0, 4).map(u => clip(u, MAX_TEXT_INPUT_CHARS)).join(' ');
           for (const u of sharedUrls(links, 4)) pendingLinks.add(u);
+          for (const id of (Array.isArray(t.taken) ? t.taken : []).slice(-TYPED_PER_MIN)) takenLines.push(clip(id, 40));
           teacherHasSpoken = true; // mid-lesson: never gate transcription on resume
           console.log(`[Poken] Resume requested | handles=${resumeHandles.size} | log=${sessionLog.length} | elapsed=${Math.round((t.elapsedMs || 0) / 1000)}s`);
           sendDebug('info', `Resuming session (${resumeHandles.size} Gemini handle${resumeHandles.size === 1 ? '' : 's'})`);
@@ -2027,13 +2031,19 @@ function buildServer(): http.Server {
             return generateReflection(ai, topic, sessionLog, language, learnIndex, seedQuestion).then(data => sendJson({ type: 'reflection', data }));
           });
           return;
-        case 'text_input':
+        case 'text_input': {
           if (typeof msg.text !== 'string' || !msg.text.trim()) return;
-          if (allow(`typed:${id}`, TYPED_PER_MIN)) onTextInput(clip(msg.text.trim(), MAX_TEXT_INPUT_CHARS));
-          else sendJson({ type: 'notice', message: 'That message was not sent. Wait a minute, then try again.', refused: clip(msg.text.trim(), MAX_TEXT_INPUT_CHARS) });
+          // A drop between the new token and typed_ok has the page send a line that the token already holds.
+          const line = clip(msg.id, 40);   // empty from a page that does not number its lines
+          if (line && takenLines.includes(line)) { /* answered below */ }
+          else if (allow(`typed:${id}`, TYPED_PER_MIN)) {
+            if (line && takenLines.push(line) > TYPED_PER_MIN) takenLines.shift();   // before the token goes out
+            onTextInput(clip(msg.text.trim(), MAX_TEXT_INPUT_CHARS));
+          } else sendJson({ type: 'notice', message: 'That message was not sent. Wait a minute, then try again.', refused: clip(msg.text.trim(), MAX_TEXT_INPUT_CHARS) });
           // After a handover has begun the next connection does not know this line, so the page sends it again.
           if (!handoverStarted) sendJson({ type: 'typed_ok' });
           return;
+        }
         case 'set_persona': {
           // Mid-lesson persona switch, same mechanism as switchLanguage: a [SYSTEM] note, no reopen.
           // The resume token carries `persona`, so a handover rebuilds with the new one.

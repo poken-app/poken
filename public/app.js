@@ -241,6 +241,7 @@ function wsSend(payload) {
 // Typed lines sent and not yet answered with typed_ok. One lost on the way (a drop, or a handover that was
 // already on its way here) goes again on the next connection.
 let unheard = [];
+let typedCount = 0;        // numbers this page's lines, so that the server can tell one sent twice
 let typedUnanswered = 0;   // when the server took the last typed line, until the student says anything
 function noteTyped(frame) {
   if (typeof frame === "string" && frame.startsWith('{"type":"text_input"')) unheard.push(frame);
@@ -3658,7 +3659,7 @@ function sendChatMessage() {
   hideTimeoutModal();
   // Frames are only sent around speech, so a typed message brings its own picture of the board or screen.
   if (whiteboardEnabled || screenEnabled) captureAndSendScreenshot("video_frame");
-  wsSend(JSON.stringify({ type: "text_input", text }));
+  wsSend(JSON.stringify({ type: "text_input", text, id: `${Date.now().toString(36)}.${++typedCount}` }));
   const entry = addTranscriptEntry("You (typed)", "teacher");
   entry.rawText = text;
   entry.textEl.textContent = text;
