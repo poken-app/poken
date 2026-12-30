@@ -1939,7 +1939,7 @@ setupSessionFileDrop();
 
 // A file dropped or pasted anywhere else: the browser would open it instead of the student reading it.
 function takerOfFiles() {
-  if (sessionScreen.style.display === "flex" && !awaitingReflection) return files => files.forEach(sendSessionMaterialFile);
+  if (sessionScreen.style.display === "flex") return files => files.forEach(sendSessionMaterialFile);
   if (setupScreen.style.display === "block") return processFiles;
   if (document.getElementById("learn-screen")?.style.display === "block") return files => window.pokenLearnTake?.(files[0]);
   return null;
