@@ -346,8 +346,12 @@ export function splitByScript(raw: string, language: string): string[] {
 
 /** Holds back the end of a chunk that may be half a Latin word: a filter shown "Py" and then "thon" keeps "Py". */
 export function splitCutWord(text: string, language: string): [ready: string, held: string] {
-  const at = scriptOfLanguage(language) === 'Latin' ? -1 : text.search(/\s*[\p{Script=Latin}\p{Script=Greek}]+$/u);
-  return at < 0 ? [text, ''] : [text.slice(0, at), text.slice(at)];
+  // Looked for from the start of each run only: tried from every character, a long line costs its square.
+  const at = scriptOfLanguage(language) === 'Latin' ? -1
+    : text.search(/(?<![\p{Script=Latin}\p{Script=Greek}])[\p{Script=Latin}\p{Script=Greek}]+$/u);
+  if (at < 0) return [text, ''];
+  const ready = text.slice(0, at).trimEnd();
+  return [ready, text.slice(ready.length)];
 }
 
 /** Has a word, more than a symbol, of the lesson's own language (`own`) or of another one. */

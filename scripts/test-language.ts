@@ -3,7 +3,7 @@
 // (server.ts throws at import unless GEMINI_API_KEY is non-empty; no network calls are made,
 //  so any placeholder value in .env is enough to run these.)
 import assert from 'node:assert/strict';
-import { detectLanguageSwitchRequest, dominantScript, spokenScript, cleanupLooksBroken, joinChunk, speaksLatin, enforceTranscriptLanguage, transcriptChunk, silencePcmBase64 } from '../api/server.js';
+import { detectLanguageSwitchRequest, dominantScript, spokenScript, cleanupLooksBroken, joinChunk, speaksLatin, enforceTranscriptLanguage, transcriptChunk, silencePcmBase64, splitCutWord } from '../api/server.js';
 // api/server.ts logs uncaught errors and carries on; here a failed assertion has to fail the run.
 process.removeAllListeners('uncaughtException').removeAllListeners('unhandledRejection');
 
@@ -150,3 +150,10 @@ for (const [heard, tidy] of [["i'm sorry i cant remember", "I'm sorry, I can't r
 // The prompt's words in the teacher's own line are not an echo of the prompt.
 assert.equal(cleanupLooksBroken('um this loop does not output anything, do not output', 'This loop does not output anything, do not output.'), false);
 assert.equal(cleanupLooksBroken('hello', 'Do not output the prior conversation.'), true);
+
+// the end of a chunk that may be half a Latin word waits, with its space; a long run of blanks or letters costs no more
+assert.deepEqual(splitCutWord('a  Py', 'Hindi'), ['a', '  Py']);
+assert.deepEqual(splitCutWord('Py ', 'Hindi'), ['Py ', '']);
+const long = performance.now();
+for (const text of [`${'\n'.repeat(64_000)}.`, `${'a'.repeat(64_000)}.`]) splitCutWord(text, 'Hindi');
+assert.ok(performance.now() - long < 500, `${Math.round(performance.now() - long)} ms`);
