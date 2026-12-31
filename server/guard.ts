@@ -55,13 +55,24 @@ export const clip = (v: unknown, max: number): string => (typeof v === 'string' 
 // held in memory also draws on one shared budget: room for a class of 30 with a 3 MB photo each.
 // ponytail: first come, first served; a hostile visitor can use up the budget, which blocks uploads, not lessons.
 const UPLOAD_BUDGET_BYTES = 100 * 1024 * 1024;
+// One address gets at most this much of it: a dripped piece a minute holds a file for as long as its sender likes.
+const UPLOAD_SHARE_BYTES = 60 * 1024 * 1024;
 let uploadBytesHeld = 0;
-/** Claims `bytes` of upload memory. Returns an idempotent release function, or null when full. */
-export function reserveUpload(bytes: number): (() => void) | null {
-  if (uploadBytesHeld + bytes > UPLOAD_BUDGET_BYTES) return null;
+const uploadBytesByIp = new Map<string, number>(); // only addresses that hold something
+/** Claims `bytes` of upload memory for an address. Returns an idempotent release function, or null when full. */
+export function reserveUpload(bytes: number, ip: string): (() => void) | null {
+  const mine = uploadBytesByIp.get(ip) ?? 0;
+  if (uploadBytesHeld + bytes > UPLOAD_BUDGET_BYTES || mine + bytes > UPLOAD_SHARE_BYTES) return null;
   uploadBytesHeld += bytes;
+  uploadBytesByIp.set(ip, mine + bytes);
   let held = true;
-  return () => { if (held) { held = false; uploadBytesHeld -= bytes; } };
+  return () => {
+    if (!held) return;
+    held = false;
+    uploadBytesHeld -= bytes;
+    const left = uploadBytesByIp.get(ip)! - bytes;
+    if (left) uploadBytesByIp.set(ip, left); else uploadBytesByIp.delete(ip);
+  };
 }
 
 // Reading a file with Gemini briefly needs about 4x its size (base64 copy, request body), so files

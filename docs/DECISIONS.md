@@ -4,7 +4,8 @@ Append decisions here as they are made (date, decision, why).
 
 - 2026-12-30: **The shared upload budget is charged for bytes that have arrived, not bytes announced.** Declared sizes
   let 13 one-byte requests stop everybody's file sharing. A lesson file with no further piece for a minute gives its
-  share back. No share per address: a class behind one address would hit it, and real bytes are costly to hold.
+  share back. One address holds at most 60 of the 100 MB: a tiny piece a minute otherwise keeps a full budget for
+  ever. The cost falls on a class that all shares large files at once, which is told "busy" sooner.
 - 2026-12-27: **Guests keep using Poken without signing in.** Abuse is limited by website origin, connections and
   request rates instead. A script can fake the origin, so this slows abuse; only a Gemini quota caps the bill.
 - 2026-12-27: **Uploads: 5 files a lesson, 12 MB each, 30 MB in total**, because the server has 512 MB. This blocks

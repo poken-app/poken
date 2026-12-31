@@ -950,6 +950,7 @@ function buildServer(): http.Server {
     // gives its blocks back at once, so two large ones can't both be turned away for each other.
     app.use(path, async (c, next) => {
       if (Number(c.req.header('content-length')) > lim.bytes) return tooBig(c);
+      const ip = clientIp((c.env as { incoming: IncomingMessage }).incoming);
       const blocks: Buffer[] = [], releases: (() => void)[] = [];
       try {
         let size = 0;
@@ -959,7 +960,7 @@ function buildServer(): http.Server {
           for (let at = 0; at < r.value.length;) {
             const used = size % UPLOAD_BLOCK;
             if (!used) {
-              const release = reserveUpload(UPLOAD_BLOCK);
+              const release = reserveUpload(UPLOAD_BLOCK, ip);
               if (!release) return c.json({ error: 'Busy. Try again in a minute.' }, 503);
               releases.push(release);
               blocks.push(Buffer.allocUnsafe(UPLOAD_BLOCK));
@@ -1176,7 +1177,7 @@ function buildServer(): http.Server {
       if (!f.refused) {
         const part = Buffer.from(typeof msg.base64 === 'string' ? msg.base64 : '', 'base64');
         const cost = part.length + 1024; // tiny pieces cost memory too
-        const release = reserveUpload(cost);
+        const release = reserveUpload(cost, ip);
         if (release) f.releases.push(release);
         f.parts.push(part);
         f.bytes += part.length;

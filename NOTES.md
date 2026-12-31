@@ -356,7 +356,7 @@ future model swap goes quiet:
 
 - `server/guard.ts` holds the shared checks, `API_LIMITS` and the constants beside it hold the numbers, and
   `public/app.js` mirrors the upload limits so people see a reason. Change both together.
-- The upload budget (`reserveUpload`) is charged as bytes arrive, a 64 KB block at a time for Learn. A refused upload
+- The upload budget (`reserveUpload`) is charged as bytes arrive, a 64 KB block at a time for Learn. One address gets 60 of the 100 MB. A refused upload
   frees its share at once, so two large ones cannot both fail for each other; the one that asks when it is full loses.
   A Learn upload still has the request's 120 s: at 400 kbit/s that is about 6 MB.
 - A page on a new domain can load but not teach until its origin is in `guard.ts` or `ALLOWED_ORIGINS`.

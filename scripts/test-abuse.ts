@@ -285,6 +285,24 @@ const checks: [string, () => Promise<void>][] = [
     assert.equal(c.of('material_processed').length, 1);
     c.ws.close(); holders.forEach(h => h.ws.terminate());
   }],
+  ['one address dripping all it can hold leaves room for the next', async () => {
+    const ip = freshIp();
+    const piece = (c: Client, bytes: number, last = false) => c.send({ type: 'material_file', name: 'drip.txt', mimeType: 'text/plain', base64: Buffer.alloc(bytes, 'a').toString('base64'), last });
+    const holders = await Promise.all(Array.from({ length: 10 }, () => connect({ ip })));
+    for (const h of holders) for (let i = 0; i < 21; i++) piece(h, 525_000);
+    await received(holders);
+    const drip = setInterval(() => holders.forEach(h => piece(h, 1)), 500); // each file stays alive
+    try {
+      await wait(2500);
+      const headers = { 'content-type': 'text/plain' };
+      assert.ok([503, 'reset'].includes(await post('/api/learn/material', 'x'.repeat(7.9 * MB), { ip, headers })));
+      assert.equal(await post('/api/learn/material', 'x'.repeat(7 * MB), { headers }), 200);
+      const { c, gem } = await lesson({}, c => share(c, 'mine.txt', 7 * MB));
+      assert.match(JSON.stringify(gem.got[0]), /mine\.txt/);
+      assert.ok(!c.of('notice').some(m => /busy/.test(m.message)));
+      c.ws.terminate();
+    } finally { clearInterval(drip); holders.forEach(h => h.ws.terminate()); }
+  }],
   ['PDFs from someone who left cost nothing', async () => {
     const before = prompts.length, bad = Buffer.from('%PDF-1.4 broken');
     const all = await Promise.all(Array.from({ length: 8 }, () => connect()));

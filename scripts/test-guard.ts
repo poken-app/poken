@@ -174,12 +174,15 @@ assert.equal(decodeText(Buffer.from('b9e2', 'hex'), 'gbk'), '光');
 assert.equal(decodeText(Buffer.from('plain'), 'no-such-charset'), 'plain');
 
 const MB = 1024 * 1024;
-const a = reserveUpload(60 * MB)!, b = reserveUpload(30 * MB)!;
-assert.equal(reserveUpload(20 * MB), null);
+const a = reserveUpload(60 * MB, 'a')!, b = reserveUpload(30 * MB, 'b')!;
+assert.equal(reserveUpload(1, 'a'), null); // one address: 60 MB at most
+assert.equal(reserveUpload(20 * MB, 'c'), null); // everyone: 100 MB
 a(); a(); // releasing twice must not free anyone else's share
-assert.equal(reserveUpload(75 * MB), null);
-b();
-reserveUpload(100 * MB)!();
+assert.equal(reserveUpload(40 * MB, 'b'), null); // what b still holds counts against b
+const c = reserveUpload(60 * MB, 'a')!;
+assert.equal(reserveUpload(20 * MB, 'c'), null);
+b(); c();
+reserveUpload(60 * MB, 'b')!(); // given back to the right address
 
 // Files are read a few at a time, a big one still gets its turn, and a visitor who left costs nothing.
 {
