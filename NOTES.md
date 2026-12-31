@@ -229,13 +229,12 @@ estimates are logged per teacher turn (`[Poken][Tokens]`).
 
 `language` is live state on the connection, not a constant. It changes two ways:
 
-- **Explicit request** — `detectLanguageSwitchRequest()` on every finished teacher utterance and
-  typed message: a switch cue ("switch to", "can you speak", "say that in", 用/说/换成…)
-  followed by a language name or alias (`chinese`, `中文`, `español`, …) that ends its clause. It reads the
-  text without spaces, for Gemini's fragmented ASR ("swi tch to chi nese"). A looser rule switched on
-  "explain how the French Revolution started" and "let's switch to Chinese dynasties". When in doubt it says
-  no, because the student's own instructions also tell it to switch when asked. It took four tries: add
-  phrases of both kinds to `scripts/test-language.ts` before changing it.
+- **Explicit request** — `detectLanguageSwitchRequest()` on every finished teacher utterance and typed message, one
+  rule for all the languages: another offered language named as the one to speak in, with words that ask, wish or say
+  "from now on", and nothing against it (a "not", talk about a word, someone else, the past, a condition). Widen the
+  word lists, not the logic, and give each new word a line that must not match. When in doubt it says no: the student's
+  own instructions also tell it to switch. The page has no language control during a lesson (see DECISIONS.md for
+  what a missed request costs).
 - **Auto-detection** — `dominantScript()` over a rolling 80-char window of *raw* teacher
   transcript text, before `enforceTranscriptLanguage` (which would otherwise strip the new
   script entirely). The window matters: Gemini streams CJK **one character per chunk**, so

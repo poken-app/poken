@@ -24,6 +24,46 @@ for (const [language, texts] of Object.entries({
   German: ['Could you explain that in German?'], Hindi: ['OK. Switch from English to Hindi'],
   Arabic: ['change the language to Arabic, I am tired'], Portuguese: ['please say that again in Portuguese'],
 })) for (const text of texts) assert.equal(detectLanguageSwitchRequest(text), language, text);
+// inside a longer sentence, other verbs, wishes; and lines that only tell of a language
+for (const [text, language] of [
+  ['She is a bit lost, so could you carry on in español for her', 'Spanish'], ["I'd rather you explained it in Deutsch", 'German'],
+  ["It's easier for me in Mandarin", 'Simplified Chinese'], ['Mir wäre es lieber, wenn du auf Französisch weitermachst', 'French'],
+  ['从现在开始麻烦你讲德语', 'German'], ['मेरे लिए चीनी में आसान होगा', 'Simplified Chinese'],
+  ['我奶奶只会讲普通话', null], ['请别改用英语', null], ['乍得人说阿拉伯语吗', null], ['去年我们用法语上课', null],
+  ['My grandmother usually speaks Mandarin at dinner', null], ['If we lived in Lyon we would have to speak French', null],
+  ['Meu colega só fala em inglês', null], ['कल हमने स्पेनिश में पढ़ा था', null],
+] as const) assert.equal(detectLanguageSwitchRequest(text), language, text);
+// orders after a word or two, "need", and words run together
+for (const [language, texts] of Object.entries({
+  'Simplified Chinese': ['现在用中文', '现在讲中文', '接下来用中文', '接下来说中文', '先用中文', '你用中文回答', 'I need you to explain in Chinese', 'switchtochinese', 'everyone explain it in Chinese please', 'Vale, habla en chino', '中文够了现在说中文', '不如用中文', '要不说中文', '今天说中文', '请说Chinese吧', 'CanyouguysspeakChinese?', 'idontknowhowtosayitsopleaseswitchtochinese'],
+  English: ['we want you to speak English', '中文够了现在说英语', '要不说英语', '好的。Now we do this in English', '再用英语解释一下', 'i need to speak English', 'we need you to speak English', 'Please speakEnglish'],
+  French: ['给我用法语讲'], German: ['后面都说德语', '往后就用德语'], Spanish: ['下面用西班牙语', 'canyouspeakspanish', 'we want you to speak Spanish'],
+})) for (const text of texts) assert.equal(detectLanguageSwitchRequest(text), language, text);
+// each of these is stopped by one objection only: the name is not the language to speak, past, someone else, a condition
+for (const text of ['Please look at the French', '昨天请用中文', 'Please, they speak French', 'If it rains we will speak French, please', 'Habla en inglés si hablas, por favor no',
+  'Mi vecino habla francés', 'Habla francés']) assert.equal(detectLanguageSwitchRequest(text), null, text);
+// a long line must not freeze the server: cost grows with the length, not with its square (that took seconds here)
+for (const text of ['हिंदी में ', 'بالعربية ', 'in french, ', '好好好够了', 'try try ']) {
+  const line = text.repeat(Math.ceil(32_000 / text.length)), start = performance.now();
+  detectLanguageSwitchRequest(line);
+  detectLanguageSwitchRequest(`${line} x`);
+  assert.ok(performance.now() - start < 500, `${text}: ${Math.round(performance.now() - start)} ms`);
+}
+
+// every offered language can be asked in, for every other; a mention of one is never a request
+const ORDER = ['Simplified Chinese', 'English', 'Spanish', 'French', 'German', 'Portuguese', 'Hindi', 'Arabic'];
+for (const [names, asks, mentions] of [
+  ['中文 英语 西班牙语 法语 德语 葡萄牙语 印地语 阿拉伯语', ['请说{}。', '你能用{}解释一下吗？'], ['用{}来说，这叫水。', '我的朋友会说{}。', '他每天都说{}。', '我不会说{}。']],
+  ['chino inglés español francés alemán portugués hindi árabe', ['¿Puedes hablar en {}?', 'Habla en {}, por favor.', 'cambia a {}'], ['En {} esto se llama agua.', 'Mi amigo habla {}.', 'No cambies a {}.', 'Mi abuela, cuando se enfada, habla en {}.']],
+  ['chinois anglais espagnol français allemand portugais hindi arabe', ['Tu peux parler en {} ?', "Parle {}, s'il te plaît."], ['Mon ami parle {}.', 'Ne passe pas en {}.', 'En {} on appelle ça de l’eau.']],
+  ['Chinesisch Englisch Spanisch Französisch Deutsch Portugiesisch Hindi Arabisch', ['Kannst du mir das auf {} erklären?', 'Sprich bitte {}.'], ['Mein Freund spricht {}.', 'Wechsle nicht zu {}.', 'Auf {} heißt das Wasser.']],
+  ['chinês inglês espanhol francês alemão português híndi árabe', ['Você pode falar em {}?', 'Fale em {}, por favor.'], ['Meu amigo fala {}.', 'Não mude para {}.', 'Em {} isso se chama água.']],
+  ['चीनी अंग्रेज़ी स्पेनिश फ्रेंच जर्मन पुर्तगाली हिंदी अरबी', ['क्या आप {} में बोल सकते हैं?', 'कृपया {} में समझाइए।'], ['मेरा दोस्त {} बोलता है।', '{} में मत बोलो।', '{} में इसे पानी कहते हैं।']],
+  ['صينية إنجليزية إسبانية فرنسية ألمانية برتغالية هندية عربية', ['هل يمكنك التحدث بال{}؟', 'من فضلك تحدث بال{}.'], ['صديقي يتحدث ال{}.', 'لا تتحدث بال{}.', 'بال{} يسمى هذا ماء.']],
+] as [string, string[], string[]][]) names.split(' ').forEach((name, i) => {
+  for (const ask of asks) assert.equal(detectLanguageSwitchRequest(ask.replace('{}', name)), ORDER[i], ask.replace('{}', name));
+  for (const mention of mentions) assert.equal(detectLanguageSwitchRequest(mention.replace('{}', name)), null, mention.replace('{}', name));
+});
 // not requests: a lesson that mentions a language or a people
 for (const text of [
   'Let me explain how the French Revolution started in 1789.', "I'll explain the Chinese remainder theorem in three steps.",
