@@ -130,6 +130,18 @@ const checks = {
     assert.equal(await save({ ...row, mastery: 'read' }), true);
     assert.equal(d.t.learn_nodes[0].mastery, 'shaky');
   },
+  'a topic whose create answer was lost is not made a second time after the sign-in trip': async () => {
+    const { d, p } = await signedIn(); d.net.lost = t => t === 'learn_topics'; await p.learn('Cells'); d.net.lost = null;
+    p.ctx.pokenStashForSignIn();
+    const kept = p.ctx.sessionStorage.getItem('poken_learn_stash');
+    page(d, { stash: kept }); d.auth('A'); await wait(50);
+    assert.equal(d.t.learn_topics.length, 1);
+    assert.deepEqual(d.t.learn_nodes.map(n => n.topic_id), [d.t.learn_topics[0].id]);
+    // Someone else coming back to it starts from a fresh id.
+    const other = page(d, { stash: kept }); d.auth('B'); await wait(); await other.learn('Rocks');
+    assert.deepEqual(d.t.learn_topics.map(t => t.title), ['Cells', 'Rocks']);
+    assert.notEqual(d.t.learn_topics[1].id, d.t.learn_topics[0].id);
+  },
   'signed out with something unsaved, the same person back in has one topic, not two': async () => {
     const { d, p } = await signedIn(); await p.learn('Vaccines');
     once(d, 'learn_nodes', 'upsert'); await p.followup('Why?');

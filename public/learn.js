@@ -1664,7 +1664,7 @@
     }));
     // The attached file goes along too: every later explanation is anchored to it.
     const upload = materialText ? { text: materialText, label: uploadText.textContent, title: uploadEl.title } : null;
-    const stash = { owner, topicId, topic, language: topicLang || langEl.value, rows, upload };
+    const stash = { owner, topicId, draftId, topic, language: topicLang || langEl.value, rows, upload };
     try { sessionStorage.setItem(STASH_KEY, JSON.stringify(stash)); }
     catch (_) {
       // Over the ~5 MB quota (diagrams are big): keep the text, drop the pictures.
@@ -1742,7 +1742,7 @@
       firstAuthEvent = false;
       // Back from Google: rebuild the tree that was on screen. Which screen to open is the
       // return intent's job (app.js), so a sign-in started elsewhere doesn't land in Learn Mode.
-      if (stash?.rows?.length) { rebuild(stash.topic, stash.language, stash.rows); owner = stash.owner ?? null; topicId = stash.topicId ?? null; topicReady = topicId && Promise.resolve(topicId); }
+      if (stash?.rows?.length) { rebuild(stash.topic, stash.language, stash.rows); owner = stash.owner ?? null; topicId = stash.topicId ?? null; topicReady = topicId && Promise.resolve(topicId); draftId = stash.draftId ?? draftId; }
       else if (stash?.topic) { topicEl.value = stash.topic; langEl.value = stash.language; owner = stash.owner ?? null; }   // its first explanation failed or was still being written
       if (stash?.upload) {   // no preview: the file itself did not survive the trip, only its text
         materialText = stash.upload.text;
