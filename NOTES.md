@@ -428,6 +428,8 @@ future model swap goes quiet:
 - `<!--` is a comment only when it is closed. A page that merely mentions it lost everything after it.
 - A file's ending decides over the browser's type: Windows calls a .csv an Excel file.
 - What is stored for after a sign-in skips anything still being written.
+- The Learn stash stays in storage until it is on screen (the sign-in script may fail or hang), and is dropped if a new
+  topic is started meanwhile.
 - After an `await`, the account may have changed: take the user id before it and compare after it.
 - Each Learn paragraph is a Tab stop, and Enter opens its follow-ups. Redrawing a paragraph must give the focus back.
 - `setStatus` writes only when the text changes, because a screen reader reads every write aloud.
