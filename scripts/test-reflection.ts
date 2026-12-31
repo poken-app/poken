@@ -254,15 +254,15 @@ console.log('test-reflection: maths questions kept');
 
 // A star after a single letter is mathematics (f*g, g*), not markdown.
 assert.equal(
-  coerceReflection({ openQuestions: [{ question: 'Is f*g the convolution of f and g*?', reason: 'wrong' }] }, []).openQuestions[0].question,
+  coerceReflection({ openQuestions: [{ question: 'Is f*g the convolution of f and g*?', reason: 'wrong' }] }, [], 't').openQuestions[0].question,
   'Is f*g the convolution of f and g*?',
 );
 
 // A model's answer: blank and repeated entries are not shown.
-assert.deepEqual(coerceReflection({ summary: 's', gaps: ['a', '', 'a'], keyVocabulary: [' ', 'x', 'x'], topicsCovered: [''] }, []).gaps, ['a']);
-assert.deepEqual(coerceReflection({ summary: 's', keyVocabulary: [' ', 'x', 'x'] }, []).keyVocabulary, ['x']);
+assert.deepEqual(coerceReflection({ summary: 's', gaps: ['a', '', 'a'], keyVocabulary: [' ', 'x', 'x'], topicsCovered: [''] }, [], 't').gaps, ['a']);
+assert.deepEqual(coerceReflection({ summary: 's', keyVocabulary: [' ', 'x', 'x'] }, [], 't').keyVocabulary, ['x']);
 
 // A cut question never ends in half an emoji: Postgres refuses to save it.
-assert.equal(coerceReflection({ openQuestions: [{ question: 'q'.repeat(999) + '😀', reason: 'wrong' }] }, []).openQuestions[0].question, 'q'.repeat(999));
+assert.equal(coerceReflection({ openQuestions: [{ question: 'q'.repeat(999) + '😀', reason: 'wrong' }] }, [], 't').openQuestions[0].question, 'q'.repeat(999));
 
 console.log('test-reflection: all assertions passed');   // stays last: verify fails a file that ends without it
