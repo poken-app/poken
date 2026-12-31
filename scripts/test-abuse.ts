@@ -57,6 +57,7 @@ await new Promise<void>(r => gemini.listen(0, '127.0.0.1', r));
 process.env.GOOGLE_GEMINI_BASE_URL = `http://127.0.0.1:${(gemini.address() as any).port}`;
 process.env.GEMINI_API_KEY = 'dummy';
 process.env.LOGS_KEY = 'test-logs-key';
+process.env.FILE_IDLE_MS = '2000'; // how long an unfinished lesson file may go quiet
 delete process.env.GOOGLE_API_KEY;
 delete process.env.NODE_ENV;
 console.log = console.warn = console.error = () => {}; // quiet; the server's wrappers still fill the ring
@@ -246,7 +247,7 @@ const checks: [string, () => Promise<void>][] = [
   ['uploads of unstated length count against the memory limit too', async () => {
     const reqs = Array.from({ length: 13 }, () => {
       const r = http.request(H + '/api/learn/material', { method: 'POST', headers: { origin: OK, 'x-forwarded-for': freshIp(), 'content-type': 'text/plain' } });
-      r.on('error', () => {}); r.write('x'.repeat(1000)); // chunked, never ended
+      r.on('error', () => {}); r.write('x'.repeat(7.9 * MB)); // chunked, never ended: 13 of these pass 100 MB
       return { r, status: new Promise<number>(done => r.on('response', a => done(a.statusCode!))) };
     });
     assert.equal(await Promise.race(reqs.map(q => q.status)), 503);
@@ -255,6 +256,34 @@ const checks: [string, () => Promise<void>][] = [
     assert.equal(await post('/api/learn/material', 'hello', { headers: { 'content-type': 'text/plain', 'x-file-name': '%E0%A4%A' } }), 200);
     // A name too long to keep whole keeps its ending: without a type from the browser, that names the kind.
     assert.equal(await post('/api/learn/material', 'a,b', { headers: { 'content-type': 'application/octet-stream', 'x-file-name': 'x'.repeat(250) + '.csv' } }), 200);
+  }],
+  ['announcing a big upload holds nothing until it arrives', async () => {
+    const reqs = Array.from({ length: 13 }, () => {
+      const r = http.request(H + '/api/learn/material', { method: 'POST', headers: { origin: OK, 'x-forwarded-for': freshIp(), 'content-type': 'text/plain', 'content-length': 8 * MB } });
+      r.on('error', () => {}); r.write('x');
+      return r;
+    });
+    await wait(300);
+    assert.equal(await post('/api/learn/material', 'x'.repeat(5 * MB), { headers: { 'content-type': 'text/plain' } }), 200);
+    reqs.forEach(r => r.destroy());
+  }],
+  ['a lesson file that stops arriving gives its memory back, and the teacher is told', async () => {
+    const piece = (c: Client, last: boolean, bytes = 525_000) => c.send({ type: 'material_file', name: 'half.txt', mimeType: 'text/plain', base64: Buffer.alloc(bytes, 'a').toString('base64'), last });
+    const { c } = await lesson();
+    const holders = await Promise.all(Array.from({ length: 10 }, () => connect()));
+    for (const h of holders) for (let i = 0; i < 21; i++) piece(h, false);
+    await received(holders);
+    piece(c, false); // the last to go quiet, so all of them have once its teacher hears
+    const small = () => post('/api/learn/material', 'x'.repeat(7 * MB), { headers: { 'content-type': 'text/plain' } });
+    assert.ok([503, 'reset'].includes(await small())); // what has arrived is held, for a while
+    await until('the teacher to hear of it', () => c.of('material_processed').length);
+    assert.match(c.of('material_processed')[0].reason, /half\.txt.*stopped arriving/);
+    await wait(500);
+    assert.equal(await small(), 200);
+    piece(c, true, 10); // its end turning up late says nothing more
+    await wait(200);
+    assert.equal(c.of('material_processed').length, 1);
+    c.ws.close(); holders.forEach(h => h.ws.terminate());
   }],
   ['PDFs from someone who left cost nothing', async () => {
     const before = prompts.length, bad = Buffer.from('%PDF-1.4 broken');

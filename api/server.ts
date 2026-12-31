@@ -3,7 +3,7 @@ import type { IncomingMessage } from 'node:http';
 import { format } from 'node:util';
 import { getRequestListener } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { compress } from 'hono/compress';
 import { secureHeaders } from 'hono/secure-headers';
@@ -96,6 +96,9 @@ const MAX_FRAME_BYTES      = 1 * MB;
 const MAX_UNSENT_BYTES     = 4 * MB;   // a browser this far behind is not reading; ~60 s of student speech
 const MAX_AUDIO_BYTES      = 64 * 1024; // one mic chunk is 4 KB
 const MAX_HELD_AUDIO_CHARS = 2.5 * MB; // base64 kept while Gemini reconnects: about 60 s of speech
+const UPLOAD_BLOCK = 64 * 1024;
+// A lesson file that gets no further piece for this long gives its share of the upload budget back.
+const FILE_IDLE_MS = Number(process.env.FILE_IDLE_MS) || 60_000;
 const MAX_FILES = 5, MAX_FILE_BYTES = 12 * MB, MAX_FILES_BYTES = 30 * MB; // per connection; public/app.js mirrors these
 const MAX_TEXT_INPUT_CHARS = 8_000;    // chatInput has the same maxlength
 const MAX_CLEANUP_CHARS    = 8_000;
@@ -940,13 +943,41 @@ function buildServer(): http.Server {
       }
       await next();
     });
-    // Before bodyLimit, which reads a body of unknown length into memory to measure it.
-    if (path === '/api/learn/material') app.use(path, async (c, next) => {
-      const release = reserveUpload(Math.min(Number(c.req.header('content-length')) || lim.bytes, lim.bytes));
-      if (!release) return c.json({ error: 'Busy. Try again in a minute.' }, 503);
-      try { await next(); } finally { release(); }
+    const tooBig = (c: Context) => c.json({ error: `Too big. The limit is ${lim.bytes >= MB ? lim.bytes / MB + ' MB' : lim.bytes / 1024 + ' KB'}.` }, 413);
+    if (path !== '/api/learn/material') { app.use(path, bodyLimit({ maxSize: lim.bytes, onError: tooBig })); continue; }
+    // The Learn upload is read here, so the upload budget is charged for what has arrived, never for what
+    // a request only announces. Memory is taken a charged block at a time. An upload that is refused
+    // gives its blocks back at once, so two large ones can't both be turned away for each other.
+    app.use(path, async (c, next) => {
+      if (Number(c.req.header('content-length')) > lim.bytes) return tooBig(c);
+      const blocks: Buffer[] = [], releases: (() => void)[] = [];
+      try {
+        let size = 0;
+        const reader = c.req.raw.body?.getReader();
+        for (let r = await reader?.read(); r && !r.done; r = await reader!.read()) {
+          if (size + r.value.length > lim.bytes) return tooBig(c);
+          for (let at = 0; at < r.value.length;) {
+            const used = size % UPLOAD_BLOCK;
+            if (!used) {
+              const release = reserveUpload(UPLOAD_BLOCK);
+              if (!release) return c.json({ error: 'Busy. Try again in a minute.' }, 503);
+              releases.push(release);
+              blocks.push(Buffer.allocUnsafe(UPLOAD_BLOCK));
+            }
+            const n = Math.min(UPLOAD_BLOCK - used, r.value.length - at);
+            blocks[blocks.length - 1].set(r.value.subarray(at, at + n), used);
+            at += n;
+            size += n;
+          }
+        }
+        const whole = new Uint8Array(size);
+        blocks.splice(0).forEach((block, i) => whole.set(block.subarray(0, size - i * UPLOAD_BLOCK), i * UPLOAD_BLOCK));
+        (c.req.bodyCache as Record<string, unknown>).arrayBuffer = Promise.resolve(whole.buffer); // the handler's arrayBuffer() gets this
+        await next();
+      } finally {
+        releases.forEach(release => release());
+      }
     });
-    app.use(path, bodyLimit({ maxSize: lim.bytes, onError: (c) => c.json({ error: `Too big. The limit is ${lim.bytes >= MB ? lim.bytes / MB + ' MB' : lim.bytes / 1024 + ' KB'}.` }, 413) }));
   }
 
   app.get('/api/topics', (c) => c.json({ topics: TOPICS }));
@@ -1129,11 +1160,11 @@ function buildServer(): http.Server {
     let fileBytesTaken = 0;
     const notices: string[] = []; // for the teacher once the lesson screen is up
     /** The file whose pieces are arriving. `refused` holds the sentence for the teacher once a limit is hit. */
-    let arriving: { name: string; mimeType: string; parts: Buffer[]; bytes: number; releases: (() => void)[]; refused: string } | null = null;
+    let arriving: { name: string; mimeType: string; parts: Buffer[]; bytes: number; releases: (() => void)[]; refused: string; idle?: NodeJS.Timeout; stalled?: boolean } | null = null;
     /** Takes one material_file message: a piece of a file, in order, with `last: false` on all but the last.
      *  Returns null while more is coming, then the file or a sentence for the teacher.
      *  Whoever gets the file must call release() once its bytes are no longer needed. */
-    function takeFilePiece(msg: any, refusal = ''): SharedFile | { name: string; refused: string } | null {
+    function takeFilePiece(msg: any, stalled: (name: string, refused: string) => void, refusal = ''): SharedFile | { name: string; refused: string } | null {
       if (!arriving) {
         const name = clip(msg.name, 200) || 'file';
         arriving = { name, mimeType: clip(msg.mimeType, 100) || 'application/octet-stream', parts: [], bytes: 0, releases: [], refused: refusal };
@@ -1141,6 +1172,7 @@ function buildServer(): http.Server {
         else if (!refusal && !allow(`file:${ip}`, FILES_PER_MIN)) arriving.refused = `"${name}" was not shared. Poken is busy, so try again in a minute.`;
       }
       const f = arriving;
+      clearTimeout(f.idle);
       if (!f.refused) {
         const part = Buffer.from(typeof msg.base64 === 'string' ? msg.base64 : '', 'base64');
         const cost = part.length + 1024; // tiny pieces cost memory too
@@ -1154,14 +1186,24 @@ function buildServer(): http.Server {
         else if (msg.last !== false && !f.bytes) f.refused = `"${f.name}" is empty.`;
         if (f.refused) dropArriving();
       }
-      if (msg.last === false) return null;
+      if (msg.last === false) {
+        if (!f.refused) f.idle = setTimeout(() => {
+          f.refused = `"${f.name}" was not shared. It stopped arriving, so share it again.`;
+          f.stalled = true; // told now, so nothing more is said if its last piece turns up
+          dropArriving();
+          stalled(f.name, f.refused);
+        }, FILE_IDLE_MS);
+        return null;
+      }
       arriving = null;
+      if (f.stalled) return null;
       if (f.refused) return { name: f.name, refused: f.refused };
       filesTaken++;
       fileBytesTaken += f.bytes;
       return { name: f.name, mimeType: f.mimeType, buf: Buffer.concat(f.parts), release: () => f.releases.forEach(r => r()) };
     }
     function dropArriving() {
+      clearTimeout(arriving?.idle);
       arriving?.releases.splice(0).forEach(r => r());
       arriving?.parts.splice(0);
     }
@@ -1941,7 +1983,7 @@ function buildServer(): http.Server {
         if (parsed.type === 'material_file') {
           // A slow upload is not an idle connection. Only a full-sized piece counts.
           if (!startRequested && data.length >= 100_000 && Date.now() - connectedAt < START_LIMIT_MS) startDeadline.refresh();
-          const file = takeFilePiece(parsed, startRequested ? 'The lesson is still starting. Share that file again in a moment.' : '');
+          const file = takeFilePiece(parsed, (_, refused) => notices.push(refused), startRequested ? 'The lesson is still starting. Share that file again in a moment.' : '');
           if (file && 'refused' in file) notices.push(file.refused);
           else if (file) pendingMaterialFiles.push(file);
           return;
@@ -2065,7 +2107,7 @@ function buildServer(): http.Server {
           if (process.env.NODE_ENV !== 'production') reopenGemini('debug_reopen');
           return;
         case 'material_file': {
-          const file = takeFilePiece(msg);
+          const file = takeFilePiece(msg, (name, reason) => sendJson({ type: 'material_processed', filename: name, failed: true, reason }));
           if (!file) return;
           if ('refused' in file) {
             // The page waits for an answer to every file it sends.
