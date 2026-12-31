@@ -33,6 +33,9 @@ Append decisions here as they are made (date, decision, why).
   cannot upload in Learn or send files over about 780 KB to the new server.
 - 2026-12-28: **A topic deleted in one tab comes back if it is added to in another.** The alternative loses what the
   learner went on writing there, and only their own next question or note brings it back.
+- 2026-12-30: **One Office part at a time.** Word and slides are unpacked and parsed on the only thread, so across all
+  files one part runs at a time, with a pause after a slow one. A hostile file then holds others up for one part
+  (about 0.3 s), not for all the queued ones. No helper process: it would take memory from the 512 MB.
 - 2026-12-28: **No wait without a way out.** A request to Supabase is given up after 30 s (pictures and files 120 s), and
   "Preparing your session" and the reflection show "Stop waiting" after 30 s. Stopping keeps the lesson for Resume.
 - 2026-12-28: **"You taught this" goes only to explanations the lesson was given** (in its notes and in the index of the
