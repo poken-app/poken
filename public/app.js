@@ -2797,7 +2797,7 @@ function showReflection(data) {
 
   reflectionSummary.dir = "auto";
   reflectionSummary.textContent = data.summary || "";
-  setText("reflectionPokeyLine", data.failed ? "Can we go over that again?" : pokeyReflectionLine((data.gaps || []).length, L));
+  setText("reflectionPokeyLine", data.failed ? "Can we go over that again?" : pokeyReflectionLine((data.gaps || []).length || (data.openQuestions?.length ? 1 : 0), L));
   setText("reflectionRecapTopic", sessionTopic || "—");
   setText("reflectionRecapDuration", formatTime(sessionDuration) || "0:00");
 
@@ -2845,6 +2845,9 @@ function showReflection(data) {
   const gapsList = document.getElementById("reflectionGaps");
   const gapsEmpty = document.getElementById("reflectionGapsEmpty");
   const gapHint = document.getElementById("reflectionGapHint");
+  // No praise beside a question left unanswered: with no concept to list either, the whole card goes.
+  const gapCard = document.getElementById("reflectionCardGap");
+  if (gapCard) gapCard.style.display = !data.failed && !data.gaps?.length && data.openQuestions?.length ? "none" : "";
   if (gapsList && gapsEmpty) {
     gapsList.replaceChildren();
     gapsEmpty.textContent = data.failed ? "This lesson wasn't assessed, so there is nothing to show here."

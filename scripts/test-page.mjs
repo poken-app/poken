@@ -200,8 +200,8 @@ const checks = {
     assert.match(css, /wb-overlay-active \.coaching-panel \{[^}]*max-width: 40vw/);
   },
   'open questions still waiting to be saved are not called nothing': async () => {
-    const b = browser(), c = b.ctx; let auth, down = true;
-    const query = { select: () => query, order: () => query, limit: () => query, is: () => query, upsert: async () => (down ? { error: new Error('network') } : {}), then: ok => ok(down ? { error: new Error('network') } : { data: [] }) };
+    const b = browser(), c = b.ctx; let auth, down = true, reads = false;
+    const query = { select: () => query, order: () => query, limit: () => query, is: () => query, upsert: async () => (down ? { error: new Error('network') } : {}), then: ok => ok(reads ? { data: [] } : down ? { error: new Error('network') } : { data: [] }) };
     c.crypto = { randomUUID: () => 'q1' };
     c.pokenAuth = { client: async () => ({ auth: { getSession: async () => ({ data: { session: { user: { id: 'u' } } } }) }, from: () => query }), onAuthReset() {}, onAuthChange: cb => { auth = cb; } };
     c.setTimeout = (f, ms) => setTimeout(f, ms === 5_000 ? 80 : ms);
@@ -209,6 +209,7 @@ const checks = {
     await c.pokenSaveOpenQuestions({ title: 'Cells' }, { openQuestions: [{ question: 'Why?', reason: 'wrong' }] });
     const said = async () => { await b.el('openQuestionsLink').fire('click'); await wait(10); return b.el('questionsList').children.map(e => e.textContent).join(' '); };
     assert.match(await said(), /not saved yet.*Couldn't load/);
+    reads = true; assert.match(await said(), /not saved yet[^.]*\.[^.]*\.$/); reads = false;   // and no "Nothing open" under it
     down = false; await wait(120);
     assert.doesNotMatch(await said(), /not saved/);
   },
@@ -1127,6 +1128,28 @@ const checks = {
     assert.equal(marked, 0);
     assert.doesNotMatch(p.el('reflectionGapsEmpty').textContent + p.el('reflectionPokeyLine').textContent, /Mastery|get it/);
   },
+  'questions lost by one account are still reported after another loses some': async () => {
+    const b = browser(), c = b.ctx; let user = 'a', reset;
+    const query = { upsert: async () => ({ error: new Error('offline') }) };
+    c.pokenAuth = { client: async () => ({ auth: { getSession: async () => ({ data: { session: { user: { id: user } } } }) }, from: () => query }), onAuthReset: f => { reset = f; } };
+    b.load('learn-store.js');
+    const lose = () => c.pokenStore.saveOpenQuestions({ title: 'Cells' }, [{ id: user, question: 'Why?', reason: 'wrong' }], []);
+    await lose(); user = 'b'; reset(); await lose();
+    assert.deepEqual([...c.pokenQuestionsLost], ['a', 'b']);
+  },
+  'a reflection with a question left unanswered does not claim mastery': async () => {
+    const p = await lesson();
+    const shown = data => (p.run(`showReflection(${JSON.stringify(data)})`), p.el('reflectionCardGap').style.display !== 'none');
+    const open = { openQuestions: [{ question: 'Why?', reason: 'unanswered' }] };
+    assert.equal(shown({ gaps: [], ...open }), false, 'no praise and no lonely heading');
+    assert.match(p.el('reflectionPokeyLine').textContent, /followed most of that/);
+    assert.equal(shown({ gaps: [], openQuestions: [] }), true, 'drawn again with nothing open');
+    assert.match(p.el('reflectionGapsEmpty').textContent, /Mastery/);
+    assert.match(p.el('reflectionPokeyLine').textContent, /really get it/);
+    assert.equal(shown({ gaps: ['the Sun'], ...open }), true);
+    assert.equal(shown({ failed: true, ...open }), true);
+    p.run('disconnect(true)');
+  },
   'Learn: signing out clears a saved topic and keeps an unsaved one': async () => {
     for (const saves of [true, false]) {
       const b = browser(), c = b.ctx;
@@ -1603,11 +1626,28 @@ const checks = {
     c.setTimeout = (f, ms) => setTimeout(f, ms === 5_000 ? 30 : ms);
     b.load('learn-store.js');
     await c.pokenStore.saveOpenQuestions({ title: 'Cells' }, [{ id: 'q1', question: 'Why?', reason: 'wrong' }]);
-    assert.equal(c.pokenQuestionsPending, 'u');
+    assert.deepEqual([...c.pokenQuestionsPending], ['u']);
     down = false; await c.pokenStore.saveOpenQuestions({ title: 'Cells' }, [{ id: 'q2', question: 'Why?', reason: 'wrong' }]);
-    assert.equal(c.pokenQuestionsPending, 'u', 'the first lesson is still waiting');
+    assert.deepEqual([...c.pokenQuestionsPending], ['u'], 'the first lesson is still waiting');
     await wait(100);
-    assert.deepEqual([stored, c.pokenQuestionsPending], [['Why?'], null]);
+    assert.deepEqual([stored, [...c.pokenQuestionsPending]], [['Why?'], []]);
+  },
+  'the not-saved notice lasts until each lesson has its answer, for its own account': async () => {
+    const b = browser(), c = b.ctx, held = {}; let user = 'a', reset;
+    const query = { select: () => query, eq: () => query, is: async () => ({ data: [] }),
+      upsert: ([row]) => (held[row.question] ? new Promise(done => { held[row.question] = done; }) : (held[row.question] = true, Promise.resolve({ error: new Error('offline') }))) };
+    c.pokenAuth = { client: async () => ({ auth: { getSession: async () => ({ data: { session: { user: { id: user } } } }) }, from: () => query }), onAuthReset: f => { reset = f; } };
+    c.setTimeout = (f, ms) => setTimeout(f, ms === 5_000 ? 30 : ms);
+    b.load('learn-store.js');
+    const lose = question => c.pokenStore.saveOpenQuestions({ title: 'Cells' }, [{ id: question, question, reason: 'wrong' }]);
+    await lose('A?'); await wait(100);
+    assert.deepEqual([...c.pokenQuestionsPending], ['a'], 'a retry on its way is not a save');
+    const answerA = held['A?'];
+    user = 'b'; reset(); await lose('B?'); await wait(100);
+    answerA({}); await wait(10);
+    assert.deepEqual([...c.pokenQuestionsPending], ['b'], 'another lesson saving does not clear this one');
+    held['B?']({ error: new Error('offline') }); await wait(10);
+    assert.deepEqual([...c.pokenQuestionsPending], ['b'], 'a failed retry keeps the notice');
   },
   'Learn: a tree left while its topic is being made leaves no empty topic behind': async () => {
     const b = browser(), c = b.ctx, topics = new Set(); let made;
