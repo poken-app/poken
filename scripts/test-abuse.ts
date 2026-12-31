@@ -306,6 +306,26 @@ const checks: [string, () => Promise<void>][] = [
     await wait(1_500);
     assert.ok(streamed - was < 15, `${streamed - was} of 40 pieces were generated`);
   }],
+  ['a message that is costly to parse, or too much data, closes the socket with a sentence', async () => {
+    const keys = '{' + Array.from({ length: 90_000 }, (_, i) => `"k${i}":1`).join(',') + '}';
+    for (const costly of [keys, '['.repeat(100_000), '["' + '","'.repeat(100_000) + '"]']) {
+      const c = await connect();
+      c.ws.send(costly);
+      await until('close', () => c.code);
+      assert.equal(c.code, 1008);
+      assert.match(c.of('error')[0].message, /more data than a lesson can take/);
+    }
+    // The longest honest ones: a long lesson's token full of quotes, and files one after another.
+    const c = await connect();
+    const quotes = '"\\'.repeat(150);
+    c.send({ type: 'resume', token: { v: 1, logTail: Array.from({ length: 600 }, () => ({ role: 'teacher', name: 'Teacher', text: quotes, time: Date.now() })) }, materialsContext: '"'.repeat(60_000) });
+    for (let i = 0; i < 60; i++) c.send({ type: 'material_file', name: 'a.pdf', base64: 'A'.repeat(700_000), last: false });
+    await wait(1_500);
+    assert.equal(c.code, undefined);
+    for (let i = 0; i < 100; i++) c.send({ type: 'x', text: 'y'.repeat(900_000) });
+    await until('close', () => c.code);
+    assert.equal(c.code, 1008);
+  }],
   ['a flood of pictures, typing or audio is cut off', async () => {
     const { c, gem } = await lesson();
     for (let i = 0; i < 100; i++) c.send({ type: 'video_frame', base64: 'AAAA' });

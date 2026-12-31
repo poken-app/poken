@@ -11,7 +11,7 @@ import { GoogleGenAI, Modality } from '@google/genai';
 import * as types from '@google/genai';
 import { WebSocketServer, WebSocket } from 'ws';
 import { Converter } from 'opencc-js';
-import { allow, clientIp, clip, fetchPublicText, linkNotice, linkText, originAllowed, sharedUrls, reserveUpload, takeTurn, cut } from '../server/guard.js';
+import { allow, clientIp, clip, fetchPublicText, linkNotice, linkText, originAllowed, sharedUrls, reserveUpload, takeTurn, cut, jsonStructure } from '../server/guard.js';
 import { registerLearnRoutes } from '../server/learn.js';
 import { extractFromBuffer } from '../server/materials-extract.js';
 import {
@@ -107,6 +107,9 @@ const RESUME_HELD_CHARS    = 30_000; // one shared file and plenty of typing
 // Per connection and minute. The page sends 8 mic chunks a second and a picture every 2 s, and can
 // add 50 s of queued speech after a reconnect.
 const AUDIO_BYTES_PER_MIN = 4.5 * MB, PICTURES_PER_MIN = 45, TYPED_PER_MIN = 40, MESSAGES_PER_MIN = 300;
+// Text messages, per connection and minute. The most a real page sends at once is a resume token: 320 KB, of which
+// 18,000 bytes count as structure. Files at the size limit are about 41 MB.
+const TEXT_BYTES_PER_MIN = 100 * MB, JSON_STRUCTURE_MAX = 60_000;
 const FILES_PER_MIN = 150; // per address: a class of 30, five files each
 // Requests per minute, per instance: one address, then everyone. One address can be a class of 30.
 const API_LIMITS: Record<string, { bytes: number; perIp: number; total: number }> = {
@@ -1911,7 +1914,14 @@ function buildServer(): http.Server {
         }
         return;
       }
+      if (socket.readyState !== WebSocket.OPEN) return; // closed below: what was already on its way is not read
       if (!allow(`message:${id}`, MESSAGES_PER_MIN)) return socket.close(1008, 'too many messages');
+      // Before JSON.parse, which holds up every lesson while it runs.
+      if (!allow(`bytes:${id}`, TEXT_BYTES_PER_MIN, 60_000, data.length)
+        || !allow(`structure:${id}`, JSON_STRUCTURE_MAX, 60_000, jsonStructure(data, JSON_STRUCTURE_MAX))) {
+        sendJson({ type: 'error', message: 'That was more data than a lesson can take, so the connection was closed.' });
+        return socket.close(1008, 'too much data');
+      }
       let parsed: any;
       try { parsed = JSON.parse(data.toString()); } catch (_) { return; }
       if (!parsed || typeof parsed !== 'object') return;
