@@ -200,8 +200,8 @@ const checks = {
     assert.match(css, /wb-overlay-active \.coaching-panel \{[^}]*max-width: 40vw/);
   },
   'open questions still waiting to be saved are not called nothing': async () => {
-    const b = browser(), c = b.ctx; let auth, down = true;
-    const query = { select: () => query, order: () => query, limit: () => query, is: () => query, upsert: async () => (down ? { error: new Error('network') } : {}), then: ok => ok(down ? { error: new Error('network') } : { data: [] }) };
+    const b = browser(), c = b.ctx; let auth, down = true, reads = false;
+    const query = { select: () => query, order: () => query, limit: () => query, is: () => query, upsert: async () => (down ? { error: new Error('network') } : {}), then: ok => ok(reads ? { data: [] } : down ? { error: new Error('network') } : { data: [] }) };
     c.crypto = { randomUUID: () => 'q1' };
     c.pokenAuth = { client: async () => ({ auth: { getSession: async () => ({ data: { session: { user: { id: 'u' } } } }) }, from: () => query }), onAuthReset() {}, onAuthChange: cb => { auth = cb; } };
     c.setTimeout = (f, ms) => setTimeout(f, ms === 5_000 ? 80 : ms);
@@ -209,6 +209,7 @@ const checks = {
     await c.pokenSaveOpenQuestions({ title: 'Cells' }, { openQuestions: [{ question: 'Why?', reason: 'wrong' }] });
     const said = async () => { await b.el('openQuestionsLink').fire('click'); await wait(10); return b.el('questionsList').children.map(e => e.textContent).join(' '); };
     assert.match(await said(), /not saved yet.*Couldn't load/);
+    reads = true; assert.match(await said(), /not saved yet[^.]*\.[^.]*\.$/); reads = false;   // and no "Nothing open" under it
     down = false; await wait(120);
     assert.doesNotMatch(await said(), /not saved/);
   },
