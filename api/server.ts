@@ -306,7 +306,7 @@ const ASK = either(
   + 'يمكنك|يمكننا|تستطيع|ممكن|من فضلك|لو سمحت|رجاء|أريد|أود|أفضل|أسهل|الأسهل|نكمل|من الآن|دعنا|لنتحدث|لنتكلم|هيا',
   '请|麻烦|能不能|能否|可不可以|可以|你能|你会|我们|咱|大家|吧|我想|希望|换成|换到|换回|改用|改成|切换|切回|说回|从现在|以后|跟我|告诉我|就行|好吗|行吗');
 // An order opens its clause, after "ok", "now" and the like. Elsewhere the same word often tells of someone ("habla").
-const ORDER = new RegExp(`^ *(?:(?:${any('ok|okay|so|now|and|just|hey|everyone|everybody|class|guys|you guys|you|first|then|again|next|well|vale|bueno|oye|entonces|ahora|mejor|bon|alors|also|dann|nun|então|agora|अब|ज़रा|طيب|حسنا|و')}|那么|那就|那|好的|好|老师|现在|接下来|下面|后面|之后|然后|以后|这次|先|再|就|还是|继续|都|直接|一起|给我|帮我|你们|你|往后|不如|要不|今天|[^ ]{0,6}够了) *)*(?:${any(
+const ORDER = new RegExp(`^ *(?:[^ ]{0,6}够了 *)?(?:(?:${any('ok|okay|so|now|and|just|hey|everyone|everybody|class|guys|you|first|then|again|next|well|vale|bueno|oye|entonces|ahora|mejor|bon|alors|also|dann|nun|então|agora|अब|ज़रा|طيب|حسنا|و')}|那么|那|好的|好|老师|现在|接下来|下面|后面|之后|然后|以后|这次|先|再|就|还是|继续|都|直接|一起|给我|帮我|你们|你|往后|不如|要不|今天) *)*(?:${any(
   'speak|talk|explain|continue|answer|reply|respond|teach|use|switch|change|say|repeat|carry on|go on|keep going|go back|back|practise|practice|try|do|'
   + 'habla|hable|hablen|explica|explícalo|explícame|cambia|cambie|dilo|dime|responde|contesta|repite|repítelo|sigue|continúa|enséñame|'
   + 'parle|parlez|explique|expliquez|répète|répétez|réponds|répondez|continuez|passe|passez|changez|dis|dites|'
@@ -337,30 +337,41 @@ const NAMED = /chinese|mandarin|english|spanish|french|german|portuguese|hindi|a
 const GLUED = new RegExp(`^(?:${GLUE.replace(/’/g, "['’]?")}){2,}$`, 'i');
 const unglue = (run: string, at: number, all: string) => (NAMED.test(run) || /^\p{Script=Han}/u.test(all.slice(at + run.length))) && GLUED.test(run) ? run.match(new RegExp(`(?:${GLUE.replace(/’/g, "['’]?")})(?=(?:${GLUE.replace(/’/g, "['’]?")})*$)`, 'gi'))!.join(' ') : run;
 
+const NEAR = 300;
+const ANY_NAME = new RegExp(SPOKEN.map(([, spoken]) => spoken.source).join('|'), 'u'); // most clauses name no language
+
 /** The language the teacher asked to switch to, or null. */
 export function detectLanguageSwitchRequest(text: string): string | null {
   const spaced = text.replace(/[a-z'’]+/gi, unglue);
+  let names = 0; // a request names a language once or twice; each name costs a few passes, so a list of them ends it
   for (const sentence of bare(spaced).replace(/s['’]il (?:te|vous) plait/g, 'please').split(/[.!?;…。！？؟।¿¡\n]+/)) {
     const clauses = sentence.split(/[,，、:：—]+/);
+    let asking: number | undefined; // the first clause that asks, looked for once
     for (const [i, clause] of clauses.entries()) {
+      if (!ANY_NAME.test(clause)) continue;
       for (const [language, spoken] of SPOKEN) {
         for (const m of clause.matchAll(spoken)) {
-          const before = clause.slice(0, m.index), after = clause.slice(m.index + m[0].length);
+          if (++names > 20) return null;
+          // Only what is near the name is read: the words around it decide, and a long line must not be read over and over.
+          const before = clause.slice(Math.max(0, m.index - NEAR), m.index), after = clause.slice(m.index + m[0].length, m.index + m[0].length + NEAR);
+          const near = before + m[0] + after;
           if (!((m[1] && m[1] !== 'ال') || BEFORE.test(before) || AFTER.test(after))) continue;
           if (ENGLISH_NAME.test(m[0]) && !ENDS.test(after)) continue;
           if (/\p{Script=Han}/u.test(m[0]) && !ENDS_CJK.test(after)) continue;
           // The asking words are in this clause, or else in another of the sentence.
-          const at = [i, ...clauses.keys()].find(j => ASK.test(clauses[j]) || ORDER.test(clauses[j]));
-          if (at === undefined) continue;
-          if (/(?<![\p{L}])(?:habla|fala) *$/u.test(before) && !ASK.test(clause)) continue; // also "(she) speaks"
-          const asked = at === i ? clause : `${clauses[at]} , ${clause}`;
-          const cue = ASK.exec(clauses[at])?.index ?? 0;
+          asking ??= clauses.findIndex(c => ASK.test(c) || ORDER.test(c));
+          const at = ASK.test(near) || ORDER.test(clause) ? i : asking;
+          if (at < 0) continue;
+          if (/(?<![\p{L}])(?:habla|fala) *$/u.test(before) && !ASK.test(near)) continue; // also "(she) speaks"
+          const asks = at === i ? near : clauses[at].slice(0, NEAR);
+          const asked = at === i ? near : `${asks} , ${near}`;
+          const cue = ASK.exec(asks)?.index ?? 0;
           // Only an order can be someone else's habit told with the same words: then the whole sentence must be clear.
-          const scope = ASK.test(clauses[at]) ? asked : sentence;
+          const scope = ASK.test(asks) ? asked : `${sentence.slice(0, NEAR)} , ${near}`;
           // From a whole word: cut short, "everyone" reads as the French "ne".
-          const from = (at === i ? before : clauses[at]).indexOf(' ', cue - 26) + 1;
-          if (NOT.test(`${(at === i ? before : clauses[at]).slice(cue > 25 ? from : 0)} ${after} ${at === i ? '' : before}`)) continue;
-          if (ABOUT_A_WORD.test(at === i ? clause.slice(cue) : asked.slice(cue)) || ELSEWHEN.test(scope) || CONDITION.test(scope)) continue;
+          const from = (at === i ? before : asks).indexOf(' ', cue - 26) + 1;
+          if (NOT.test(`${(at === i ? before : asks).slice(cue > 25 ? from : 0)} ${after} ${at === i ? '' : before}`)) continue;
+          if (ABOUT_A_WORD.test(asked.slice(cue)) || ELSEWHEN.test(scope) || CONDITION.test(scope)) continue;
           return language;
         }
       }

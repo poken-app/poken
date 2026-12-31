@@ -42,6 +42,14 @@ for (const [language, texts] of Object.entries({
 // each of these is stopped by one objection only: the name is not the language to speak, past, someone else, a condition
 for (const text of ['Please look at the French', '昨天请用中文', 'Please, they speak French', 'If it rains we will speak French, please', 'Habla en inglés si hablas, por favor no',
   'Mi vecino habla francés', 'Habla francés']) assert.equal(detectLanguageSwitchRequest(text), null, text);
+// a long line must not freeze the server: cost grows with the length, not with its square (that took seconds here)
+for (const text of ['हिंदी में ', 'بالعربية ', 'in french, ', '好好好够了', 'try try ']) {
+  const line = text.repeat(Math.ceil(32_000 / text.length)), start = performance.now();
+  detectLanguageSwitchRequest(line);
+  detectLanguageSwitchRequest(`${line} x`);
+  assert.ok(performance.now() - start < 500, `${text}: ${Math.round(performance.now() - start)} ms`);
+}
+
 // every offered language can be asked in, for every other; a mention of one is never a request
 const ORDER = ['Simplified Chinese', 'English', 'Spanish', 'French', 'German', 'Portuguese', 'Hindi', 'Arabic'];
 for (const [names, asks, mentions] of [
