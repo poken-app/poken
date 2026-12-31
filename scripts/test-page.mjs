@@ -2178,6 +2178,18 @@ const checks = {
       p.run('clearTimeout(setupTimer); disconnect(true)');
     }
   },
+  'the old line falling silent while a handover waits for sound does not stop it': async () => {
+    const p = await lesson(p => {
+      const later = p.ctx.setTimeout; p.ctx.setTimeout = (f, ms) => later(f, ms === 25_000 ? 300 : ms);
+    });
+    p.type('hi'); await until('token', () => p.run('!!resumeToken'));
+    p.ctx.soon = () => wait(700);
+    p.run('playbackContext = { state: "suspended", resume: soon, close() {} }');
+    p.sockets[0].onmessage = null;
+    p.run('beginClientHandover(resumeToken)');
+    await until('the next connection', () => p.sockets.length === 2 && !p.run('handoverInProgress'));
+    p.run('disconnect(true)');
+  },
   'silence is noticed from the moment the lesson is ready, after a reconnect too': async () => {
     const p = await lesson(p => {   // the server's own pings stay 10 s apart here
       const later = p.ctx.setTimeout; p.ctx.setTimeout = (f, ms) => later(f, ms === 25_000 ? 400 : ms);
