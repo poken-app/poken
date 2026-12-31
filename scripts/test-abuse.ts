@@ -63,6 +63,7 @@ delete process.env.NODE_ENV;
 console.log = console.warn = console.error = () => {}; // quiet; the server's wrappers still fill the ring
 
 const server = (await import('../api/server.js')).default;
+server.keepAliveTimeout = 120_000; // a slow check holds up this process: the next fetch must not reuse a connection just being closed
 const { pdfTextLayer } = await import('../server/materials-extract.js');
 const { readPdf, isBusy } = await import('../server/materials-vision.js');
 await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
