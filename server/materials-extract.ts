@@ -79,6 +79,16 @@ function runPdfWorker(buf: Buffer): Promise<{ text: string; pages: number; blank
 // A 12 MB zip can unpack to gigabytes. Real decks and documents hold a few MB of XML.
 const MAX_UNZIPPED_BYTES = 20 * 1024 * 1024;
 
+// Parsing is on the server's only thread. Across all files one part at a time is unpacked and parsed, with a
+// turn of the event loop between, so lessons and other requests wait for one part at most. A request needs
+// several turns to be answered, so after a slow part there is a short pause as well.
+let turn: Promise<unknown> = Promise.resolve(), slow = false;
+function oneAtATime<T>(work: () => Promise<T>): Promise<T> {
+  const run = turn.then(() => new Promise<void>(r => { if (slow) setTimeout(r, 30); else setImmediate(r); })).then(work);
+  turn = run.catch(() => {});
+  return run;
+}
+
 /** Text runs (`<a:t>` in slides, `<w:t>` in Word) from the zip entries matching `entry`, in number order. */
 async function zipXmlText(buf: Buffer, entry: RegExp, toText: (xml: string) => string): Promise<string> {
   const zip = await JSZip.loadAsync(buf);
@@ -102,9 +112,12 @@ async function zipXmlText(buf: Buffer, entry: RegExp, toText: (xml: string) => s
   const add = async (name: string, label = '') => {
     if (textChars > MAX_EXTRACT_CHARS || !zip.files[name]) return '';
     // A notes page repeats the slide's number as a field.
-    const xml = await unpack(name);
-    let text = toText(xml.replace(/<a:fld\s[^<>]*>[\s\S]{0,500}?<\/a:fld>/g, f => /^[^>]*type="slidenum"/.test(f) ? '' : f));
-    if (text && /<p:sld\s[^<>]*\bshow="(?:0|false)"/.test(xml)) text = `[Hidden slide, not shown in class]\n${text}\n[End of hidden slide]`;
+    const text = await oneAtATime(async () => {
+      const xml = await unpack(name), began = performance.now();
+      const read = toText(xml.replace(/<a:fld\s[^<>]*>(?:(?!<a:fld)[\s\S]){0,500}?<\/a:fld>/g, f => /^[^>]*type="slidenum"/.test(f) ? '' : f));
+      slow = performance.now() - began > 50;
+      return read && /<p:sld\s[^<>]*\bshow="(?:0|false)"/.test(xml) ? `[Hidden slide, not shown in class]\n${read}\n[End of hidden slide]` : read;
+    });
     if (text) parts.push(label + text);
     textChars += text.length;
     return text;
@@ -120,7 +133,7 @@ async function zipXmlText(buf: Buffer, entry: RegExp, toText: (xml: string) => s
     const rels = name.replace(/([^/]+)$/, '_rels/$1.rels');
     if (!zip.files[rels]) continue;
     const targets = new Set<string>();
-    for (const [, t] of (await unpack(rels)).matchAll(/Target="([^"<>]{0,200}\.xml)"/g)) {
+    for (const [, t] of (await oneAtATime(() => unpack(rels))).matchAll(/Target="([^"<>]{0,200}\.xml)"/g)) {
       if (/notesSlide\d+\.xml$|diagrams\/data\d*\.xml$|(foot|end)notes\.xml$/i.test(t)) targets.add(t.startsWith('/') ? t.slice(1) : posix.join(posix.dirname(name), t));
       if (targets.size >= 50) break; // a slide has one notes page and a few drawings
     }
@@ -222,7 +235,8 @@ function officeText(source: string): string {
     else if (whole.startsWith('<w:vertAlign') || whole.startsWith('<a:rPr')) superRun ||= /^<w:|\sbaseline="[1-9]/.test(whole);
     else if (/^<(?:a:fld|(?:a|w):r)[\s>]/.test(whole)) superRun = false; // a field is a run too
     else if (text || sym !== undefined) {
-      const s = sym === undefined ? unescapeXml(text).replace(/[\x02\x03]/g, '') : symbol(sym);
+      // Cut first: a run of nothing but entities took half a second, for text past the limit anyway.
+      const s = sym === undefined ? unescapeXml(text.slice(0, 12 * MAX_EXTRACT_CHARS)).replace(/[\x02\x03]/g, '') : symbol(sym);
       out += superRun ? `\x02${s}\x03` : s; midLine = true;
     }
     else if (gap) { if (midLine) out += gap === 'br' || gap === 'cr' ? '\n' : '\t'; }

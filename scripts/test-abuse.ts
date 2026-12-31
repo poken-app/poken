@@ -1166,6 +1166,24 @@ const checks: [string, () => Promise<void>][] = [
     assert.equal((await extractFromBuffer(await zip({ 'word/document.xml': '<w:tbl><w:tr><w:tc><w:gridSpan w:val="999999999"/><w:t>a</w:t></w:tc></w:tr></w:tbl>' }), '', 'a.docx')).error, undefined);
     assert.match((await extractFromBuffer(Buffer.alloc(12 * MB + 1), '', 'a.txt')).error!, /too large/);
     const cpu = (since?: NodeJS.CpuUsage) => { const u = process.cpuUsage(since); return (u.user + u.system) / 1000; }; // CPU time: a busy machine does not add to it
+    // Office files are parsed on the server's only thread. Unclosed fields must cost about what other tags do
+    // (each once had the 500 characters after it searched)...
+    const part = (tag: string, size = 19 * MB) => zip({ 'word/document.xml': tag.repeat(size / tag.length) });
+    const spent = async (buf: Buffer) => { const began = process.cpuUsage(); await extractFromBuffer(buf, '', 'a.docx'); return cpu(began); };
+    const plain = await spent(await part('<w:tc> >')), fields = await spent(await part('<a:fld >'));
+    assert.ok(fields < 3 * plain + 300, `unclosed fields took ${fields | 0} ms of CPU, other tags ${plain | 0} ms`);
+    // ...and files sent together are parsed with other work between them, not one straight after another.
+    const small = await part('<a:fld >', 4 * MB);
+    const stall = async (files: number) => {
+      let longest = 0, last = performance.now();
+      const beat = setInterval(() => { const now = performance.now(); longest = Math.max(longest, now - last); last = now; }, 2);
+      await Promise.all(Array.from({ length: files }, () => extractFromBuffer(small, '', 'a.docx')));
+      await new Promise(r => setTimeout(r, 40));
+      clearInterval(beat);
+      return longest;
+    };
+    const one = await stall(1), many = await stall(16);
+    assert.ok(many < 4 * one + 100, `16 files together stalled the server ${many | 0} ms, one ${one | 0} ms`);
     const t = process.cpuUsage();
     await extractFromBuffer(await zip({ 'word/document.xml': '<w:tc><w:gridSpan w:val="99"/></w:tc>'.repeat(500_000) }), '', 'a.docx'); // 100 MB of empty cells
     // 40 KB zipped, over a million links to other parts: listing them all took more memory than the server has.

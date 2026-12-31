@@ -22,6 +22,9 @@ Append decisions here as they are made (date, decision, why).
   purpose; the question only stops a stray tap from throwing the lesson away.
 - 2026-12-28: **A YouTube, Drive, Slides or Sheets link is reported as not opened; a Google document is read as text.**
   Those sites answer with their own menus, and the teacher was told the student had read the page.
+- 2026-12-30: **One Office part at a time.** Word and slides are unpacked and parsed on the only thread, so across all
+  files one part runs at a time, with a pause after a slow one. A hostile file then holds others up for one part
+  (about 0.3 s), not for all the queued ones. No helper process: it would take memory from the 512 MB.
 - 2026-12-28: **A switch to English needs a sentence of its own.** Terms and phrases inside a Chinese, Arabic or Hindi
   sentence never switch the lesson: a wrong switch hides what the teacher says, a late one costs a sentence.
   Going back to a language the lesson had before takes only ten letters of it.
