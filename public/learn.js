@@ -583,7 +583,7 @@
   // Signing out empties this page for the next person, so what is not in yet gets one more try and then a question.
   window.pokenLearnMaySignOut = async () => {
     if (!user || !hasUnsavedWork()) return true;
-    await Promise.race([saveAll(), new Promise(r => setTimeout(r, 3000))]);
+    await Promise.race([saveAll(true), new Promise(r => setTimeout(r, 3000))]);   // by itself: a deleted topic stays deleted
     return !hasUnsavedWork() || ask({ title: "Sign out without saving?", body: "Your Learn topic isn't saved yet. If someone else signs in here, it is lost.", confirmLabel: "Sign out", focusCancel: true });
   };
 

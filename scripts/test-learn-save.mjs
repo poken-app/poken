@@ -627,6 +627,7 @@ const checks = {
     };
     const a = await start();
     assert.equal(a.said(), 'Not saved yet. Trying again.');
+    for (const id of ['learnBannerSignIn', 'learnBannerClose']) assert.equal(a.p.el(id).style.display, 'none', id);   // signed in already
     for (const [from, to] of [[5, 7.5], [15, 22.5], [60, 90], [60, 90]]) {
       assert.equal(a.retries().length, 1);   // one timer, however many saves failed
       assert.ok(a.pause() >= from && a.pause() <= to, `${a.pause()} s`);
@@ -644,6 +645,35 @@ const checks = {
     assert.equal(gone.d.t.learn_topics.length, 0);
     assert.match(gone.said(), /deleted somewhere else/);
     assert.equal(gone.retries().length, 0);
+
+    // Nor by the try that signing out makes, noticed already or not.
+    for (const noticed of [true, false]) {
+      const g = await start(); g.d.t.learn_topics.length = 0; g.up(); g.p.ctx.pokenConfirm = async () => false;
+      if (noticed) await g.fire();
+      assert.equal(await g.p.ctx.pokenLearnMaySignOut(), false);
+      assert.equal(g.d.t.learn_topics.length, 0);
+    }
+
+    // The topic itself cannot be made, or only a picture fails: said and tried again all the same.
+    const PNG = { base64: 'AAAA', mimeType: 'image/png' };
+    for (const [fails, stash] of [[(t, o) => t === 'learn_topics' && o === 'insert'], [t => t === 'storage',
+      JSON.stringify({ owner: null, topic: 'Cells', language: 'English', rows: [{ id: 'root', parent_id: null, kind: 'root', label: '', body: 'Cells.' },
+        { id: 'pic', parent_id: 'root', kind: 'visual', label: 'Picture', after_block: 0, body: '', image_data: PNG }] })]]) {
+      const d = db(), p = page(d, { stash }); d.net.fail = fails; d.auth('A'); await wait();
+      if (!stash) await p.learn('Cells');
+      await wait();
+      assert.equal(p.el('learnSaveBanner').hidden, false, stash ? 'picture' : 'topic');
+      assert.match(p.el('learnSaveBanner').querySelector('span').textContent, /Trying again/);
+    }
+
+    // A save of the tree they left fails late: nothing is said about the one now open.
+    const late = await signedIn(), answers = [];
+    late.p.ctx.pokenStore.saveNode = () => new Promise(r => answers.push(r));
+    await late.p.learn('Vaccines'); await wait(); const old = answers.length;
+    await late.p.learn('Atoms'); await wait(3200);   // asked about the unsaved one after 3 s, and told to leave it
+    answers[0](false); await wait();
+    assert.ok(old && answers.length > old);
+    assert.equal(late.p.el('learnSaveBanner').hidden, true);
 
     for (const leave of [s => s.p.learn('Atoms'), s => s.d.auth('B'), s => s.d.auth(null)]) {
       const s = await start();

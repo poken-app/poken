@@ -1197,6 +1197,17 @@ const checks = {
     assert.equal(await Promise.race([b.run('pokenAuth.signIn("landing")'), wait(100).then(() => 'still waiting')]), false);
     assert.match(said.join(), /^Couldn't start Google sign-in/);
   },
+  'Sign out goes through the question about unsaved Learn work': async () => {
+    const b = browser(), c = b.ctx, made = []; let out = 0, ok = false;
+    const make = c.document.createElement; c.document.createElement = t => { const e = make(t); made.push(e); return e; };
+    b.load('app.js');
+    c.pokenAuth = { signOut: async () => out++ }; c.pokenLearnMaySignOut = async () => ok;
+    c.document.querySelectorAll = () => [{ getAttribute: () => 'learn', replaceChildren() {}, append() {} }];
+    b.run('renderAccountControls({ id: "u", email: "a@x.test" })');
+    const button = made.find(e => e.textContent === 'Sign out');
+    await button.fire('click'); assert.equal(out, 0);
+    ok = true; await button.fire('click'); assert.equal(out, 1);
+  },
   'after a sign-in that could not start, closing the tab still warns about unsaved work': async () => {
     const on = {}, made = [];
     const b = browser({ addEventListener: (t, f) => { on[t] = f; } }), c = b.ctx;
