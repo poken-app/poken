@@ -19,7 +19,8 @@ Append decisions here as they are made (date, decision, why).
   server holding about 330 MB after a few uploads, and with the PDF reader that passed the 512 MB limit.
 - 2026-12-30: **The PDF reader and the server share 512 MB.** A file without an object is not given to the reader
   (pdfjs took over 250 MB on 5 MB of junk). The reader waits up to 3 s for the server to be under 250 MB, and is
-  ended when the two pass 480 MB; the file then goes to vision. A smaller V8 heap was not used: on Node 20 it lost
+  ended when the two pass 480 MB (512 for a reader under 100 MB); the file then goes to vision. Only where little
+  memory is set (a limit Node reports, or Cloud Run's K_SERVICE): a large test process or laptop is left alone. A smaller V8 heap was not used: on Node 20 it lost
   long text PDFs that are read today. Measured on Windows only.
 - 2026-12-27: **No lesson passes yet.** A guest could get one, so a bot could too. Add them with sign-in or a bot check.
 - 2026-12-28: **A Learn topic and its uploaded file never move to another account.** When someone else signs in on the

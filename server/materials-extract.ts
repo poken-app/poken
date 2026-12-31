@@ -58,7 +58,8 @@ export async function pdfTextLayer(buf: Buffer, alive: () => boolean = () => tru
     // Every PDF has an object in it. pdfjs spends over 250 MB hunting through a 5 MB file that has none.
     if (!buf.includes('obj')) throw new Error('not a PDF');
     // The server's own peaks (a class sharing files) are short: the child starts after one, not on top of it.
-    for (let i = 0; i < 30 && process.memoryUsage.rss() > 250 * 2 ** 20; i++) await new Promise(r => setTimeout(r, 100));
+    const limit = memoryLimit();
+    for (let i = 0; limit && i < 30 && process.memoryUsage.rss() > limit - 262 * MB; i++) await new Promise(r => setTimeout(r, 100));
     return await runPdfWorker(buf);
   } finally {
     const next = pdfQueue.shift();
@@ -66,8 +67,17 @@ export async function pdfTextLayer(buf: Buffer, alive: () => boolean = () => tru
   }
 }
 
-// The instance has 512 MB: the server and the child together stay under this, or the child is ended.
-const SHARED_RSS_BYTES = 480 * 2 ** 20;
+const MB = 2 ** 20;
+/**
+ * The memory this instance has, or 0 where nothing small is set (a laptop, CI), where there is nothing to share out.
+ * Cloud Run may report no limit to Node, so K_SERVICE, which it sets, stands for the 512 MB of cloudbuild.yaml.
+ */
+export function memoryLimit(env: NodeJS.ProcessEnv = process.env, reported = process.constrainedMemory?.() ?? 0): number {
+  if (reported > 0 && reported <= 4096 * MB) return reported;
+  return env.K_SERVICE ? 512 * MB : 0;
+}
+/** The server and the child share it, less a margin. A small child gets the margin too: ending it frees little. */
+export const noRoomFor = (server: number, child: number, limit: number) => limit > 0 && server + child > (child < 100 * MB ? limit : limit - 32 * MB);
 
 function runPdfWorker(buf: Buffer): Promise<{ text: string; pages: number; blank: number[] }> {
   return new Promise((resolve, reject) => {
@@ -85,7 +95,7 @@ function runPdfWorker(buf: Buffer): Promise<{ text: string; pages: number; blank
     child.stderr.on('data', (d: Buffer) => {
       const rss = /(?:^|\n)rss (\d+)\n$/.exec(d.toString());
       if (!rss) err.push(d);
-      else if (!noRoom && process.memoryUsage.rss() + Number(rss[1]) > SHARED_RSS_BYTES) { noRoom = true; child.kill('SIGKILL'); }
+      else if (!noRoom && noRoomFor(process.memoryUsage.rss(), Number(rss[1]), memoryLimit())) { noRoom = true; child.kill('SIGKILL'); }
     });
     const timer = setTimeout(() => child.kill('SIGKILL'), PDF_WORKER_TIMEOUT_MS);
     child.on('error', (e) => { clearTimeout(timer); reject(e); });
