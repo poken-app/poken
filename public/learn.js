@@ -1567,6 +1567,12 @@
       if (row.image_data) {
         node.imageData = row.image_data;
         showFigure(node, `data:${row.image_data.mimeType};base64,${row.image_data.base64}`, `Diagram: ${node.label}`);
+      } else if (row.unfinished) {
+        showError(node, new Error(row.kind === "visual"
+          ? "This picture was still being drawn at sign-in, so it could not be kept. To draw it again, select the same words and choose Show me."
+          : "This explanation was still being written at sign-in, so it could not be kept. Ask for it again."));
+      } else if (row.lost_picture) {
+        showError(node, new Error("This picture was too big to keep through sign-in. To draw it again, select the same words and choose Show me."));
       } else if (row.image_path) {
         node.imagePath = row.image_path;
         store()?.diagramUrl(row.image_path).then(url => {
@@ -1576,7 +1582,7 @@
         });
       }
     }
-    teachBtn.disabled = nodes.length === 0;
+    teachBtn.disabled = !nodes.some(n => n.text.trim());
     window.scrollTo(0, 0);
   }
 
@@ -1606,28 +1612,53 @@
   // in sessionStorage first and rebuilt on return (then saved, now that there's a user).
   const STASH_KEY = "poken_learn_stash";
 
+  // The same picture in fewer characters, redrawn from what the page has decoded. One still loading would come out blank.
+  function smaller(node) {
+    const img = node.el.querySelector(":scope > .learn-figure > img");
+    if (!img?.complete || !img.naturalWidth) return node.imageData;
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;   // full size: the labels are small print
+      const g = canvas.getContext("2d");
+      g.fillStyle = "#fff";                // JPEG has no transparency
+      g.fillRect(0, 0, canvas.width, canvas.height);
+      g.drawImage(img, 0, 0);
+      let url = canvas.toDataURL("image/webp", 0.85);
+      if (!url.startsWith("data:image/webp")) url = canvas.toDataURL("image/jpeg", 0.85);   // Safari writes no WebP
+      const [, mimeType, base64] = /^data:(image\/(?:webp|jpeg));base64,(.+)$/.exec(url) || [];   // types the bucket takes
+      return base64 && base64.length < node.imageData.base64.length ? { base64, mimeType } : node.imageData;
+    } catch (_) { return node.imageData; }
+  }
+
   function stashTree() {
     if (waiting) return;   // the last one is not on screen yet: there is nothing here to put in its place
     // Only the tree's contents; app.js decides which screen the return from Google opens.
-    // Not one still being written: it would come back looking finished, and be saved that way.
-    const rows = nodes.filter(n => !n.streaming && worthSaving(n)).sort((a, b) => a.seq - b.seq).map(n => ({
+    // One still being made goes empty and marked: its words so far would come back looking finished, and be saved that way.
+    const rows = nodes.filter(n => n.streaming || worthSaving(n)).sort((a, b) => a.seq - b.seq).map(n => ({
       id: n.id, parent_id: n.parentId, kind: n.kind, label: n.label, question: n.question,
-      after_block: n.afterBlock, body: n.text, created_at: n.createdAt,
+      after_block: n.afterBlock, body: n.streaming ? "" : n.text, unfinished: n.streaming || undefined, created_at: n.createdAt,
       extras: extrasOf(n), mastery: n.mastery,
       image_data: n.imageData || null, image_path: n.imagePath || null,
     }));
     // The attached file goes along too: every later explanation is anchored to it.
     const upload = materialText ? { text: materialText, label: uploadText.textContent, title: uploadEl.title } : null;
     const stash = { owner, topicId, topic, language: topicLang || langEl.value, rows, upload };
-    try { sessionStorage.setItem(STASH_KEY, JSON.stringify(stash)); }
-    catch (_) {
-      // Over the ~5 MB quota (diagrams are big): keep the text, drop the pictures.
-      const small = { ...stash, rows: rows.map(r => ({ ...r, image_data: null })) };
-      try { sessionStorage.setItem(STASH_KEY, JSON.stringify(small)); }
-      catch (_) {
-        try { sessionStorage.setItem(STASH_KEY, JSON.stringify({ ...small, upload: null })); }
-        catch (_) { /* can't stash; the leave warning was the last line of defence */ }
-      }
+    const put = () => { try { sessionStorage.setItem(STASH_KEY, JSON.stringify(stash)); return true; } catch (_) { return false; } };
+    if (put()) return;
+    // Over the ~5 MB quota (diagrams are big). Smaller copies; then the text, and as many pictures as still fit.
+    for (const r of rows) if (r.image_path) r.image_data = null;   // already uploaded: it comes back from there
+    const pictures = rows.filter(r => r.image_data).map(r => [r, smaller(byId(r.id))]).sort((a, b) => a[1].base64.length - b[1].base64.length);
+    const leaveOut = r => { r.image_data = null; r.lost_picture = true; };
+    pictures.forEach(([r]) => leaveOut(r));
+    if (!put()) {
+      stash.upload = null;
+      if (!put()) return;   // can't stash; the leave warning was the last line of defence
+    }
+    for (const [r, data] of pictures) {
+      r.image_data = data;
+      delete r.lost_picture;
+      if (!put()) leaveOut(r);
     }
   }
 
