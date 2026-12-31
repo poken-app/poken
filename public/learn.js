@@ -1757,7 +1757,15 @@
     const t = cut(topicEl.value.trim(), 200);   // the database's limit; a filename or concept can be longer
     if (!t || streamingCount) return;
     moves++;
-    if (atRisk()) mayDrop().then(ok => { if (ok && !streamingCount) startTopic(t); });
+    const go = ok => { if (ok && !streamingCount) startTopic(t); };
+    // The page has said it is keeping this: a new topic may not throw it away without asking.
+    if (waiting?.rows?.length || waiting?.topic || waiting?.upload) ask({
+      title: "Drop what is kept?",
+      body: `${waiting.topic ? `"${shorten(waiting.topic)}"` : "Your file"} is kept until sign-in answers. If you start a new topic now, it is lost.`,
+      confirmLabel: "Start new topic",
+      focusCancel: true,
+    }).then(go);
+    else if (atRisk()) mayDrop().then(go);
     else startTopic(t);
   });
   function startTopic(t) {
