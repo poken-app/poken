@@ -1,6 +1,6 @@
 // Offline checks for server/guard.ts. Run: node --import tsx scripts/test-guard.ts
-import { spawn, spawnSync } from 'node:child_process';
-import { pdfChildMB } from '../server/materials-extract.js';
+import { spawnSync } from 'node:child_process';
+import { pdfTextLayer } from '../server/materials-extract.js';
 import assert from 'node:assert/strict';
 import dns from 'node:dns';
 import fs from 'node:fs';
@@ -180,14 +180,15 @@ const smallHeap = spawnSync(process.execPath, ['--max-old-space-size=32', '--imp
   "const { extractFromBuffer } = await import('./server/materials-extract.ts'); await extractFromBuffer(Buffer.alloc(8 * 1048576, 0x93), 'text/plain', 'a.txt');"],
   { cwd: new URL('..', import.meta.url) });
 assert.equal(smallHeap.status, 0, 'reading 8 MB of text took more than a 32 MB heap');
-// The PDF child gets less when the server holds more, and obeys: the two share 512 MB.
-assert.deepEqual([100, 240, 400].map(mb => pdfChildMB(mb * 2 ** 20)), [250, 230, 220]);
-// Its input is left open, so only its memory watch can end it.
-const tight = spawn(process.execPath, ['server/pdf-text-worker.mjs'], { cwd: new URL('..', import.meta.url), stdio: ['pipe', 'ignore', 'ignore'], env: { ...process.env, PDF_MAX_RSS_MB: '10' } });
-const patience = setTimeout(() => tight.kill(), 15_000);
-await new Promise(r => tight.once('close', r));
-clearTimeout(patience);
-assert.ok(!tight.killed, 'the PDF reader did not stop at the limit it was given');
+// A file with no object in it is not a PDF: it is not worth the 250 MB pdfjs spends finding that out.
+await assert.rejects(pdfTextLayer(Buffer.alloc(1024, 'x')), /not a PDF/);
+// The PDF child and the server share 512 MB: with the server already holding most of it, the child is ended.
+// In its own process, which is left holding the memory.
+const full = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e',
+  "const { pdfTextLayer } = await import('./server/materials-extract.ts'); globalThis.held = Buffer.alloc(430 * 1024 * 1024, 1); " +
+  "await pdfTextLayer(Buffer.from('%PDF-1.4\\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\\n2 0 obj<</Type/Pages/Kids[]/Count 0>>endobj\\ntrailer<</Root 1 0 R>>\\n%%EOF'));"],
+  { cwd: new URL('..', import.meta.url) });
+assert.match(String(full.stderr), /no memory to spare/);
 
 const MB = 1024 * 1024;
 const a = reserveUpload(60 * MB)!, b = reserveUpload(30 * MB)!;

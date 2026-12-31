@@ -6,9 +6,14 @@ import { PDFParse } from 'pdf-parse';
 import { raisedMark } from './raised.mjs';
 
 // The heap flag does not count the buffers pages unpack into, and a 2 KB PDF can unpack to gigabytes.
-// Unpacking blocks this thread, so another one watches the memory and ends the process.
-const MAX_RSS_MB = Number(process.env.PDF_MAX_RSS_MB) || 250;
-const watch = new Worker(`setInterval(() => { if (process.memoryUsage.rss() > ${MAX_RSS_MB} * 2 ** 20) process.kill(process.pid, 'SIGKILL'); }, 20)`, { eval: true });
+// Unpacking blocks this thread, so another one watches the memory and ends the process. It also tells the
+// server (pipe 3, absent when run by hand), which ends it sooner when the two together need too much.
+const MAX_RSS_MB = 250;
+const watch = new Worker(`const fs = require('fs'); setInterval(() => {
+  const rss = process.memoryUsage.rss();
+  if (rss > ${MAX_RSS_MB} * 2 ** 20) process.kill(process.pid, 'SIGKILL');
+  try { fs.writeSync(3, rss + '\\n'); } catch {}
+}, 5)`, { eval: true });
 await once(watch, 'online');
 watch.unref(); // after the wait: with nothing else to do, the process would end during it
 

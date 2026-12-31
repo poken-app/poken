@@ -278,7 +278,7 @@ const checks: [string, () => Promise<void>][] = [
     assert.equal(await post('/api/learn/material', 'a,b', { headers: { 'content-type': 'application/octet-stream', 'x-file-name': 'x'.repeat(250) + '.csv' } }), 200);
   }],
   ['PDFs from someone who left cost nothing', async () => {
-    const before = prompts.length, bad = Buffer.from('%PDF-1.4 broken');
+    const before = prompts.length, bad = Buffer.from('%PDF-1.4 broken obj'); // one the local reader takes a while over
     const all = await Promise.all(Array.from({ length: 8 }, () => connect()));
     for (const c of all) { for (let i = 0; i < 5; i++) share(c, `p${i}.pdf`, bad, 'application/pdf'); c.send({ type: 'ready_to_start' }); }
     await wait(100);

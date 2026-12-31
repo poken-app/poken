@@ -16,9 +16,11 @@ Append decisions here as they are made (date, decision, why).
 - 2026-12-30: **A shared file is joined only when its turn to be read comes.** 30 lessons sharing files at once peaked
   about 90 MB lower, with no change to what is accepted or how long it takes.
 - 2026-12-30: **A text file is decoded a piece at a time, only as far as what is kept.** Decoding 8 MB whole left the
-  server holding about 330 MB after a few uploads, and with the PDF reader that passed the 512 MB limit (600 MB on
-  Windows). The PDF reader may use what the server leaves of 470 MB, between 220 and 250: a handout in many fonts
-  took 212, and a file that does not fit goes to vision as before. Not measured on Linux.
+  server holding about 330 MB after a few uploads, and with the PDF reader that passed the 512 MB limit.
+- 2026-12-30: **The PDF reader and the server share 512 MB.** A file without an object is not given to the reader
+  (pdfjs took over 250 MB on 5 MB of junk). The reader waits up to 3 s for the server to be under 250 MB, and is
+  ended when the two pass 480 MB; the file then goes to vision. A smaller V8 heap was not used: on Node 20 it lost
+  long text PDFs that are read today. Measured on Windows only.
 - 2026-12-27: **No lesson passes yet.** A guest could get one, so a bot could too. Add them with sign-in or a bot check.
 - 2026-12-28: **A Learn topic and its uploaded file never move to another account.** When someone else signs in on the
   same tab, unsaved work of the person before is dropped: losing it is better than showing it to a classmate.

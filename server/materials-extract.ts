@@ -55,6 +55,10 @@ export async function pdfTextLayer(buf: Buffer, alive: () => boolean = () => tru
   await pdfSlot();
   try {
     if (!alive()) throw new Error('the visitor left');
+    // Every PDF has an object in it. pdfjs spends over 250 MB hunting through a 5 MB file that has none.
+    if (!buf.includes('obj')) throw new Error('not a PDF');
+    // The server's own peaks (a class sharing files) are short: the child starts after one, not on top of it.
+    for (let i = 0; i < 30 && process.memoryUsage.rss() > 250 * 2 ** 20; i++) await new Promise(r => setTimeout(r, 100));
     return await runPdfWorker(buf);
   } finally {
     const next = pdfQueue.shift();
@@ -62,30 +66,33 @@ export async function pdfTextLayer(buf: Buffer, alive: () => boolean = () => tru
   }
 }
 
-/**
- * What the child may use: what the server leaves of about 470 MB (the watchdog overshoots by up to 30), at most 250.
- * Never under 220: a handout in many fonts took 212.
- */
-export const pdfChildMB = (serverBytes: number) => Math.max(220, Math.min(250, 470 - Math.round(serverBytes / 2 ** 20)));
+// The instance has 512 MB: the server and the child together stay under this, or the child is ended.
+const SHARED_RSS_BYTES = 480 * 2 ** 20;
 
 function runPdfWorker(buf: Buffer): Promise<{ text: string; pages: number; blank: number[] }> {
   return new Promise((resolve, reject) => {
     // spawn, not fork: nothing of the parent's tsx loader flags is inherited.
     const child = spawn(process.execPath, ['--max-old-space-size=256', PDF_WORKER], {
-      stdio: ['pipe', 'pipe', 'pipe'],
+      stdio: ['pipe', 'pipe', 'pipe', 'pipe'],
       // It parses untrusted files, so it gets none of the server's secrets.
-      env: { ...process.env, NODE_OPTIONS: '', GEMINI_API_KEY: '', GOOGLE_API_KEY: '', LOGS_KEY: '', PDF_MAX_RSS_MB: String(pdfChildMB(process.memoryUsage.rss())) },
+      env: { ...process.env, NODE_OPTIONS: '', GEMINI_API_KEY: '', GOOGLE_API_KEY: '', LOGS_KEY: '' },
     });
     const out: Buffer[] = [];
     const err: Buffer[] = [];
     child.stdout.on('data', (d: Buffer) => out.push(d));
     child.stderr.on('data', (d: Buffer) => err.push(d));
+    // The server can grow while the child runs, so the sum is watched all along.
+    let noRoom = false;
+    child.stdio[3]!.on('data', (d: Buffer) => {
+      const rss = Number(d.toString().trim().split('\n').pop());
+      if (!noRoom && process.memoryUsage.rss() + rss > SHARED_RSS_BYTES) { noRoom = true; child.kill('SIGKILL'); }
+    });
     const timer = setTimeout(() => child.kill('SIGKILL'), PDF_WORKER_TIMEOUT_MS);
     child.on('error', (e) => { clearTimeout(timer); reject(e); });
     child.on('close', (code, signal) => {
       clearTimeout(timer);
       if (code !== 0) {
-        const why = Buffer.concat(err).toString().trim().split('\n').pop() || '';
+        const why = noRoom ? 'no memory to spare' : Buffer.concat(err).toString().trim().split('\n').pop() || '';
         return reject(new Error(`PDF text worker ${signal ? `killed (${signal})` : `exited ${code}`}${why ? `: ${why}` : ''}`));
       }
       try { resolve(JSON.parse(Buffer.concat(out).toString())); } catch (e) { reject(e); }
