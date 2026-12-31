@@ -1,6 +1,6 @@
 // Offline checks for server/guard.ts. Run: node --import tsx scripts/test-guard.ts
 import { spawnSync } from 'node:child_process';
-import { extractFromBuffer, memoryLimit, noRoomFor, pdfTextLayer } from '../server/materials-extract.js';
+import { extractFromBuffer, memoryLimit, mustWait, noRoomFor, pdfTextLayer } from '../server/materials-extract.js';
 import assert from 'node:assert/strict';
 import dns from 'node:dns';
 import fs from 'node:fs';
@@ -192,6 +192,15 @@ assert.deepEqual([memoryLimit({}, 0), memoryLimit({}, 2 ** 64), memoryLimit({ K_
 // A small reader is ended only when there is truly no room; a large one leaves 32 MiB free.
 assert.deepEqual([[400, 99], [420, 99], [300, 181], [300, 179], [900, 250]].map(([server, child]) => noRoomFor(server * MiB, child * MiB, 512 * MiB)), [false, true, true, false, true]);
 assert.equal(noRoomFor(900 * MiB, 250 * MiB, 0), false);
+// The child waits for a server peak to pass only when there is no room for an ordinary PDF.
+assert.deepEqual([300, 400].map(mb => mustWait(mb * MiB, 512 * MiB)), [false, true]);
+assert.equal(mustWait(900 * MiB, 0), false);
+// A large test process (or laptop) with no memory limit keeps its small reader.
+const roomy = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e',
+  "const { pdfTextLayer } = await import('./server/materials-extract.ts'); globalThis.held = Buffer.alloc(600 * 1024 * 1024, 1); " +
+  "await pdfTextLayer(Buffer.from('%PDF-1.4\\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\\n2 0 obj<</Type/Pages/Kids[]/Count 0>>endobj\\ntrailer<</Root 1 0 R>>\\n%%EOF'));"],
+  { cwd: new URL('..', import.meta.url), env: { ...process.env, K_SERVICE: '' } });
+assert.doesNotMatch(String(roomy.stderr), /no memory to spare/);
 // The PDF child and a server already holding most of it: the child is ended. In its own process, which is left
 // holding the memory, and told it is on Cloud Run.
 const full = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e',

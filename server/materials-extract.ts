@@ -59,7 +59,7 @@ export async function pdfTextLayer(buf: Buffer, alive: () => boolean = () => tru
     if (!buf.includes('obj')) throw new Error('not a PDF');
     // The server's own peaks (a class sharing files) are short: the child starts after one, not on top of it.
     const limit = memoryLimit();
-    for (let i = 0; limit && i < 30 && process.memoryUsage.rss() > limit - 262 * MB; i++) await new Promise(r => setTimeout(r, 100));
+    for (let i = 0; i < 30 && mustWait(process.memoryUsage.rss(), limit); i++) await new Promise(r => setTimeout(r, 100));
     return await runPdfWorker(buf);
   } finally {
     const next = pdfQueue.shift();
@@ -76,8 +76,13 @@ export function memoryLimit(env: NodeJS.ProcessEnv = process.env, reported = pro
   if (reported > 0 && reported <= 4096 * MB) return reported;
   return env.K_SERVICE ? 512 * MB : 0;
 }
-/** The server and the child share it, less a margin. A small child gets the margin too: ending it frees little. */
-export const noRoomFor = (server: number, child: number, limit: number) => limit > 0 && server + child > (child < 100 * MB ? limit : limit - 32 * MB);
+/** What the server and the child share, leaving a margin. */
+const shared = (limit: number) => limit - 32 * MB;
+/** A small child gets the margin too: ending it frees little. */
+export const noRoomFor = (server: number, child: number, limit: number) => limit > 0 && server + child > (child < 100 * MB ? limit : shared(limit));
+const ORDINARY_PDF = 130 * MB;
+/** Only while an ordinary PDF has no room: on Linux the server can stay at 270 MB after a busy spell. */
+export const mustWait = (server: number, limit: number) => limit > 0 && server > shared(limit) - ORDINARY_PDF;
 
 function runPdfWorker(buf: Buffer): Promise<{ text: string; pages: number; blank: number[] }> {
   return new Promise((resolve, reject) => {
