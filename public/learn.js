@@ -1082,7 +1082,7 @@
       : short;
     const node = createNode(nodeId, label, blockIdx, question, { kind: mode });
     node.el.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    if (mode === "visual") return draw(node, { topic, selection: text, parentText });
+    if (mode === "visual") return draw(node, { topic, language: langEl.value, selection: text, parentText });
     return explain(node, {
       topic, language: langEl.value, chain: chainOf(node), selection: text, parentText, question,
       mode: mode === "simplify" ? "simplify" : undefined,
