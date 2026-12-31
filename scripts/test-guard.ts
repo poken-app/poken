@@ -175,14 +175,22 @@ assert.equal(decodeText(Buffer.from('plain'), 'no-such-charset'), 'plain');
 
 const MB = 1024 * 1024;
 const a = reserveUpload(60 * MB, 'a')!, b = reserveUpload(30 * MB, 'b')!;
-assert.equal(reserveUpload(1, 'a'), null); // one address: 60 MB at most
 assert.equal(reserveUpload(20 * MB, 'c'), null); // everyone: 100 MB
 a(); a(); // releasing twice must not free anyone else's share
-assert.equal(reserveUpload(40 * MB, 'b'), null); // what b still holds counts against b
 const c = reserveUpload(60 * MB, 'a')!;
 assert.equal(reserveUpload(20 * MB, 'c'), null);
 b(); c();
 reserveUpload(60 * MB, 'b')!(); // given back to the right address
+{ // past 60 MB is allowed for a minute, and again once the address has been back under
+  const real = Date.now; let now = real();
+  Date.now = () => now;
+  const x = reserveUpload(60 * MB, 'd')!, y = reserveUpload(30 * MB, 'd')!;
+  now += 59_000; reserveUpload(MB, 'd')!();
+  now += 2000; assert.equal(reserveUpload(MB, 'd'), null);
+  y(); const z = reserveUpload(30 * MB, 'd')!;
+  x(); z();
+  Date.now = real;
+}
 
 // Files are read a few at a time, a big one still gets its turn, and a visitor who left costs nothing.
 {

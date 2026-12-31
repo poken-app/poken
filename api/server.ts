@@ -11,7 +11,7 @@ import { GoogleGenAI, Modality } from '@google/genai';
 import * as types from '@google/genai';
 import { WebSocketServer, WebSocket } from 'ws';
 import { Converter } from 'opencc-js';
-import { allow, clientIp, clip, fetchPublicText, linkNotice, linkText, originAllowed, sharedUrls, reserveUpload, takeTurn, cut } from '../server/guard.js';
+import { allow, clientIp, clip, fetchPublicText, linkNotice, linkText, originAllowed, sharedUrls, reserveUpload, overShare, takeTurn, cut } from '../server/guard.js';
 import { registerLearnRoutes } from '../server/learn.js';
 import { extractFromBuffer } from '../server/materials-extract.js';
 import {
@@ -1203,6 +1203,17 @@ function buildServer(): http.Server {
       fileBytesTaken += f.bytes;
       return { name: f.name, mimeType: f.mimeType, buf: Buffer.concat(f.parts), release: () => f.releases.forEach(r => r()) };
     }
+    /** A file waiting for a lesson to start sends no further piece that could be refused, so it is looked at here. */
+    function holdFile(f: SharedFile) {
+      setTimeout(() => {
+        const i = pendingMaterialFiles.indexOf(f);
+        if (i < 0 || startRequested || !alive()) return;
+        if (!overShare(ip)) return holdFile(f);
+        pendingMaterialFiles.splice(i, 1);
+        f.release();
+        notices.push(`"${f.name}" was not shared. Poken is busy, so try again in a minute.`);
+      }, FILE_IDLE_MS).unref();
+    }
     function dropArriving() {
       clearTimeout(arriving?.idle);
       arriving?.releases.splice(0).forEach(r => r());
@@ -1986,7 +1997,7 @@ function buildServer(): http.Server {
           if (!startRequested && data.length >= 100_000 && Date.now() - connectedAt < START_LIMIT_MS) startDeadline.refresh();
           const file = takeFilePiece(parsed, (_, refused) => notices.push(refused), startRequested ? 'The lesson is still starting. Share that file again in a moment.' : '');
           if (file && 'refused' in file) notices.push(file.refused);
-          else if (file) pendingMaterialFiles.push(file);
+          else if (file) { pendingMaterialFiles.push(file); holdFile(file); }
           return;
         }
         if (parsed.type === 'resume' && parsed.token && parsed.token.v === 1 && !resumed && !startRequested) {

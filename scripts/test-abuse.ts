@@ -293,15 +293,33 @@ const checks: [string, () => Promise<void>][] = [
     await received(holders);
     const drip = setInterval(() => holders.forEach(h => piece(h, 1)), 500); // each file stays alive
     try {
-      await wait(2500);
+      await wait(500);
       const headers = { 'content-type': 'text/plain' };
-      assert.ok([503, 'reset'].includes(await post('/api/learn/material', 'x'.repeat(7.9 * MB), { ip, headers })));
+      assert.ok([503, 'reset'].includes(await post('/api/learn/material', 'x'.repeat(7.9 * MB), { headers }))); // all of it held
+      const clock = Date.now;
+      Date.now = () => clock() + 61_000; // the address has now been past its share for over a minute
+      await wait(1500); // the next pieces are refused and their files dropped
+      Date.now = clock;
+      await wait(1000);
       assert.equal(await post('/api/learn/material', 'x'.repeat(7 * MB), { headers }), 200);
       const { c, gem } = await lesson({}, c => share(c, 'mine.txt', 7 * MB));
       assert.match(JSON.stringify(gem.got[0]), /mine\.txt/);
       assert.ok(!c.of('notice').some(m => /busy/.test(m.message)));
       c.ws.terminate();
     } finally { clearInterval(drip); holders.forEach(h => h.ws.terminate()); }
+  }],
+  ['whole files waiting for a lesson lose a hold past the share too', async () => {
+    const ip = freshIp(), headers = { 'content-type': 'text/plain' };
+    const holders = await Promise.all(Array.from({ length: 10 }, () => connect({ ip })));
+    for (const h of holders) share(h, 'whole.txt', 525_000 * 21);
+    await received(holders);
+    assert.ok([503, 'reset'].includes(await post('/api/learn/material', 'x'.repeat(7.9 * MB), { headers })));
+    const clock = Date.now;
+    Date.now = () => clock() + 61_000;
+    try {
+      await wait(2500);
+      assert.equal(await post('/api/learn/material', 'x'.repeat(7.9 * MB), { headers }), 200);
+    } finally { Date.now = clock; holders.forEach(h => h.ws.terminate()); }
   }],
   ['PDFs from someone who left cost nothing', async () => {
     const before = prompts.length, bad = Buffer.from('%PDF-1.4 broken');
