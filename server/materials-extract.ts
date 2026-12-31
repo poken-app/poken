@@ -73,26 +73,26 @@ function runPdfWorker(buf: Buffer): Promise<{ text: string; pages: number; blank
   return new Promise((resolve, reject) => {
     // spawn, not fork: nothing of the parent's tsx loader flags is inherited.
     const child = spawn(process.execPath, ['--max-old-space-size=256', PDF_WORKER], {
-      stdio: ['pipe', 'pipe', 'pipe', 'pipe'],
+      stdio: ['pipe', 'pipe', 'pipe'],
       // It parses untrusted files, so it gets none of the server's secrets.
       env: { ...process.env, NODE_OPTIONS: '', GEMINI_API_KEY: '', GOOGLE_API_KEY: '', LOGS_KEY: '' },
     });
     const out: Buffer[] = [];
     const err: Buffer[] = [];
     child.stdout.on('data', (d: Buffer) => out.push(d));
-    child.stderr.on('data', (d: Buffer) => err.push(d));
     // The server can grow while the child runs, so the sum is watched all along.
     let noRoom = false;
-    child.stdio[3]!.on('data', (d: Buffer) => {
-      const rss = Number(d.toString().trim().split('\n').pop());
-      if (!noRoom && process.memoryUsage.rss() + rss > SHARED_RSS_BYTES) { noRoom = true; child.kill('SIGKILL'); }
+    child.stderr.on('data', (d: Buffer) => {
+      const rss = /(?:^|\n)rss (\d+)\n$/.exec(d.toString());
+      if (!rss) err.push(d);
+      else if (!noRoom && process.memoryUsage.rss() + Number(rss[1]) > SHARED_RSS_BYTES) { noRoom = true; child.kill('SIGKILL'); }
     });
     const timer = setTimeout(() => child.kill('SIGKILL'), PDF_WORKER_TIMEOUT_MS);
     child.on('error', (e) => { clearTimeout(timer); reject(e); });
     child.on('close', (code, signal) => {
       clearTimeout(timer);
       if (code !== 0) {
-        const why = noRoom ? 'no memory to spare' : Buffer.concat(err).toString().trim().split('\n').pop() || '';
+        const why = noRoom ? 'no memory to spare' : Buffer.concat(err).toString().replace(/^rss \d+$/gm, '').trim().split('\n').pop() || '';
         return reject(new Error(`PDF text worker ${signal ? `killed (${signal})` : `exited ${code}`}${why ? `: ${why}` : ''}`));
       }
       try { resolve(JSON.parse(Buffer.concat(out).toString())); } catch (e) { reject(e); }
