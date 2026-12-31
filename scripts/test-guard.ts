@@ -88,9 +88,10 @@ for (const [page, text] of [
   ['<nav-bar></nav-bar><div>Cells</div>', 'Cells'], ['<script>a="<nav>"</script>Cells<script>b="</nav>"</script>', 'Cells'], ['İİİİ<nav>Menu</nav> Cells', 'İİİİ Cells'], ['<nav><p>Cells</p>', 'Cells'], ['<nav>Menu</nav><div>Cells</div></nav>', 'Cells'],
 ]) assert.equal(htmlToReadableText(page), text);
 for (const evil of ['<', '<script', '<style ', '<a ']) {
-  const t = Date.now();
+  const t = process.cpuUsage(); // not the clock: other checks run beside this one
   htmlToReadableText(evil.repeat(2_000_000 / evil.length));
-  assert.ok(Date.now() - t < 1_000, `"${evil}" repeated took ${Date.now() - t} ms`);
+  const ms = process.cpuUsage(t).user / 1000;
+  assert.ok(ms < 1_000, `"${evil}" repeated took ${ms} ms`);
 }
 
 for (const o of ['https://poken.live', 'https://www.poken.live', 'https://poken-7skula3n3a-uc.a.run.app', 'https://poken-619178789674.us-central1.run.app', 'http://localhost:8000']) assert.equal(originAllowed(o), true, o);
