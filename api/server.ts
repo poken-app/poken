@@ -1310,8 +1310,9 @@ function buildServer(): http.Server {
       // What the teacher typed or shared that no session has received yet. Notes about language, persona
       // and media are left out: the next connection sets those up itself.
       const held: string[] = [];
-      for (let i = heldTexts.length - 1, chars = 0; i >= 0; i--) {
-        const text = heldTexts[i];
+      const waiting = [...heldTexts, ...typedEarly]; // the second: typed while preparing, already answered with typed_ok
+      for (let i = waiting.length - 1, chars = 0; i >= 0; i--) {
+        const text = waiting[i];
         if (text.startsWith('[SYSTEM]') || text.startsWith('[MEDIA]') || text === VISION_SCREENSHOT_NOTE) continue;
         if (chars + text.length > RESUME_HELD_CHARS) continue; // a big file note must not push out typed lines
         chars += text.length;
@@ -1843,6 +1844,7 @@ function buildServer(): http.Server {
             } else {
               sendJson({ type: 'session_ready' });
               sendJson({ type: 'ping' }); // the page times silence from its first ping: not ten seconds from now
+              pushSessionState(); // a drop before anything is said reconnects like any other, and the page's key frees this place
               sendJson({ type: 'info', message: resumed ? `Reconnected. Keep going: ${topic}` : `Your student is ready. Start explaining: ${topic}` });
               if (notices.length) sendJson({ type: 'notice', message: notices.splice(0).join(' ') });
             }
