@@ -1936,6 +1936,44 @@ function setupSessionFileDrop() {
   }
 }
 setupSessionFileDrop();
+
+// A file dropped or pasted anywhere else: the browser would open it instead of the student reading it.
+function takerOfFiles() {
+  if (sessionScreen.style.display === "flex") return files => files.forEach(sendSessionMaterialFile);
+  if (setupScreen.style.display === "block") return processFiles;
+  if (document.getElementById("learn-screen")?.style.display === "block") return files => {
+    if (window.pokenLearnTake?.(files[0]) && files.length > 1) strayNote(`Learn takes one file at a time. Only "${files[0].name}" was tried.`);
+  };
+  return null;
+}
+let ownDrag = false; // a picture dragged within the page also calls itself a file
+window.addEventListener("dragstart", () => { ownDrag = true; });
+window.addEventListener("dragend", () => { ownDrag = false; });
+const isFileDrag = e => !ownDrag && !!e.dataTransfer?.types.includes("Files");
+window.addEventListener("dragover", (e) => { if (isFileDrag(e)) e.preventDefault(); });
+window.addEventListener("drop", (e) => {
+  if (!isFileDrag(e)) return;
+  e.preventDefault();
+  const take = takerOfFiles(), files = Array.from(e.dataTransfer.files || []);
+  if (take) { if (files.length) take(files); return; }
+  strayNote("Files can't be added here. Add them when you set up a lesson, during one, or on the Learn page.");
+});
+function strayNote(text) {   // the lesson's toast is inside the lesson screen
+  const note = document.createElement("div");
+  note.className = "session-toast visible";
+  note.setAttribute("role", "status");
+  note.textContent = text;
+  document.body.appendChild(note);
+  setTimeout(() => note.remove(), 6000);
+}
+window.addEventListener("paste", (e) => {
+  const files = Array.from(e.clipboardData?.files || []);
+  const take = files.length && !e.clipboardData.getData("text/plain") && takerOfFiles(); // words win: Office adds a picture of them
+  if (!take) return;
+  e.preventDefault();
+  take(files);
+});
+// A file dropped or pasted: end
 setupDocViewer();
 setupPanelResizers();
 setupCameraDrag();
