@@ -935,6 +935,30 @@ function buildServer(): http.Server {
   // The routes that spend Gemini money. Dropping CORS headers alone would not protect them: another
   // site can still trigger a request whose answer it cannot read.
   for (const [path, lim] of Object.entries(API_LIMITS)) {
+    // An answer sent while an upload is still coming resets the connection: the browser sends it all again and
+    // then says there is no connection. So, whatever refused it, the rest is read and thrown away first.
+    if (path === '/api/learn/material') {
+      const draining = new Map<string, number>();
+      let drainingAll = 0;
+      app.use(path, async (c, next) => {
+        await next();
+        const ip = clientIp((c.env as { incoming: IncomingMessage }).incoming);
+        const mine = draining.get(ip) ?? 0;
+        // No more of these wait than the limits already let stall. Past that the answer goes at once.
+        if (c.res.ok || mine >= lim.perIp || drainingAll >= lim.total) return;
+        const reader = c.req.raw.body?.getReader();
+        if (!reader) return;
+        draining.set(ip, mine + 1);
+        drainingAll++;
+        try {
+          for (let size = 0, r = await reader.read(); !r.done && (size += r.value.length) <= lim.bytes; r = await reader.read());
+        } catch { /* the sender left, or ran out of time */ } finally {
+          drainingAll--;
+          const left = draining.get(ip)! - 1;
+          if (left) draining.set(ip, left); else draining.delete(ip);
+        }
+      });
+    }
     app.use(path, async (c, next) => {
       if (!originAllowed(c.req.header('origin'))) return c.json({ error: 'Forbidden' }, 403);
       const ip = clientIp((c.env as { incoming: IncomingMessage }).incoming);
@@ -952,9 +976,9 @@ function buildServer(): http.Server {
       if (Number(c.req.header('content-length')) > lim.bytes) return tooBig(c);
       const ip = clientIp((c.env as { incoming: IncomingMessage }).incoming);
       const blocks: Buffer[] = [], releases: (() => void)[] = [];
+      const reader = c.req.raw.body?.getReader();
       try {
         let size = 0;
-        const reader = c.req.raw.body?.getReader();
         for (let r = await reader?.read(); r && !r.done; r = await reader!.read()) {
           if (size + r.value.length > lim.bytes) return tooBig(c);
           for (let at = 0; at < r.value.length;) {
@@ -977,6 +1001,7 @@ function buildServer(): http.Server {
         await next();
       } finally {
         releases.forEach(release => release());
+        reader?.releaseLock(); // the rest of a refused upload is read above
       }
     });
   }

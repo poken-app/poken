@@ -356,6 +356,8 @@ future model swap goes quiet:
 
 - `server/guard.ts` holds the shared checks, `API_LIMITS` and the constants beside it hold the numbers, and
   `public/app.js` mirrors the upload limits so people see a reason. Change both together.
+- A refused Learn upload is read to its end and thrown away before the answer goes: answering mid-body resets the
+  connection, and the browser resends it and then reports no connection.
 - The upload budget (`reserveUpload`) is charged as bytes arrive, a 64 KB block at a time for Learn. One address may hold more than 60 of the 100 MB for a minute. A refused upload
   frees its share at once, so two large ones cannot both fail for each other; the one that asks when it is full loses.
   A Learn upload still has the request's 120 s: at 400 kbit/s that is about 6 MB.

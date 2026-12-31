@@ -250,8 +250,9 @@ const checks: [string, () => Promise<void>][] = [
       r.on('error', () => {}); r.write('x'.repeat(7.9 * MB)); // chunked, never ended: 13 of these pass 100 MB
       return { r, status: new Promise<number>(done => r.on('response', a => done(a.statusCode!))) };
     });
-    assert.equal(await Promise.race(reqs.map(q => q.status)), 503);
-    reqs.forEach(q => q.r.destroy());
+    await wait(1000);
+    reqs.forEach(q => q.r.end()); // a refusal is answered once the whole upload is in
+    assert.ok((await Promise.all(reqs.map(q => q.status))).includes(503));
     await wait(100);
     assert.equal(await post('/api/learn/material', 'hello', { headers: { 'content-type': 'text/plain', 'x-file-name': '%E0%A4%A' } }), 200);
     // A name too long to keep whole keeps its ending: without a type from the browser, that names the kind.
@@ -320,6 +321,31 @@ const checks: [string, () => Promise<void>][] = [
       await wait(2500);
       assert.equal(await post('/api/learn/material', 'x'.repeat(7.9 * MB), { headers }), 200);
     } finally { Date.now = clock; holders.forEach(h => h.ws.terminate()); }
+  }],
+  ['a refused upload is answered after its last byte, so the browser can read why', async () => {
+    const holders = await Promise.all([1, 2, 3, 4].map(() => connect()));
+    for (const h of holders) { share(h, 'h0.txt', 11.9 * MB); share(h, 'h1.txt', 11.9 * MB); }
+    await received(holders);
+    const slow = (origin: string, ip = freshIp()) => {
+      const r = http.request(H + '/api/learn/material', { method: 'POST', headers: { origin, 'x-forwarded-for': ip, 'content-type': 'text/plain', 'content-length': 7 * MB } });
+      const got: { status?: number; text: string } = { text: '' };
+      r.on('response', a => { got.status = a.statusCode; a.on('data', d => got.text += d); });
+      r.on('error', () => {});
+      return { r, got };
+    };
+    try {
+      for (const [origin, status, why] of [[OK, 503, /Busy/], ['https://elsewhere.example', 403, /Forbidden/]] as const) {
+        const { r, got } = slow(origin);
+        r.write(Buffer.alloc(6 * MB, 'a')); // past what is free: refused here
+        await wait(500);
+        assert.equal(got.status, undefined, 'answered while the upload was still coming');
+        // What the refused upload had held is free again at once.
+        assert.equal(await post('/api/learn/material', 'x'.repeat(3 * MB), { headers: { 'content-type': 'text/plain' } }), 200);
+        r.end(Buffer.alloc(MB, 'a'));
+        await until(`the ${status}`, () => why.test(got.text));
+        assert.equal(got.status, status);
+      }
+    } finally { holders.forEach(h => h.ws.terminate()); }
   }],
   ['PDFs from someone who left cost nothing', async () => {
     const before = prompts.length, bad = Buffer.from('%PDF-1.4 broken');
