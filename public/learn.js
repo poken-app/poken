@@ -1733,7 +1733,7 @@
   let firstAuthEvent = true;
   store()?.onAuthChange((u) => {
     const wasSignedIn = !!user;
-    if (user?.id !== u?.id) { topicAsked++; topicsRun++; topicsEl.replaceChildren(); window.dropQuestion?.(); settle(); }   // all were the last person's
+    if (user?.id !== u?.id) { topicAsked++; topicsRun++; topicsEl.replaceChildren(); window.dropQuestion?.(); }   // all were the last person's
     if (wasSignedIn && user?.id !== u?.id) followInput.value = "";   // and so is a question typed but not sent
     user = u;
     renderAccount();
@@ -1757,6 +1757,7 @@
     if (user && !wasSignedIn) saveAll();
     if (!user && wasSignedIn) {
       clearUpload();   // their file must not go along with the next person's topic
+      settle();
       // A saved tree leaves the screen. One with unsaved work stays, for its owner alone (see above): back in,
       // all of it is saved again, over itself.
       if (!hasUnsavedWork()) { reset(); topic = ""; topicEl.value = ""; }

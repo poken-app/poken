@@ -588,6 +588,30 @@ const checks = {
     assert.equal(rows().at(-1).children.filter(e => e.textContent === 'Mitosis').length, 1);
     assert.deepEqual([...d.t.learn_nodes.find(n => !n.parent_id).extras.suggestions], ['Mitosis'], 'and saved as unused');
   },
+  'a topic whose first explanation failed is still typed in after sign-in': async () => {
+    const d = db(), p = page(d); d.auth(null); await wait();
+    p.ctx.fetch = async () => ({ ok: false, status: 429, json: async () => ({ error: 'Too many requests.' }) });
+    await p.learn('Cells'); p.ctx.pokenStashForSignIn();
+    assert.equal(p.el('learnTeachBtn').disabled, true);   // nothing came, so nothing to teach
+    const kept = p.ctx.sessionStorage.getItem('poken_learn_stash'), back = page(d, { stash: kept });
+    d.auth('A'); await wait();
+    assert.equal(back.el('learnTopic').value, 'Cells');
+  },
+  'a branch that failed is not carried through sign-in as an empty box': async () => {
+    const d = db(), p = page(d); d.auth(null); await wait();
+    await p.learn('Cells');
+    p.ctx.fetch = async () => ({ ok: false, status: 429, json: async () => ({ error: 'Too many requests.' }) });
+    await p.followup('why?');
+    p.ctx.pokenStashForSignIn();
+    assert.equal(JSON.parse(p.ctx.sessionStorage.getItem('poken_learn_stash')).rows.length, 1);
+  },
+  'the question about unsaved work does not put the focus on leaving': async () => {
+    const { d, p } = await signedIn(); d.net.fail = (t, o) => o === 'insert';
+    let opts; p.ctx.pokenConfirm = async (o) => (opts = o, false);
+    await p.learn('Vaccines'); await p.learn('Other'); await wait();
+    assert.equal(opts.focusCancel, true);
+  },
+
   'a save that failed is tried again by itself and said until it is in, never into a tree or account left behind': async () => {
     const start = async () => {
       const { d, p } = await signedIn(), due = new Map(); let n = 0;
@@ -633,30 +657,6 @@ const checks = {
     out.up(); assert.equal(await out.p.ctx.pokenLearnMaySignOut(), true);
     assert.equal(asked, 1);
   },
-  'a topic whose first explanation failed is still typed in after sign-in': async () => {
-    const d = db(), p = page(d); d.auth(null); await wait();
-    p.ctx.fetch = async () => ({ ok: false, status: 429, json: async () => ({ error: 'Too many requests.' }) });
-    await p.learn('Cells'); p.ctx.pokenStashForSignIn();
-    assert.equal(p.el('learnTeachBtn').disabled, true);   // nothing came, so nothing to teach
-    const kept = p.ctx.sessionStorage.getItem('poken_learn_stash'), back = page(d, { stash: kept });
-    d.auth('A'); await wait();
-    assert.equal(back.el('learnTopic').value, 'Cells');
-  },
-  'a branch that failed is not carried through sign-in as an empty box': async () => {
-    const d = db(), p = page(d); d.auth(null); await wait();
-    await p.learn('Cells');
-    p.ctx.fetch = async () => ({ ok: false, status: 429, json: async () => ({ error: 'Too many requests.' }) });
-    await p.followup('why?');
-    p.ctx.pokenStashForSignIn();
-    assert.equal(JSON.parse(p.ctx.sessionStorage.getItem('poken_learn_stash')).rows.length, 1);
-  },
-  'the question about unsaved work does not put the focus on leaving': async () => {
-    const { d, p } = await signedIn(); d.net.fail = (t, o) => o === 'insert';
-    let opts; p.ctx.pokenConfirm = async (o) => (opts = o, false);
-    await p.learn('Vaccines'); await p.learn('Other'); await wait();
-    assert.equal(opts.focusCancel, true);
-  },
-
   'a mastery mark that failed to save goes with the next save': async () => {
     const d = db(), p = page(d); d.auth('A'); await wait();
     await p.learn('Photosynthesis'); await wait();
