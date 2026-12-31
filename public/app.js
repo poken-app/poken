@@ -2567,7 +2567,9 @@ if (resumeSessionBtn) {
     if (materialsEl) materialsEl.value = s.materials || "";
     window.pokenSeedQuestion = s.seed || null; // or answering it now leaves it open
     resumedLearnTopic = s.learnTopic || null;
-    resumeToken = stored.token;
+    // Without the key: it names a connection that may be another tab's (a duplicated tab has a copy of the token).
+    const { key, ...token } = stored.token;
+    resumeToken = token;
     materialsContext = stored.materialsContext || "";
     await connect({ resume: true });
     resumeSessionBtn.disabled = false;

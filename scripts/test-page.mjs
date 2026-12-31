@@ -501,6 +501,16 @@ const checks = {
     assert.equal(p.run('vadInSpeech'), false);
     p.run('disconnect(true)');
   },
+  'a duplicated tab that drops early leaves the original connected': async () => {
+    const a = await droppable(), b = page(port);
+    b.ctx.sessionStorage.setItem('poken_session', a.run('sessionStorage.getItem("poken_session")'));
+    await b.el('resumeSessionBtn').click(); await until('the copy resumed', () => b.run('sessionReady'));
+    b.sockets[0].terminate();
+    await until('the copy back', () => b.sockets.length === 2 && !b.run('handoverInProgress'));
+    assert.equal(a.sockets.length, 1);
+    assert.ok(a.run('wsOpen()'));
+    a.run('disconnect(true)'); b.run('disconnect(true)');
+  },
   'closing the tab in mid-lesson asks first, and only then': async () => {
     const on = {}; const b = browser({ addEventListener: (t, f) => { on[t] = f; } }); b.load('app.js');
     const asks = () => { let asked = false; on.beforeunload({ preventDefault: () => { asked = true; } }); return asked; };
