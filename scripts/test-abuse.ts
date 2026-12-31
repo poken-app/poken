@@ -895,7 +895,7 @@ const checks: [string, () => Promise<void>][] = [
     try {
       const { c } = await lesson();
       c.send({ type: 'text_input', text: 'read http://slow.example/a please' });
-      await until('the fetch', () => asked.length === 1 && c.of('session_state').length);
+      await until('the fetch', () => asked.length === 1 && c.of('session_state').at(-1)?.resumeToken.links.length); // the first state can come before the link
       const token = c.of('session_state').at(-1).resumeToken;
       assert.deepEqual(token.links, ['http://slow.example/a']);
       c.ws.terminate();
