@@ -666,6 +666,24 @@ const checks = {
       assert.match(p.el('learnSaveBanner').querySelector('span').textContent, /Trying again/);
     }
 
+    // Sign out does not wait for a save that never answers, and no second try starts beside one still running.
+    const hung = await start(); let tries = 0, asked2 = 0;
+    hung.p.ctx.pokenStore.saveNode = () => (tries++, new Promise(() => {}));
+    hung.fire(); await wait();
+    hung.p.fire('online'); hung.fire(); await wait();
+    assert.equal(tries, 1);
+    hung.p.ctx.pokenConfirm = async () => (asked2++, false);
+    assert.equal(await Promise.race([hung.p.ctx.pokenLearnMaySignOut(), wait(4000).then(() => 'still waiting')]), false);
+    assert.equal(asked2, 1);
+
+    // A picture known only by its path (brought back through sign-in) is still owed when its row fails.
+    const d4 = db(); let refuse = true; d4.net.fail = (t, o) => refuse && t === 'learn_nodes' && o === 'upsert';
+    const pic = page(d4, { stash: JSON.stringify({ owner: null, topic: 'Cells', language: 'English', rows: [
+      { id: 'pic', parent_id: null, kind: 'visual', label: 'Picture', body: '', image_path: 'A/pic.png' }] }) });
+    d4.auth('A'); await wait(50);
+    assert.equal(pic.leaveWarns(), true);
+    assert.equal(pic.el('learnSaveBanner').hidden, false);
+
     // A save of the tree they left fails late: nothing is said about the one now open.
     const late = await signedIn(), answers = [];
     late.p.ctx.pokenStore.saveNode = () => new Promise(r => answers.push(r));

@@ -525,7 +525,7 @@
   // Per node, so the warning stays honest after a sign-out (what's already saved, stays saved).
   // `stale`: saved once, but a later change to it (a mastery mark, its suggestions) was not.
   const owed = (n) => !n.saved || n.stale;
-  const hasUnsavedWork = () => nodes.some(n => (n.text.trim() || n.imageData) && owed(n));
+  const hasUnsavedWork = () => nodes.some(n => worthSaving(n) && owed(n));
 
   // The learn_nodes `extras` column: glosses and suggestion chips, or null if neither came back.
   const extrasOf = (n) => (n.terms || n.suggestions ? { keyTerms: n.terms || [], suggestions: n.suggestions || [] } : null);
