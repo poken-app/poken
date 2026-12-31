@@ -1,4 +1,6 @@
 // Offline checks for server/guard.ts. Run: node --import tsx scripts/test-guard.ts
+import { spawnSync } from 'node:child_process';
+import { extractFromBuffer, pdfTextLayer } from '../server/materials-extract.js';
 import assert from 'node:assert/strict';
 import dns from 'node:dns';
 import fs from 'node:fs';
@@ -172,6 +174,18 @@ assert.equal(decodeText(Buffer.from('光合作用 café')), '光合作用 café'
 assert.equal(decodeText(Buffer.from('光合作用').subarray(0, 11)), '光合作\ufffd'); // cut mid-character: still UTF-8
 assert.equal(decodeText(Buffer.from('b9e2', 'hex'), 'gbk'), '光');
 assert.equal(decodeText(Buffer.from('plain'), 'no-such-charset'), 'plain');
+// Text is read 64 KB at a time: a character, or a Windows line ending, cut by that edge stays whole.
+const edge = 'a'.repeat(65535);
+assert.equal(decodeText(Buffer.from(edge + '光b')), edge + '光b');
+assert.equal((await extractFromBuffer(Buffer.from(edge + '\r\nb'), 'text/plain', 'a.txt')).text, edge + '\nb');
+// An 8 MB text file keeps 120,000 characters, so it must not be built whole first: the server held on to
+// hundreds of MB after a few of them. A small heap runs out if it is.
+const smallHeap = spawnSync(process.execPath, ['--max-old-space-size=32', '--import', 'tsx', '--input-type=module', '-e',
+  "const { extractFromBuffer } = await import('./server/materials-extract.ts'); await extractFromBuffer(Buffer.alloc(8 * 1048576, 0x93), 'text/plain', 'a.txt');"],
+  { cwd: new URL('..', import.meta.url) });
+assert.equal(smallHeap.status, 0, 'reading 8 MB of text took more than a 32 MB heap');
+// A file with no object in it is not a PDF: it is not worth the 250 MB pdfjs spends finding that out.
+await assert.rejects(pdfTextLayer(Buffer.alloc(1024, 'x')), /not a PDF/);
 
 const MB = 1024 * 1024;
 const a = reserveUpload(60 * MB)!, b = reserveUpload(30 * MB)!;

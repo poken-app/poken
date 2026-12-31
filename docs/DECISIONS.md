@@ -13,6 +13,14 @@ Append decisions here as they are made (date, decision, why).
   one first. Otherwise the dead connections of a class of 30 would hold most of the 40 places for up to a minute.
 - 2026-12-27: **No WebSocket message over 1 MB.** Files are sent in pieces, and Learn uploads are the file's own
   bytes. One 17 MB message could use up the server's memory before any other check ran.
+- 2026-12-30: **A shared file is joined only when its turn to be read comes.** 30 lessons sharing files at once peaked
+  about 90 MB lower, with no change to what is accepted or how long it takes.
+- 2026-12-30: **A text file is decoded a piece at a time, only as far as what is kept.** Decoding 8 MB whole left the
+  server holding about 330 MB after a few uploads, and with the PDF reader that passed the 512 MB limit.
+- 2026-12-31: **The PDF reader keeps its own 250 MB cap, with no rule on the sum with the server.** A file without an
+  object is not given to it (pdfjs took over 250 MB on 5 MB of junk). Ending the reader on the two sizes added up
+  turned away honest PDFs on Linux that fit: the sum counts shared pages twice. A smaller V8 heap was not used
+  either: on Node 20 it lost long text PDFs that are read today.
 - 2026-12-27: **No lesson passes yet.** A guest could get one, so a bot could too. Add them with sign-in or a bot check.
 - 2026-12-28: **A Learn topic and its uploaded file never move to another account.** When someone else signs in on the
   same tab, unsaved work of the person before is dropped: losing it is better than showing it to a classmate.

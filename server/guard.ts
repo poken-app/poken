@@ -97,17 +97,36 @@ const CP1252 = '€\x81‚ƒ„…†‡ˆ‰Š‹Œ\x8dŽ\x8f\x90‘’“”�
 export function decodeText(buf: Buffer, charset = ''): string {
   // Node 20 reads windows-1252 as Latin-1, which turns curly quotes and dashes into control characters.
   const decode = (label: string) => {
-    const decoder = new TextDecoder(label), text = decoder.decode(buf);
-    return decoder.encoding === 'windows-1252' ? text.replace(/[\x80-\x9f]/g, c => CP1252[c.charCodeAt(0) - 0x80]) : text;
+    return [...textPieces(buf, label)].join('');
   };
-  if (buf[0] === 0xff && buf[1] === 0xfe) charset = 'utf-16le';
-  else if (buf[0] === 0xfe && buf[1] === 0xff) charset = 'utf-16be';
-  else if (buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) charset = 'utf-8';
-  if (charset) { try { return decode(charset); } catch { /* unknown label: guess */ } }
-  const utf8 = new TextDecoder().decode(buf);
+  return decode(charsetOf(buf, charset));
+}
+
+/** The same text a piece at a time, so a caller that keeps only the start never holds an 8 MB file as one string. */
+export const decodePieces = (buf: Buffer, charset = '') => textPieces(buf, charsetOf(buf, charset));
+
+function* textPieces(buf: Buffer, label: string): Generator<string> {
+  const decoder = new TextDecoder(label);
+  const mend = (text: string) => decoder.encoding === 'windows-1252' ? text.replace(/[\x80-\x9f]/g, c => CP1252[c.charCodeAt(0) - 0x80]) : text;
+  for (let i = 0; i < buf.length; i += 65536) yield mend(decoder.decode(buf.subarray(i, i + 65536), { stream: true }));
+  yield mend(decoder.decode());
+}
+
+function charsetOf(buf: Buffer, charset: string): string {
+  if (buf[0] === 0xff && buf[1] === 0xfe) return 'utf-16le';
+  if (buf[0] === 0xfe && buf[1] === 0xff) return 'utf-16be';
+  if (buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) return 'utf-8';
+  if (charset) { try { new TextDecoder(charset); return charset; } catch { /* unknown label: guess */ } }
   // A few bad bytes in real UTF-8 (a cut-off page, one stray quote) must not change how the rest is read.
-  const bad = utf8.match(/\ufffd/g)?.length ?? 0;
-  if (!bad || bad <= (utf8.match(/[^\x00-\x7f\ufffd]/g)?.length ?? 0)) return utf8;
+  // Counted one by one: a list of 8 million matches took hundreds of MB.
+  let bad = 0, other = 0;
+  for (const text of textPieces(buf, 'utf-8')) {
+    for (let i = 0; i < text.length; i++) {
+      const c = text.charCodeAt(i);
+      if (c === 0xfffd) bad++; else if (c > 0x7f) other++;
+    }
+  }
+  if (!bad || bad <= other) return 'utf-8';
   // Chinese comes in words, so its high bytes run four or more in a row (two characters). Accented Western
   // text reaches two or three: "é é", or a guillemet or degree sign beside a non-breaking space.
   let high = 0, inWords = 0, run = 0;
@@ -117,7 +136,7 @@ export function decodeText(buf: Buffer, charset = ''): string {
     if (run >= 4) inWords += run;
     run = 0;
   }
-  return decode(inWords * 2 > high ? 'gb18030' : 'windows-1252');
+  return inWords * 2 > high ? 'gb18030' : 'windows-1252';
 }
 
 // ── Fetching a link a user typed ─────────────────────────────────────────────

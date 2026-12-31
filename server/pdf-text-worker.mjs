@@ -8,7 +8,7 @@ import { raisedMark } from './raised.mjs';
 // The heap flag does not count the buffers pages unpack into, and a 2 KB PDF can unpack to gigabytes.
 // Unpacking blocks this thread, so another one watches the memory and ends the process.
 const MAX_RSS_MB = 250;
-const watch = new Worker(`setInterval(() => { if (process.memoryUsage.rss() > ${MAX_RSS_MB} * 2 ** 20) process.kill(process.pid, 'SIGKILL'); }, 20)`, { eval: true });
+const watch = new Worker(`setInterval(() => { if (process.memoryUsage.rss() > ${MAX_RSS_MB} * 2 ** 20) process.kill(process.pid, 'SIGKILL'); }, 5)`, { eval: true });
 await once(watch, 'online');
 watch.unref(); // after the wait: with nothing else to do, the process would end during it
 
