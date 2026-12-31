@@ -278,7 +278,7 @@ let resumedLearnTopic = null; // the Learn tree does not survive a reload; which
 const ownerGone = () => !!lessonAccount && lessonAccount !== accountId;
 /** A lesson does not reconnect for whoever is at the computer after its owner has signed out. */
 function endForSignOut() {
-  lastError = "You are signed out, so the lesson was not reconnected.";
+  lastError = "Signed out, so the lesson has ended.";
   disconnect();
 }
 
