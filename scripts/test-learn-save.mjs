@@ -515,6 +515,55 @@ const checks = {
       assert.match(text(p.el('learnTopics')), /Not everything was deleted.*Couldn't load/);
     }
   },
+  'a delete that fails where its row cannot be seen is told by name, and only to the person who asked': async () => {
+    const all = e => [e, ...(e.children || []).flatMap(all)];
+    for (const [button, then] of [['learn-topic-delete', 'open'], ['learn-topics-clear', 'open'], ['learn-topic-delete', 'leave'], ['learn-topic-delete', 'B'], ['learn-topic-delete', 'works']]) {
+      const { d, p } = await signedIn(); p.ctx.pokenConfirm = async () => true;
+      for (const [id, title] of [['a', 'Diary'], ['b', 'Cells']]) d.t.learn_topics.push({ id, user_id: 'A', title, language: 'English' });
+      d.t.learn_nodes.push({ id: 'n', user_id: 'A', topic_id: 'b', parent_id: null, label: '', body: 'Cells divide.', after_block: null });
+      await p.el('learnTopicsBtn').click(); await wait(20);
+      const rows = all(p.el('learnTopics')), row = c => rows.filter(e => e.className === c);
+      if (then !== 'works') d.net.fail = (t, o) => o === 'delete';
+      d.net.delay = (t, o) => o === 'delete' ? 60 : 0;
+      const pressed = row(button)[0].fire('click'); await wait(10);
+      if (then === 'open' || then === 'works') await row('learn-topic-open')[1].fire('click');
+      if (then === 'leave') p.el('learnBackBtn').fire('click');
+      if (then === 'B') d.auth('B');
+      await pressed; await wait(200);
+      const said = p.el('learnNotice').textContent || '';
+      if (then === 'B' || then === 'works') assert.equal(said, '', then);
+      else assert.match(said, /Couldn't delete .*"Diary"/, `${button}, ${then}`);
+    }
+  },
+  'a file that could not be read after leaving Learn is told by name': async () => {
+    const { p } = await signedIn(); let answer;
+    p.ctx.fetch = () => new Promise(r => answer = r);
+    p.el('learnFile').files = [{ name: 'notes.pdf', size: 9, type: 'application/pdf' }];
+    p.el('learnFile').fire('change'); p.el('learnBackBtn').fire('click');
+    answer({ ok: false, status: 400, json: async () => ({ error: 'That file is damaged.' }) }); await wait(20);
+    assert.match(p.el('learnNotice').textContent, /"notes\.pdf": That file is damaged\./);
+  },
+  'the notice keeps an earlier failure beside a later one, and goes when the account changes': async () => {
+    const all = e => [e, ...(e.children || []).flatMap(all)];
+    for (const next of ['B', null]) {
+      const { d, p } = await signedIn(); p.ctx.pokenConfirm = async () => true;
+      for (const [id, title] of [['a', 'Diary'], ['b', 'Cells'], ['c', 'Atoms']]) d.t.learn_topics.push({ id, user_id: 'A', title, language: 'English' });
+      await p.el('learnTopicsBtn').click(); await wait(20);
+      const del = all(p.el('learnTopics')).filter(e => e.className === 'learn-topic-delete'), said = () => p.el('learnNotice').textContent;
+      d.net.fail = (t, o) => o === 'delete'; d.net.delay = (t, o) => o === 'delete' ? 40 : 0;
+      const two = [del[0].fire('click'), del[1].fire('click')]; await wait(10);
+      p.el('learnBackBtn').fire('click'); await Promise.all(two); await wait(100);
+      assert.match(said(), /"Diary", "Cells"/);
+      let answer; p.ctx.fetch = () => new Promise(r => answer = r);
+      p.el('learnFile').files = [{ name: 'notes.pdf', size: 9, type: 'application/pdf' }];
+      p.el('learnFile').fire('change'); answer({ ok: false, status: 400, json: async () => ({ error: 'Damaged.' }) }); await wait(20);
+      assert.match(said(), /"Diary", "Cells".*"notes\.pdf": Damaged\./);
+      await del[2].fire('click'); await wait(100);
+      assert.match(said(), /delete 3 topics.*"notes\.pdf"/);
+      d.auth(next); await wait(20);
+      assert.equal(said(), '', `still up for ${next}`);
+    }
+  },
   'a list that fails to load says so, and what could not be deleted or closed stays': async () => {
     const all = e => [e, ...(e.children || []).flatMap(all)], text = e => all(e).map(c => c.textContent).join(' ');
     const { d, p } = await signedIn(); p.load('open-questions.js'); d.auth('A'); await wait(); p.ctx.pokenConfirm = async () => true;

@@ -501,7 +501,10 @@
       if (mine !== uploads) return;
       // The server's whole sentence: cut at 40 letters it lost "Try again in a minute".
       // The server hangs up on an upload after two minutes: on a slow line that is not "no connection", and the same file fails again.
-      failUpload(err.name === "TimeoutError" || (err.name === "TypeError" && Date.now() - began > 100_000) ? "Took too long, try a smaller file" : err.name === "TypeError" ? "No connection, try again" : err.message || "Couldn't read that", 8000);
+      const why = err.name === "TimeoutError" || (err.name === "TypeError" && Date.now() - began > 100_000) ? "Took too long, try a smaller file" : err.name === "TypeError" ? "No connection, try again" : err.message || "Couldn't read that";
+      failUpload(why, 8000);
+      // The label is back to "Upload" in eight seconds: away from Learn, nobody would know.
+      if (screen.style.display !== "block") notice(user?.id, [], `Couldn't read "${shorten(file.name)}": ${why}`);
     }
   }
 
@@ -1457,6 +1460,36 @@
     ? window.pokenConfirm({ danger: true, ...opts })
     : Promise.resolve(confirm(opts.body || opts.title));
 
+  // For a failure whose own place may be off the screen by now. Outside every screen, so it shows on whichever
+  // one is up; never to whoever signed in since it was asked for.
+  const noticeEl = document.getElementById("learnNotice");
+  let noticeTimer;
+  const lostDeletes = new Map(), lostReads = [];   // all that the notice is saying: a later one must not wipe an earlier one
+  function clearNotice() {
+    clearTimeout(noticeTimer);
+    lostDeletes.clear(); lostReads.length = 0;
+    noticeEl.classList.remove("visible"); noticeEl.textContent = "";
+  }
+  function notice(who, topics = [], read = "") {
+    if (user?.id !== who) return;
+    for (const t of topics) lostDeletes.set(t.id, `"${shorten(t.title)}"`);
+    if (read) lostReads.push(read);
+    const n = lostDeletes.size;
+    noticeEl.textContent = [n && `Couldn't delete ${n > 2 ? `${n} topics` : [...lostDeletes.values()].join(", ")}. Check your connection and try again.`,
+      ...lostReads].filter(Boolean).join(" ");
+    noticeEl.classList.add("visible");
+    clearTimeout(noticeTimer);
+    noticeTimer = setTimeout(clearNotice, 10_000);
+  }
+  const listOnScreen = () => screen.style.display === "block" && !nodes.length;
+
+  // On the list's own rows while they can be seen, else by name in the notice.
+  async function sayNotDeleted(topics, who) {
+    if (user?.id !== who) return;
+    if (listOnScreen() && await showTopics(topics.map(t => t.id)) && listOnScreen()) return;
+    notice(who, topics);
+  }
+
   let topicsRun = 0;
   const NOT_DELETED = "Couldn't delete this. Check your connection and try again.";
   async function showTopics(notDeleted = []) {
@@ -1474,7 +1507,7 @@
     if (!list) {
       h.textContent = `${notDeleted.length ? "Not everything was deleted. " : ""}Couldn't load your topics. Check your connection and try again.`;
       topicsEl.append(h);
-      return;
+      return true;
     }
     const hText = document.createElement("span");
     hText.textContent = "Your topics";
@@ -1483,7 +1516,7 @@
     clearAll.className = "learn-topics-clear";
     clearAll.textContent = "Delete all";
     clearAll.addEventListener("click", async () => {
-      const n = list.length;
+      const n = list.length, who = user?.id;
       const ok = await ask({
         // The list stops at the newest 50. Only what it shows is deleted: older topics show up next.
         title: !more ? `Delete all ${n} topic${n === 1 ? "" : "s"}?` : `Delete the ${n} topics listed?`,
@@ -1494,8 +1527,9 @@
       moves++;
       clearAll.disabled = true;
       const kept = [];
-      for (const t of list) if (!await s.deleteTopic(t.id)) kept.push(t.id);
-      showTopics(kept);
+      for (const t of list) if (!await s.deleteTopic(t.id)) kept.push(t);
+      if (kept.length) sayNotDeleted(kept, who);
+      else showTopics();
     });
     h.append(hText, clearAll);
     topicsEl.append(h);
@@ -1528,16 +1562,18 @@
       del.setAttribute("aria-label", `Delete ${t.title}`);
       del.textContent = "×";
       del.addEventListener("click", async () => {
+        const who = user?.id;
         const ok = await ask({ title: "Delete this topic?", body: `Delete "${t.title}" and everything you explored in it?` });
         if (!ok) return;
         moves++;
         if (await s.deleteTopic(t.id)) showTopics();   // counts again, and the 51st topic moves up
-        else if (run === topicsRun) meta.textContent = NOT_DELETED;
-        else showTopics([t.id]);                       // the list was drawn again meanwhile
+        else if (run === topicsRun && listOnScreen() && user?.id === who) meta.textContent = NOT_DELETED;
+        else sayNotDeleted([t], who);                  // drawn again meanwhile, or not on screen
       });
       row.append(open, del);
       topicsEl.append(row);
     }
+    return true;   // drawn, so what was not deleted is marked
   }
 
   // Rebuild a tree exactly as it was: same nesting, glosses, suggestions and diagrams.
@@ -1681,7 +1717,7 @@
   let firstAuthEvent = true;
   store()?.onAuthChange((u) => {
     const wasSignedIn = !!user;
-    if (user?.id !== u?.id) { topicAsked++; topicsRun++; topicsEl.replaceChildren(); window.dropQuestion?.(); }   // all were the last person's
+    if (user?.id !== u?.id) { topicAsked++; topicsRun++; topicsEl.replaceChildren(); clearNotice(); window.dropQuestion?.(); }   // all were the last person's
     if (wasSignedIn && user?.id !== u?.id) followInput.value = "";   // and so is a question typed but not sent
     user = u;
     renderAccount();
