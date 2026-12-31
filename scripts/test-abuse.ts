@@ -776,6 +776,26 @@ const checks: [string, () => Promise<void>][] = [
     assert.equal(z.of('language_changed').length, 0); // a term is not a switch to English
     z.ws.close();
   }],
+  ['speech that switches the lesson keeps every word in the order spoken, however the chunks are cut', async () => {
+    const chinese = '水在100度沸腾，不是90度，这个很重要，大家要记住它。';
+    for (const chunks of [['水在', '100度', '沸腾，', '不是', '90度，', '这个很重要，', '大家要记住它。'], ['水在1', ...chinese.slice(3).match(/.{1,3}/g)!]]) {
+      const { c, gem } = await lesson({ query: 'topic=x&language=Spanish' });
+      c.send({ type: 'speech_start' });
+      for (const text of chunks) gem.socket.send(JSON.stringify({ serverContent: { inputTranscription: { text } } }));
+      const shown = () => c.of('teacher_transcript').map(m => m.text).join('');
+      await until(`the whole sentence, got ${chunks[0]}`, () => shown().endsWith('它。'));
+      assert.equal(shown(), chinese);
+      c.ws.close();
+    }
+    // Without a switch the number said after a foreign word still comes out, at the end of the turn.
+    const { c, gem } = await lesson();
+    c.send({ type: 'speech_start' });
+    for (const text of ['The number is', ' 水', ' 100']) gem.socket.send(JSON.stringify({ serverContent: { inputTranscription: { text } } }));
+    await wait(50);
+    c.send({ type: 'speech_end' });
+    await until('the number', () => c.of('teacher_transcript').map(m => m.text).join('') === 'The number is 100');
+    c.ws.close();
+  }],
   ['oversized audio is ignored; normal messages pass', async () => {
     const { c, gem } = await lesson();
     c.ws.send(Buffer.alloc(0.9 * MB));

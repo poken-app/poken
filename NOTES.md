@@ -244,8 +244,9 @@ estimates are logged per teacher turn (`[Poken][Tokens]`).
   the lesson had before takes ten letters since the last Latin one (`spokenScript`; else several sentences were lost);
   Latin needs a sentence of its own with four words in a row and ≥12 letters (a term or phrase inside a Chinese sentence is not a switch) and lands on
   English — Spanish/French/German/Portuguese cannot be told apart by script, so they need an
-  explicit request. Characters stripped before the switch fired are recovered (`droppedRaw`)
-  and relayed, so the teacher's sentence is whole.
+  explicit request. Each chunk is cut where its writing changes (`splitByScript`). From the first foreign word on,
+  everything waits in `heldRaw`, numbers and punctuation too: a switch shows it all in the order spoken, and a word of
+  the lesson's own language (or the end of the turn) shows what the lesson keeps of it.
 - Transcript buffers concatenate Gemini's chunks verbatim (`joinChunk()` is plain `buf + chunk`):
   the chunks are sub-word fragments ("pho", "tos", "yn", "the", "sis"…) and Gemini already puts
   a leading space on a chunk that starts a new word, so inserting spaces mangles words. Merged
