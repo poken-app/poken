@@ -47,7 +47,8 @@ Append decisions here as they are made (date, decision, why).
 - 2026-12-28: **"You taught this" goes only to explanations the lesson was given** (in its notes and in the index of the
   first 60). Which of them were really covered would need a change to the reflection prompt.
 - 2026-12-28: **A lesson stored in the browser carries its owner**, checked when it is read. A lesson started signed out
-  belongs to whoever signs in first; nobody else is offered its Resume or gets its open questions.
+  belongs to whoever signs in first; nobody else is offered its Resume or gets its open questions. When another account appears while such a lesson is
+  still on screen, it is ended and cleared.
 - 2026-12-28: **A Learn topic keeps its ids through a sign-out.** The same person coming back saves over the same rows.
   Nobody else can: the topic has an owner, and it is cleared from the screen when a different account signs in. Giving it
   new ids at sign-out, as before, saved the whole topic twice.
