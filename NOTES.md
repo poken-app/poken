@@ -430,6 +430,8 @@ future model swap goes quiet:
 - What is stored for after a sign-in skips anything still being written.
 - The Learn stash stays in storage until it is on screen (the sign-in script may fail or hang), and is dropped if a new
   topic is started meanwhile.
+- Over the ~5 MB storage limit, pictures are redrawn as WebP (JPEG in Safari) at full size, then as many as fit are kept;
+  each one left out says so where it was. Not IndexedDB: a guest's pictures would stay on a shared computer.
 - After an `await`, the account may have changed: take the user id before it and compare after it.
 - Each Learn paragraph is a Tab stop, and Enter opens its follow-ups. Redrawing a paragraph must give the focus back.
 - `setStatus` writes only when the text changes, because a screen reader reads every write aloud.
