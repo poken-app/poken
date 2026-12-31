@@ -100,7 +100,8 @@ function page(d, { explain, stash } = {}) {
   const ctx = {
     document: doc, console: { log() {}, info() {}, warn() {}, error: console.error }, fetch, pokenAuth: d.pokenAuth, pokenConfirm: async () => true, alert() {},
     sessionStorage: { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: k => store.delete(k) },
-    setTimeout, clearTimeout, setInterval, clearInterval, TextDecoder, TextEncoder, AbortSignal, AbortController, DOMException, URL, URLSearchParams, crypto, atob, btoa,
+    // A save left owed is tried again for as long as the page is open: that must not keep this script running.
+    setTimeout: (f, ms) => { const t = setTimeout(f, ms); if (ms >= 5000) t.unref(); return t; }, clearTimeout, setInterval, clearInterval, TextDecoder, TextEncoder, AbortSignal, AbortController, DOMException, URL, URLSearchParams, crypto, atob, btoa,
     requestAnimationFrame: () => 1, scrollTo() {}, scrollY: 0,
     addEventListener: (t, f) => (listeners[t] ||= []).push(f),
   };
@@ -586,6 +587,51 @@ const checks = {
     assert.notEqual(rows().at(-1), first, 'the suggestion is offered again');
     assert.equal(rows().at(-1).children.filter(e => e.textContent === 'Mitosis').length, 1);
     assert.deepEqual([...d.t.learn_nodes.find(n => !n.parent_id).extras.suggestions], ['Mitosis'], 'and saved as unused');
+  },
+  'a save that failed is tried again by itself and said until it is in, never into a tree or account left behind': async () => {
+    const start = async () => {
+      const { d, p } = await signedIn(), due = new Map(); let n = 0;
+      p.ctx.setTimeout = (f, ms) => f.name === 'retry' ? (due.set(++n, [ms, f]), n) : setTimeout(f, ms);
+      p.ctx.clearTimeout = t => due.delete(t) || clearTimeout(t);
+      const retries = () => [...due];
+      const fire = async () => { const [[id, [, f]]] = retries(); due.delete(id); await f(); await wait(); };
+      const pause = () => retries()[0]?.[1][0] / 1000, banner = () => p.el('learnSaveBanner');
+      const said = () => banner().hidden ? '' : p.el('learnSaveBanner').querySelector('span').textContent;
+      let down = true; d.net.fail = (t, o) => down && t === 'learn_nodes' && o === 'upsert';
+      await p.learn('Vaccines'); await wait();
+      return { d, p, fire, pause, said, retries, up: () => { down = false; } };
+    };
+    const a = await start();
+    assert.equal(a.said(), 'Not saved yet. Trying again.');
+    for (const [from, to] of [[5, 7.5], [15, 22.5], [60, 90], [60, 90]]) {
+      assert.equal(a.retries().length, 1);   // one timer, however many saves failed
+      assert.ok(a.pause() >= from && a.pause() <= to, `${a.pause()} s`);
+      await a.fire();
+    }
+    assert.match(a.said(), /may not be possible/);
+    a.p.fire('online'); assert.ok(a.pause() <= 5);
+    a.p.ctx.document.hidden = true; await a.fire(); assert.equal(a.retries().length, 0);
+    a.p.ctx.document.hidden = false; a.up(); a.p.ctx.document.fire('visibilitychange'); await a.fire();
+    assert.deepEqual([a.d.t.learn_nodes.length, a.said(), a.retries().length], [1, '', 0]);
+
+    // Deleted somewhere else meanwhile: not brought back by a try nobody asked for.
+    const gone = await start();
+    gone.d.t.learn_topics.length = 0; gone.up(); await gone.fire();
+    assert.equal(gone.d.t.learn_topics.length, 0);
+    assert.match(gone.said(), /deleted somewhere else/);
+    assert.equal(gone.retries().length, 0);
+
+    for (const leave of [s => s.p.learn('Atoms'), s => s.d.auth('B'), s => s.d.auth(null)]) {
+      const s = await start();
+      s.up(); await leave(s); await wait();
+      assert.equal(s.retries().length, 0);
+      assert.doesNotMatch(s.said(), /Trying again/);
+    }
+
+    const out = await start(); let asked = 0; out.p.ctx.pokenConfirm = async () => (asked++, false);
+    assert.equal(await out.p.ctx.pokenLearnMaySignOut(), false);
+    out.up(); assert.equal(await out.p.ctx.pokenLearnMaySignOut(), true);
+    assert.equal(asked, 1);
   },
   'a topic whose first explanation failed is still typed in after sign-in': async () => {
     const d = db(), p = page(d); d.auth(null); await wait();

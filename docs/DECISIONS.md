@@ -33,6 +33,9 @@ Append decisions here as they are made (date, decision, why).
   cannot upload in Learn or send files over about 780 KB to the new server.
 - 2026-12-28: **A topic deleted in one tab comes back if it is added to in another.** The alternative loses what the
   learner went on writing there, and only their own next question or note brings it back.
+  A try the page makes by itself after a failed save does not: it stops and says the topic was deleted.
+- 2026-12-31: **A failed save is said and tried again by itself** (on `online`, and after about 5, 15, then every 60 s
+  while the tab is visible, spread at random). The Learn banner says it; signing out with something owed asks first.
 - 2026-12-28: **No wait without a way out.** A request to Supabase is given up after 30 s (pictures and files 120 s), and
   "Preparing your session" and the reflection show "Stop waiting" after 30 s. Stopping keeps the lesson for Resume.
 - 2026-12-28: **"You taught this" goes only to explanations the lesson was given** (in its notes and in the index of the

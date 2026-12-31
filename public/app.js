@@ -2724,7 +2724,7 @@ function renderAccountControls(user) {
     const out = document.createElement("button");
     out.type = "button";
     out.textContent = "Sign out";
-    out.addEventListener("click", () => window.pokenAuth.signOut());
+    out.addEventListener("click", async () => { if ((await window.pokenLearnMaySignOut?.()) ?? true) window.pokenAuth.signOut(); });
     wrap.append(name, out);
     mount.append(wrap);
   }
