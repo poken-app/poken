@@ -3015,7 +3015,7 @@ const typedLines = () => [...unheard, ...handoverQueue].filter(f => typeof f ===
  *  coming up, so the outage counts from now. Asked when a timer fires and when a socket closes, as either can come
  *  first on waking. Forgiven once: the same due time never excuses a later wait. */
 function forgiveSleep() {
-  if (!outageSince || Date.now() - outageDue <= 30_000) return;
+  if (!outageSince || Date.now() - outageDue <= 10_000) return;
   outageSince = Date.now();
   outageDue = Infinity;
 }

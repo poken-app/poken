@@ -2146,6 +2146,19 @@ const checks = {
     }
     p.run('disconnect(true)');
   },
+  'a sleep that ends soon after a try was due is not counted': async () => {
+    const p = await droppable({ open: 15_000 });
+    let skew = 0; p.ctx.skew = () => skew;
+    p.run('{ const real = Date.now; Date.now = () => real() + skew(); }');
+    p.net.state = 'hang'; p.sockets[0].terminate();
+    await until('a try in flight', () => p.sockets.length === 2);
+    p.run('outageSince -= 60_000');
+    skew = 35_000;   // past the try's 15 s by 20
+    p.sockets[1].terminate();
+    await until('another try', () => p.sockets.length > 2);
+    assert.equal(p.run('lastError'), null);
+    p.run('disconnect(true)');
+  },
   'time a laptop spent asleep does not count against the outage': async () => {
     const p = await droppable({ first: 300 });
     let skew = 0; p.ctx.skew = () => skew;
