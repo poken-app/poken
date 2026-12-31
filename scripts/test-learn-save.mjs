@@ -638,6 +638,13 @@ const checks = {
       const back = await open(kept);
       assert.equal(back.made.filter(e => /too big to keep/.test(e.textContent)).length, decoded ? 0 : 1);
     }
+    // One already uploaded is not lost, however full the storage: it comes back from its path.
+    const d = db(), p = page(d, { stash: JSON.stringify({ owner: null, topic: 'Cells', language: 'English', rows }) });
+    d.auth('A'); await wait(100);   // signing in uploads them: each now has its data and its path
+    let kept = null;
+    p.ctx.sessionStorage.setItem = (k, v) => { if (v.length > 5_200_000) throw new Error('QuotaExceededError'); kept = v; };
+    p.ctx.pokenStashForSignIn();
+    assert.deepEqual(JSON.parse(kept).rows.slice(1).map(r => [r.image_data, r.lost_picture, !!r.image_path]), Array(3).fill([null, undefined, true]));
   },
   'a topic whose first explanation failed is still typed in after sign-in': async () => {
     const d = db(), p = page(d); d.auth(null); await wait();

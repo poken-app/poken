@@ -1643,6 +1643,7 @@
     const put = () => { try { sessionStorage.setItem(STASH_KEY, JSON.stringify(stash)); return true; } catch (_) { return false; } };
     if (put()) return;
     // Over the ~5 MB quota (diagrams are big). Smaller copies; then the text, and as many pictures as still fit.
+    for (const r of rows) if (r.image_path) r.image_data = null;   // already uploaded: it comes back from there
     const pictures = rows.filter(r => r.image_data).map(r => [r, smaller(byId(r.id))]).sort((a, b) => a[1].base64.length - b[1].base64.length);
     const leaveOut = r => { r.image_data = null; r.lost_picture = true; };
     pictures.forEach(([r]) => leaveOut(r));
