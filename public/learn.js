@@ -505,7 +505,7 @@
   }
 
   fileInput?.addEventListener("change", onFilePicked);
-  window.pokenLearnTake = (file) => { if (file && !fileInput.disabled) onFilePicked(null, file); }; // disabled: one is being read
+  window.pokenLearnTake = (file) => { if (!file || fileInput.disabled) return false; onFilePicked(null, file); return true; }; // disabled: one is being read
   // Once a file is attached the control becomes its own remove button.
   uploadEl?.addEventListener("click", (e) => {
     if (!materialText) return;              // no file yet: let the label open the picker

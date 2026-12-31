@@ -1941,7 +1941,9 @@ setupSessionFileDrop();
 function takerOfFiles() {
   if (sessionScreen.style.display === "flex") return files => files.forEach(sendSessionMaterialFile);
   if (setupScreen.style.display === "block") return processFiles;
-  if (document.getElementById("learn-screen")?.style.display === "block") return files => window.pokenLearnTake?.(files[0]);
+  if (document.getElementById("learn-screen")?.style.display === "block") return files => {
+    if (window.pokenLearnTake?.(files[0]) && files.length > 1) strayNote(`Learn takes one file at a time. Only "${files[0].name}" was taken.`);
+  };
   return null;
 }
 let ownDrag = false; // a picture dragged within the page also calls itself a file
@@ -1954,13 +1956,16 @@ window.addEventListener("drop", (e) => {
   e.preventDefault();
   const take = takerOfFiles(), files = Array.from(e.dataTransfer.files || []);
   if (take) { if (files.length) take(files); return; }
-  const note = document.createElement("div");   // the lesson's toast is inside the lesson screen
+  strayNote("Files can't be added here. Add them when you set up a lesson, during one, or on the Learn page.");
+});
+function strayNote(text) {   // the lesson's toast is inside the lesson screen
+  const note = document.createElement("div");
   note.className = "session-toast visible";
   note.setAttribute("role", "status");
-  note.textContent = "Files can't be added here. Add them when you set up a lesson, during one, or on the Learn page.";
+  note.textContent = text;
   document.body.appendChild(note);
   setTimeout(() => note.remove(), 6000);
-});
+}
 window.addEventListener("paste", (e) => {
   const files = Array.from(e.clipboardData?.files || []);
   const take = files.length && !e.clipboardData.getData("text/plain") && takerOfFiles(); // words win: Office adds a picture of them
