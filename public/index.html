@@ -888,6 +888,16 @@
       .toolbar-note { display: none; }
       .toolbar-btn { padding: 0.45rem 0.6rem; }
       .session-topic-badge { max-width: 140px; }
+      /* Fingers: nothing to press is under 24px, and a long word wraps instead of being cut. */
+      #sessionHomeBtn, #openQuestionsLink, #learn-screen .learn-topics-clear, .learn-user button,
+      #fileDropZone .file-drop-add-more { min-height: 24px; }
+      #docViewerClose, #learnMediaClose, #learnBannerClose, #learn-screen .learn-topic-delete,
+      #fileDropZone .file-item-remove { min-width: 24px; min-height: 24px; }
+      #transcriptBody .t-text { overflow-wrap: anywhere; }
+      /* A message in place of a topic's date gets its own line, not the title's width. */
+      #learn-screen .learn-topic-open { flex-wrap: wrap; row-gap: 0.2rem; min-width: 0; }
+      #learn-screen .learn-topic-open span { min-width: 0; overflow-wrap: anywhere; }
+      #learn-screen .learn-topic-open small { white-space: normal; }
     }
     .toolbar-note {
       font-size: 0.66rem;
@@ -1225,6 +1235,19 @@
       .q-item { flex-direction: column; align-items: stretch; }
       .q-actions { justify-content: flex-start; }
       .q-learn, .q-teach { flex: 1 1 auto; }
+      /* The lesson's header takes two rows: who and what, then student, time and status. */
+      #session-screen .session-top-bar { flex-wrap: wrap; row-gap: 0.35rem; padding: 0.4rem 0.6rem; }
+      #session-screen .session-top-left, #session-screen .session-top-right { width: 100%; gap: 0.6rem; }
+      #session-screen .session-topic-badge { min-width: 0; max-width: none; }
+      #sessionBackBtn, #sessionHomeBtn, #sessionPersona, #sessionTimer { flex: none; }
+      #sessionPersona { width: auto; }
+      #session-screen .session-status { min-width: 0; margin-left: auto; }
+      #session-screen #statusText { max-width: none; white-space: normal; }
+      /* Two panels at their 100px and the middle column were wider than a 375px window. */
+      #session-screen :is(.transcript-panel, .coaching-panel):not(.collapsed) { min-width: 80px !important; }   /* the script sets 120px on the element */
+      #docViewer { width: calc(100vw - 32px); }
+      /* Centred by its left edge, a notice could only be half as wide as the screen. */
+      .session-toast { width: max-content; max-width: calc(100vw - 24px); }
     }
     /* Secondary to "I can answer this now": reading about it is the softer of the two moves,
        and only one of them closes the question. */
@@ -1266,9 +1289,9 @@
     }
     #learn-screen.with-media .learn-layout { grid-template-columns: 14rem minmax(0, 44rem) 32rem; justify-content: center; }
     .learn-media {
-      grid-column: 3; position: sticky; top: 1rem;
+      grid-column: 3; position: sticky; top: 3.5rem;   /* under the sign-in button in the corner */
       background: #fff; border: 1px solid var(--poken-border-solid);
-      border-radius: 12px; overflow: hidden; margin-top: 2rem;
+      border-radius: 12px; overflow: hidden; margin-top: 3.5rem;
       display: flex; flex-direction: column; height: calc(100vh - 4rem);
     }
     .learn-media[hidden] { display: none; }
@@ -1469,6 +1492,7 @@
       padding: 0.4rem 0.4rem 0.4rem 0.9rem; box-shadow: 0 6px 24px rgba(17, 24, 39, 0.08);
     }
     .learn-followup:focus-within { border-color: var(--poken-accent); }
+    @media (max-height: 500px) { .learn-followup { position: static; } }   /* a short window: it covered the page */
     .learn-followup input[type="text"] {
       flex: 1; width: auto; min-width: 0; border: 0; border-radius: 0; background: none; padding: 0.45rem 0;
       font-family: inherit; font-size: 0.9375rem; color: var(--poken-text);
@@ -1551,6 +1575,8 @@
     .poken-account-corner:empty { display: none; }
     @media (max-width: 64rem) {
       .learn-shell, .q-shell { padding-top: 3.75rem; }
+      /* No margin to sit in: the sign-in button scrolls away with the page, not over its controls. */
+      #learn-screen .poken-account-corner { position: absolute; }
     }
     @media (max-width: 40rem) {
       .learn-card, .q-card { padding: 1rem; }
