@@ -100,7 +100,8 @@ function page(d, { explain, stash } = {}) {
   const ctx = {
     document: doc, console: { log() {}, info() {}, warn() {}, error: console.error }, fetch, pokenAuth: d.pokenAuth, pokenConfirm: async () => true, alert() {},
     sessionStorage: { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: k => store.delete(k) },
-    setTimeout, clearTimeout, setInterval, clearInterval, TextDecoder, TextEncoder, AbortSignal, AbortController, DOMException, URL, URLSearchParams, crypto, atob, btoa,
+    // A save left owed is tried again for as long as the page is open: that must not keep this script running.
+    setTimeout: (f, ms) => { const t = setTimeout(f, ms); if (ms >= 5000) t.unref(); return t; }, clearTimeout, setInterval, clearInterval, TextDecoder, TextEncoder, AbortSignal, AbortController, DOMException, URL, URLSearchParams, crypto, atob, btoa,
     requestAnimationFrame: () => 1, scrollTo() {}, scrollY: 0,
     addEventListener: (t, f) => (listeners[t] ||= []).push(f),
   };
@@ -128,6 +129,18 @@ const checks = {
     d.t.learn_nodes[0].mastery = 'shaky';   // the lesson, on another device
     assert.equal(await save({ ...row, mastery: 'read' }), true);
     assert.equal(d.t.learn_nodes[0].mastery, 'shaky');
+  },
+  'a topic whose create answer was lost is not made a second time after the sign-in trip': async () => {
+    const { d, p } = await signedIn(); d.net.lost = t => t === 'learn_topics'; await p.learn('Cells'); d.net.lost = null;
+    p.ctx.pokenStashForSignIn();
+    const kept = p.ctx.sessionStorage.getItem('poken_learn_stash');
+    page(d, { stash: kept }); d.auth('A'); await wait(50);
+    assert.equal(d.t.learn_topics.length, 1);
+    assert.deepEqual(d.t.learn_nodes.map(n => n.topic_id), [d.t.learn_topics[0].id]);
+    // Someone else coming back to it starts from a fresh id.
+    const other = page(d, { stash: kept }); d.auth('B'); await wait(); await other.learn('Rocks');
+    assert.deepEqual(d.t.learn_topics.map(t => t.title), ['Cells', 'Rocks']);
+    assert.notEqual(d.t.learn_topics[1].id, d.t.learn_topics[0].id);
   },
   'signed out with something unsaved, the same person back in has one topic, not two': async () => {
     const { d, p } = await signedIn(); await p.learn('Vaccines');
@@ -687,6 +700,99 @@ const checks = {
     assert.equal(opts.focusCancel, true);
   },
 
+  'a save that failed is tried again by itself and said until it is in, never into a tree or account left behind': async () => {
+    const start = async () => {
+      const { d, p } = await signedIn(), due = new Map(); let n = 0;
+      p.ctx.setTimeout = (f, ms) => f.name === 'retry' ? (due.set(++n, [ms, f]), n) : setTimeout(f, ms);
+      p.ctx.clearTimeout = t => due.delete(t) || clearTimeout(t);
+      const retries = () => [...due];
+      const fire = async () => { const [[id, [, f]]] = retries(); due.delete(id); await f(); await wait(); };
+      const pause = () => retries()[0]?.[1][0] / 1000, banner = () => p.el('learnSaveBanner');
+      const said = () => banner().hidden ? '' : p.el('learnSaveBanner').querySelector('span').textContent;
+      let down = true; d.net.fail = (t, o) => down && t === 'learn_nodes' && o === 'upsert';
+      await p.learn('Vaccines'); await wait();
+      return { d, p, fire, pause, said, retries, up: () => { down = false; } };
+    };
+    const a = await start();
+    assert.equal(a.said(), 'Not saved yet. Trying again.');
+    for (const id of ['learnBannerSignIn', 'learnBannerClose']) assert.equal(a.p.el(id).style.display, 'none', id);   // signed in already
+    for (const [from, to] of [[5, 7.5], [15, 22.5], [60, 90], [60, 90]]) {
+      assert.equal(a.retries().length, 1);   // one timer, however many saves failed
+      assert.ok(a.pause() >= from && a.pause() <= to, `${a.pause()} s`);
+      await a.fire();
+    }
+    assert.match(a.said(), /may not be possible/);
+    a.p.fire('online'); assert.ok(a.pause() <= 5);
+    a.p.ctx.document.hidden = true; await a.fire(); assert.equal(a.retries().length, 0);
+    a.p.ctx.document.hidden = false; a.up(); a.p.ctx.document.fire('visibilitychange'); await a.fire();
+    assert.deepEqual([a.d.t.learn_nodes.length, a.said(), a.retries().length], [1, '', 0]);
+
+    // Deleted somewhere else meanwhile: not brought back by a try nobody asked for.
+    const gone = await start();
+    gone.d.t.learn_topics.length = 0; gone.up(); await gone.fire();
+    assert.equal(gone.d.t.learn_topics.length, 0);
+    assert.match(gone.said(), /deleted somewhere else/);
+    assert.equal(gone.retries().length, 0);
+
+    // Nor by the try that signing out makes, noticed already or not.
+    for (const noticed of [true, false]) {
+      const g = await start(); g.d.t.learn_topics.length = 0; g.up(); g.p.ctx.pokenConfirm = async () => false;
+      if (noticed) await g.fire();
+      assert.equal(await g.p.ctx.pokenLearnMaySignOut(), false);
+      assert.equal(g.d.t.learn_topics.length, 0);
+    }
+
+    // The topic itself cannot be made, or only a picture fails: said and tried again all the same.
+    const PNG = { base64: 'AAAA', mimeType: 'image/png' };
+    for (const [fails, stash] of [[(t, o) => t === 'learn_topics' && o === 'insert'], [t => t === 'storage',
+      JSON.stringify({ owner: null, topic: 'Cells', language: 'English', rows: [{ id: 'root', parent_id: null, kind: 'root', label: '', body: 'Cells.' },
+        { id: 'pic', parent_id: 'root', kind: 'visual', label: 'Picture', after_block: 0, body: '', image_data: PNG }] })]]) {
+      const d = db(), p = page(d, { stash }); d.net.fail = fails; d.auth('A'); await wait();
+      if (!stash) await p.learn('Cells');
+      await wait();
+      assert.equal(p.el('learnSaveBanner').hidden, false, stash ? 'picture' : 'topic');
+      assert.match(p.el('learnSaveBanner').querySelector('span').textContent, /Trying again/);
+    }
+
+    // Sign out does not wait for a save that never answers, and no second try starts beside one still running.
+    const hung = await start(); let tries = 0, asked2 = 0;
+    hung.p.ctx.pokenStore.saveNode = () => (tries++, new Promise(() => {}));
+    hung.fire(); await wait();
+    hung.p.fire('online'); hung.fire(); await wait();
+    assert.equal(tries, 1);
+    hung.p.ctx.pokenConfirm = async () => (asked2++, false);
+    assert.equal(await Promise.race([hung.p.ctx.pokenLearnMaySignOut(), wait(4000).then(() => 'still waiting')]), false);
+    assert.equal(asked2, 1);
+
+    // A picture known only by its path (brought back through sign-in) is still owed when its row fails.
+    const d4 = db(); let refuse = true; d4.net.fail = (t, o) => refuse && t === 'learn_nodes' && o === 'upsert';
+    const pic = page(d4, { stash: JSON.stringify({ owner: null, topic: 'Cells', language: 'English', rows: [
+      { id: 'pic', parent_id: null, kind: 'visual', label: 'Picture', body: '', image_path: 'A/pic.png' }] }) });
+    d4.auth('A'); await wait(50);
+    assert.equal(pic.leaveWarns(), true);
+    assert.equal(pic.el('learnSaveBanner').hidden, false);
+
+    // A save of the tree they left fails late: nothing is said about the one now open.
+    const late = await signedIn(), answers = [];
+    late.p.ctx.pokenStore.saveNode = () => new Promise(r => answers.push(r));
+    await late.p.learn('Vaccines'); await wait(); const old = answers.length;
+    await late.p.learn('Atoms'); await wait(3200);   // asked about the unsaved one after 3 s, and told to leave it
+    answers[0](false); await wait();
+    assert.ok(old && answers.length > old);
+    assert.equal(late.p.el('learnSaveBanner').hidden, true);
+
+    for (const leave of [s => s.p.learn('Atoms'), s => s.d.auth('B'), s => s.d.auth(null)]) {
+      const s = await start();
+      s.up(); await leave(s); await wait();
+      assert.equal(s.retries().length, 0);
+      assert.doesNotMatch(s.said(), /Trying again/);
+    }
+
+    const out = await start(); let asked = 0; out.p.ctx.pokenConfirm = async () => (asked++, false);
+    assert.equal(await out.p.ctx.pokenLearnMaySignOut(), false);
+    out.up(); assert.equal(await out.p.ctx.pokenLearnMaySignOut(), true);
+    assert.equal(asked, 1);
+  },
   'a mastery mark that failed to save goes with the next save': async () => {
     const d = db(), p = page(d); d.auth('A'); await wait();
     await p.learn('Photosynthesis'); await wait();

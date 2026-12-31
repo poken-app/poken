@@ -365,6 +365,7 @@
     for (const c of explaining) c.abort();   // their tree is gone, and each word of the rest is paid for
     topicId = null; topicReady = null; draftId = crypto.randomUUID(); owner = user?.id ?? null;
     treeEl.innerHTML = "";
+    settle();
     hideToolbar();
     teachBtn.disabled = true;
     updateBanner();
@@ -525,7 +526,7 @@
   // Per node, so the warning stays honest after a sign-out (what's already saved, stays saved).
   // `stale`: saved once, but a later change to it (a mastery mark, its suggestions) was not.
   const owed = (n) => !n.saved || n.stale;
-  const hasUnsavedWork = () => nodes.some(n => (n.text.trim() || n.imageData) && owed(n));
+  const hasUnsavedWork = () => nodes.some(n => worthSaving(n) && owed(n));
 
   // The learn_nodes `extras` column: glosses and suggestion chips, or null if neither came back.
   const extrasOf = (n) => (n.terms || n.suggestions ? { keyTerms: n.terms || [], suggestions: n.suggestions || [] } : null);
@@ -543,11 +544,49 @@
 
   // Signed in with work that isn't saved (made while signed out, carried across the Google
   // redirect, or finished before sign-in was known): write it all, parents first.
-  async function saveAll() {
+  async function saveAll(auto) {
     // Once: persist() writes every other unsaved node too, so one call each would try each of them N times.
     const first = nodes.find(n => owed(n) && !n.streaming && worthSaving(n));
-    if (first) await persist(first);
+    if (first) await persist(first, auto);
   }
+
+  // A save that failed is tried again without the learner doing anything, and said until it is in. One timer for
+  // the tree; the pauses are spread, so a class that lost the network together does not come back together.
+  let problem = "";   // what the banner says while something could not be saved
+  let retryTimer = 0, tries = 0, retrying = false;
+  function retryIn(ms = [5, 15, 60][Math.min(tries, 2)] * 1000 * (1 + Math.random() / 2)) {
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(retry, ms);
+  }
+  function saveFailed() {
+    // A refusal looks like a bad line from here: after enough tries, say that it may never go.
+    problem = tries < 4 ? "Not saved yet. Trying again."
+      : "Still not saved, and it may not be possible. Keep this tab open and copy anything you need. Trying again.";
+    if (!retryTimer) retryIn();
+    updateBanner();
+  }
+  function settle(said = "") {
+    clearTimeout(retryTimer);
+    retryTimer = 0; tries = 0; problem = said;
+    updateBanner();
+  }
+  async function retry() {
+    retryTimer = 0;
+    if (!user || !hasUnsavedWork()) return settle();
+    if (document.hidden || retrying) return;   // coming back to the tab, or the try that is running, carries on
+    retrying = true;
+    tries++;
+    try { await saveAll(true); } finally { retrying = false; }
+  }
+  window.addEventListener("online", () => { if (problem) retryIn(Math.random() * 5000); });
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && problem && !retryTimer) retryIn(Math.random() * 3000); });
+
+  // Signing out empties this page for the next person, so what is not in yet gets one more try and then a question.
+  window.pokenLearnMaySignOut = async () => {
+    if (!user || !hasUnsavedWork()) return true;
+    await Promise.race([saveAll(true), new Promise(r => setTimeout(r, 3000))]);   // by itself: a deleted topic stays deleted
+    return !hasUnsavedWork() || ask({ title: "Sign out without saving?", body: "Your Learn topic isn't saved yet. If someone else signs in here, it is lost.", confirmLabel: "Sign out", focusCancel: true });
+  };
 
   // Signed in, leaving a tree loses whatever never saved: try once more, then ask.
   const atRisk = () => !!user && !streamingCount && hasUnsavedWork();
@@ -571,9 +610,11 @@
     })().finally(() => { dropQuestion = null; }));
   }
 
-  async function persist(node) {
+  async function persist(node, auto) {
     const s = store();
     if (!s || !user || !byId(node.id) || !worthSaving(node)) return;
+    const who = user.id, tree = draftId;
+    let failed = false;
     const fresh = !topicReady;
     if (fresh) startSavedTopic();
     const tid = await topicReady;
@@ -582,13 +623,14 @@
     // Earlier failures go first: a branch is refused until its parent is in.
     // Never one still being written, a mastery mark included: the save that ends it carries the mark.
     for (const n of nodes.filter(n => !n.streaming && (n === node || (owed(n) && worthSaving(n))))) {
-      if (!tid || tid !== topicId) return;               // not saved, or the tree was switched
+      if (!tid) { failed = true; break; }                // the topic could not be made
+      if (tid !== topicId) return;                       // the tree was switched
       if (n.imageData && !n.imagePath) {
         const path = await s.uploadDiagram(n.id, n.imageData.base64, n.imageData.mimeType);
         if (tid !== topicId) return;   // the tree was switched meanwhile
         n.imagePath = path;
       }
-      if (!n.text.trim() && !n.imagePath) continue;      // nothing worth saving (e.g. a failed branch)
+      if (!n.text.trim() && !n.imagePath) { failed ||= !!n.imageData; continue; }   // nothing worth saving (e.g. a failed branch)
       const ok = await s.saveNode({
         id: n.id,
         user_id: owner,
@@ -608,9 +650,12 @@
         image_path: n.imagePath || null,
       });
       if (ok && tid === topicId) { n.saved = true; n.stale = false; }
+      failed ||= !ok;
       // Deleted in another tab or on another device and still being added to here: save all that is on screen again.
       // Something new only: a mastery mark on what was already saved must not bring a deleted topic back.
       if (!ok && !n.saved && await s.topicGone?.(tid, owner) && tid === topicId) {
+        // A try made by itself must not bring a deleted topic back: only something the learner does may.
+        if (auto) return settle("This topic was deleted somewhere else, so this part of it isn't being saved.");
         topicReady = null; topicId = null; draftId = crypto.randomUUID();
         nodes.forEach(x => { x.saved = false; x.imagePath = null; });   // its pictures went with it
         return persist(node);
@@ -618,7 +663,10 @@
       // Not when the topic is gone: see above.
       if (!ok && n.saved && tid === topicId && !(await s.topicGone?.(tid, owner))) n.stale = true;
     }
-    updateBanner();
+    if (user?.id !== who || draftId !== tree) return;   // another account or another tree by now
+    if (!hasUnsavedWork()) settle();
+    else if (failed) saveFailed();
+    else updateBanner();
   }
 
   // ── Render ──────────────────────────────────────────────────────────────
@@ -1643,7 +1691,7 @@
     }));
     // The attached file goes along too: every later explanation is anchored to it.
     const upload = materialText ? { text: materialText, label: uploadText.textContent, title: uploadEl.title } : null;
-    const stash = { owner, topicId, topic, language: topicLang || langEl.value, rows, upload };
+    const stash = { owner, topicId, draftId, topic, language: topicLang || langEl.value, rows, upload };
     const put = () => { try { sessionStorage.setItem(STASH_KEY, JSON.stringify(stash)); return true; } catch (_) { return false; } };
     if (put()) return;
     // Over the ~5 MB quota (diagrams are big). Smaller copies; then the text, and as many pictures as still fit.
@@ -1686,8 +1734,12 @@
   }
 
   // "Not saved" banner: signed out, with at least one finished explanation or diagram.
+  // Signed out, it offers sign-in; signed in, it only says that a save has failed.
+  const bannerText = bannerEl.querySelector("span"), bannerSaid = bannerText.textContent;
   function updateBanner() {
-    bannerEl.hidden = !store() || !!user || bannerDismissed || !hasUnsavedWork();
+    bannerText.textContent = user ? problem : bannerSaid;
+    for (const id of ["learnBannerSignIn", "learnBannerClose"]) document.getElementById(id).style.display = user ? "none" : "";
+    bannerEl.hidden = !store() || (user ? !problem : bannerDismissed || !hasUnsavedWork());
   }
   document.getElementById("learnBannerSignIn").addEventListener("click", signIn);
   document.getElementById("learnBannerClose").addEventListener("click", () => { bannerDismissed = true; updateBanner(); });
@@ -1730,7 +1782,7 @@
       if (stash) hintEl.textContent = hintSaid;
       // Back from Google: rebuild the tree that was on screen. Which screen to open is the
       // return intent's job (app.js), so a sign-in started elsewhere doesn't land in Learn Mode.
-      if (stash?.rows?.length) { rebuild(stash.topic, stash.language, stash.rows); owner = stash.owner ?? null; topicId = stash.topicId ?? null; topicReady = topicId && Promise.resolve(topicId); }
+      if (stash?.rows?.length) { rebuild(stash.topic, stash.language, stash.rows); owner = stash.owner ?? null; topicId = stash.topicId ?? null; topicReady = topicId && Promise.resolve(topicId); draftId = stash.draftId ?? draftId; }
       else if (stash?.topic) { topicEl.value = stash.topic; langEl.value = stash.language; owner = stash.owner ?? null; }   // its first explanation failed or was still being written
       if (stash?.upload) {   // no preview: the file itself did not survive the trip, only its text
         materialText = stash.upload.text;
@@ -1746,6 +1798,7 @@
     if (user && !wasSignedIn) saveAll();
     if (!user && wasSignedIn) {
       clearUpload();   // their file must not go along with the next person's topic
+      settle();
       // A saved tree leaves the screen. One with unsaved work stays, for its owner alone (see above): back in,
       // all of it is saved again, over itself.
       if (!hasUnsavedWork()) { reset(); topic = ""; topicEl.value = ""; }

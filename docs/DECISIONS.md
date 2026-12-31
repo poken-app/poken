@@ -29,6 +29,9 @@ Append decisions here as they are made (date, decision, why).
   the older ones deleted topics of another account and topics started meanwhile, whatever guard was added.
 - 2026-12-28: **The desktop-only screen is for devices that never had room for the app.** A tablet made small by split
   screen keeps it, or Mute and End would be hidden while the mic and camera are on.
+- 2026-12-31: **A failed save is said and tried again by itself** (on `online`, and after about 5, 15, then every 60 s
+  while the tab is visible, spread at random). The Learn banner says it; signing out with something owed asks first.
+  Such a try never brings back a topic deleted elsewhere: it stops and says so.
 - 2026-12-28: **No code for pages opened before a deploy.** After a deploy or a rollback, reload open tabs: an old page
   cannot upload in Learn or send files over about 780 KB to the new server.
 - 2026-12-28: **A topic deleted in one tab comes back if it is added to in another.** The alternative loses what the
