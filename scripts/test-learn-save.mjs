@@ -600,6 +600,82 @@ const checks = {
     assert.equal(rows().at(-1).children.filter(e => e.textContent === 'Mitosis').length, 1);
     assert.deepEqual([...d.t.learn_nodes.find(n => !n.parent_id).extras.suggestions], ['Mitosis'], 'and saved as unused');
   },
+  'what is kept through sign-in stays until it is on screen, and never comes up twice': async () => {
+    const d = db(), away = page(d); d.auth(null); await wait(); await away.learn('Cells');
+    away.ctx.pokenStashForSignIn();
+    const KEY = 'poken_learn_stash', kept = away.ctx.sessionStorage.getItem(KEY), there = p => p.ctx.sessionStorage.getItem(KEY);
+    // The sign-in script hangs: nothing puts it on screen, and nothing done meanwhile may lose it.
+    const stuck = page(db(), { stash: kept }); await wait();
+    stuck.ctx.pokenStashForSignIn(); stuck.fire('pagehide'); stuck.ctx.pokenStayedAtSignIn(); stuck.fire('pageshow', { persisted: true });
+    stuck.el('learnBackBtn').fire('click'); stuck.el('learnFirstBtn').fire('click'); await wait();
+    assert.equal(there(stuck), kept);
+    // Signed in from the first page with nothing in Learn: nothing is said to be kept.
+    const none = page(db()); await wait(); none.ctx.pokenStashForSignIn();
+    const empty = page(db(), { stash: there(none) });
+    await wait(4100);
+    assert.match(stuck.el('learnHint').textContent, /is kept/);
+    assert.doesNotMatch(empty.el('learnHint').textContent || '', /is kept/);
+    // Reloaded with the script working.
+    const d2 = db(), back = page(d2, { stash: there(stuck) }); d2.auth(null); await wait();
+    assert.equal(back.ctx.pokenLearnIndex('Cells').length, 1);
+    assert.equal(there(back), null);
+    // They start something else while it hangs: the kept one is over, also when sign-in answers late.
+    // Asked first: saying no keeps it and starts nothing.
+    const no = page(db(), { stash: kept }); let asked = 0; no.ctx.pokenConfirm = async () => (asked++, false); await no.learn('Atoms');
+    assert.deepEqual([asked, there(no), no.bodies.length], [1, kept, 0]);
+    const d3 = db(), other = page(d3, { stash: kept }); await other.learn('Atoms');
+    assert.equal(there(other), null);
+    d3.auth(null); await wait();
+    assert.equal(other.ctx.pokenLearnIndex('Atoms').length, 1);
+  },
+  'pictures over the storage limit are made smaller, then kept as many as fit, and the rest are said': async () => {
+    const KEY = 'poken_learn_stash', big = 'A'.repeat(1_900_000);
+    const rows = [{ id: 'root', parent_id: null, kind: 'root', label: '', body: 'Cells.' }, ...[1, 2, 3].map(i =>
+      ({ id: 'p' + i, parent_id: 'root', kind: 'visual', label: 'Picture: ' + i, after_block: 0, body: '', image_data: { base64: big, mimeType: 'image/png' } }))];
+    for (const decoded of [false, true]) {
+      const open = async stash => {
+        const d = db(), p = page(d, { stash }), made = [], make = p.ctx.document.createElement;
+        p.ctx.document.createElement = t => {
+          const e = make(t); made.push(e);
+          if (t === 'canvas') Object.assign(e, { getContext: () => ({ fillRect() {}, drawImage() {} }), toDataURL: () => 'data:image/webp;base64,c21hbGw=' });
+          return e;
+        };
+        d.auth(null); await wait();
+        return { p, made };
+      };
+      const { p, made } = await open(JSON.stringify({ owner: null, topic: 'Cells', language: 'English', rows }));
+      // What the page has decoded, as a browser would by now.
+      for (const e of made) if (e.dataset.nodeId && e.dataset.mastery) Object.assign(e.querySelector(':scope > .learn-figure > img'), { complete: decoded, naturalWidth: 100, naturalHeight: 100 });
+      let kept = null;
+      p.ctx.sessionStorage.setItem = (k, v) => { if (v.length > 5_200_000) throw new Error('QuotaExceededError'); kept = v; };
+      p.ctx.pokenStashForSignIn();
+      const pictures = JSON.parse(kept).rows.slice(1);
+      assert.deepEqual(pictures.map(r => r.image_data?.mimeType ?? 'lost'), decoded ? ['image/webp', 'image/webp', 'image/webp'] : ['image/png', 'image/png', 'lost']);
+      const back = await open(kept);
+      assert.equal(back.made.filter(e => /too big to keep/.test(e.textContent)).length, decoded ? 0 : 1);
+    }
+    // One already uploaded is not lost, however full the storage: it comes back from its path.
+    const d = db(), p = page(d, { stash: JSON.stringify({ owner: null, topic: 'Cells', language: 'English', rows }) });
+    d.auth('A'); await wait(100);   // signing in uploads them: each now has its data and its path
+    let kept = null;
+    p.ctx.sessionStorage.setItem = (k, v) => { if (v.length > 5_200_000) throw new Error('QuotaExceededError'); kept = v; };
+    p.ctx.pokenStashForSignIn();
+    assert.deepEqual(JSON.parse(kept).rows.slice(1).map(r => [r.image_data, r.lost_picture, !!r.image_path]), Array(3).fill([null, undefined, true]));
+  },
+  'what was still being made at sign-in comes back as a note, not as nothing': async () => {
+    const d = db(), p = page(d, { explain: 'manual' }); d.auth(null); await wait();
+    await p.learn('Cells'); p.ctx.pokenStashForSignIn();   // the answer has not come yet
+    const rows = JSON.parse(p.ctx.sessionStorage.getItem('poken_learn_stash')).rows;
+    assert.deepEqual(rows.map(r => [r.body, r.unfinished]), [['', true]]);
+    const d2 = db(), back = page(d2, { stash: JSON.stringify({ owner: null, topic: 'Cells', language: 'English',
+      rows: [...rows, { ...rows[0], id: 'pic', parent_id: rows[0].id, kind: 'visual', after_block: 0 }] }) });
+    const made = [], make = back.ctx.document.createElement;
+    back.ctx.document.createElement = t => { const e = make(t); made.push(e); return e; };
+    d2.auth('A'); await wait(50);
+    for (const said of [/explanation was still being written/, /picture was still being drawn/]) assert.ok(made.some(e => said.test(e.textContent)), `${said}`);
+    assert.equal(back.el('learnTeachBtn').disabled, true);
+    assert.equal(d2.t.learn_nodes.length, 0);   // nothing empty is saved
+  },
   'a topic whose first explanation failed is still typed in after sign-in': async () => {
     const d = db(), p = page(d); d.auth(null); await wait();
     p.ctx.fetch = async () => ({ ok: false, status: 429, json: async () => ({ error: 'Too many requests.' }) });
