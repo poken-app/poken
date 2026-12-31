@@ -1128,6 +1128,17 @@ function buildServer(): http.Server {
     let filesTaken = 0;
     let fileBytesTaken = 0;
     const notices: string[] = []; // for the teacher once the lesson screen is up
+    // A transcription piece's trailing space is trimmed away with it: hand it to the front of that speaker's next piece.
+    const spaceOwed = { inputTranscription: false, outputTranscription: false };
+    function keepSpaces(content?: types.LiveServerContent) {
+      for (const speaker of ['inputTranscription', 'outputTranscription'] as const) {
+        const piece = content?.[speaker];
+        if (!piece?.text) continue;
+        const text = piece.text;
+        if (spaceOwed[speaker] && !/^\s/.test(text)) piece.text = ' ' + text;
+        spaceOwed[speaker] = /\s$/.test(text);
+      }
+    }
     /** The file whose pieces are arriving. `refused` holds the sentence for the teacher once a limit is hit. */
     let arriving: { name: string; mimeType: string; parts: Buffer[]; bytes: number; releases: (() => void)[]; refused: string } | null = null;
     /** Takes one material_file message: a piece of a file, in order, with `last: false` on all but the last.
@@ -1850,6 +1861,7 @@ function buildServer(): http.Server {
             // are wanted from it: its reply has been closed, and its handle and goAway are out of date.
             const replaced = !!sess && sess !== session;
             if (!replaced) handleSessionMeta('solo', message);
+            keepSpaces(message.serverContent);
             if (message.serverContent?.inputTranscription?.text) {
               ingestTeacherTranscript(message.serverContent.inputTranscription.text);
             }

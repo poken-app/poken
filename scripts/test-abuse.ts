@@ -753,6 +753,14 @@ const checks: [string, () => Promise<void>][] = [
     assert.equal(c.of('language_changed')[0].language, 'English');
     c.ws.close();
   }],
+  ['a space at the end of a piece is kept before the next word', async () => {
+    const { c, gem } = await lesson({ query: 'topic=x&language=Hindi' });
+    c.send({ type: 'speech_start' });
+    for (const text of ['पत्ते ', '25', ' प्रतिशत']) gem.socket.send(JSON.stringify({ serverContent: { inputTranscription: { text } } }));
+    await until('three pieces', () => c.of('teacher_transcript').length === 3);
+    assert.equal(c.of('teacher_transcript').map(m => m.text).join(''), 'पत्ते 25 प्रतिशत');
+    c.ws.close();
+  }],
   ['one sentence goes back to the language of the lesson, but does not start a new one', async () => {
     const say = (gem: any, text: string) => gem.socket.send(JSON.stringify({ serverContent: { inputTranscription: { text } } }));
     const english = 'So plants use the light to make their food, and that is why they need it. ', chinese = '植物需要阳光才能生长。';
