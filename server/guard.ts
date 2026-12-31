@@ -62,7 +62,7 @@ let uploadBytesHeld = 0;
 const uploadBytesByIp = new Map<string, number>(); // only addresses that hold something
 const uploadOverSince = new Map<string, number>(); // only addresses past their share
 /** Has this address been past its share for longer than it may? */
-export const overShare = (ip: string) => Date.now() - (uploadOverSince.get(ip) ?? Infinity) > UPLOAD_OVER_MS;
+const overShare = (ip: string) => Date.now() - (uploadOverSince.get(ip) ?? Infinity) > UPLOAD_OVER_MS;
 /** Claims `bytes` of upload memory for an address. Returns an idempotent release function, or null when full. */
 export function reserveUpload(bytes: number, ip: string): (() => void) | null {
   const mine = uploadBytesByIp.get(ip) ?? 0, past = mine + bytes > UPLOAD_SHARE_BYTES;

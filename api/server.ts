@@ -11,7 +11,7 @@ import { GoogleGenAI, Modality } from '@google/genai';
 import * as types from '@google/genai';
 import { WebSocketServer, WebSocket } from 'ws';
 import { Converter } from 'opencc-js';
-import { allow, clientIp, clip, fetchPublicText, linkNotice, linkText, originAllowed, sharedUrls, reserveUpload, overShare, takeTurn, cut } from '../server/guard.js';
+import { allow, clientIp, clip, fetchPublicText, linkNotice, linkText, originAllowed, sharedUrls, reserveUpload, takeTurn, cut } from '../server/guard.js';
 import { registerLearnRoutes } from '../server/learn.js';
 import { extractFromBuffer } from '../server/materials-extract.js';
 import {
@@ -1208,7 +1208,7 @@ function buildServer(): http.Server {
       setTimeout(() => {
         const i = pendingMaterialFiles.indexOf(f);
         if (i < 0 || startRequested || !alive()) return;
-        if (!overShare(ip)) return holdFile(f);
+        if (reserveUpload(0, ip)) return holdFile(f); // claiming nothing is refused only past the share for too long
         pendingMaterialFiles.splice(i, 1);
         f.release();
         notices.push(`"${f.name}" was not shared. Poken is busy, so try again in a minute.`);
