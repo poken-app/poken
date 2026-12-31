@@ -94,20 +94,32 @@ const CP1252 = '€\x81‚ƒ„…†‡ˆ‰Š‹Œ\x8dŽ\x8f\x90‘’“”�
 /** Text from a file or page that may not be UTF-8: UTF-16 (Notepad, Excel), GBK (Chinese Windows and many
  *  Chinese sites) or Windows-1252. `charset` is what the sender declared, if anything.
  *  ponytail: a guess for two families; other legacy encodings (Cyrillic, Arabic) need a declared charset. */
-export function decodeText(buf: Buffer, charset = ''): string {
-  // Node 20 reads windows-1252 as Latin-1, which turns curly quotes and dashes into control characters.
-  const decode = (label: string) => {
-    const decoder = new TextDecoder(label), text = decoder.decode(buf);
-    return decoder.encoding === 'windows-1252' ? text.replace(/[\x80-\x9f]/g, c => CP1252[c.charCodeAt(0) - 0x80]) : text;
-  };
+export const decodeText = (buf: Buffer, charset = ''): string => [...decodePieces(buf, charset)].join('');
+
+/** The same text a piece at a time, so a caller that keeps only the start never holds an 8 MB file as one string. */
+export function* decodePieces(buf: Buffer, charset = ''): Generator<string> {
+  function* pieces(label: string) {
+    const decoder = new TextDecoder(label);
+    // Node 20 reads windows-1252 as Latin-1, which turns curly quotes and dashes into control characters.
+    const fix = (text: string) => decoder.encoding === 'windows-1252' ? text.replace(/[\x80-\x9f]/g, c => CP1252[c.charCodeAt(0) - 0x80]) : text;
+    for (let i = 0; i < buf.length; i += 65536) yield fix(decoder.decode(buf.subarray(i, i + 65536), { stream: true }));
+    yield fix(decoder.decode());
+  }
   if (buf[0] === 0xff && buf[1] === 0xfe) charset = 'utf-16le';
   else if (buf[0] === 0xfe && buf[1] === 0xff) charset = 'utf-16be';
   else if (buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) charset = 'utf-8';
-  if (charset) { try { return decode(charset); } catch { /* unknown label: guess */ } }
-  const utf8 = new TextDecoder().decode(buf);
+  if (charset) { try { new TextDecoder(charset); } catch { charset = ''; /* unknown label: guess */ } }
+  if (charset) return yield* pieces(charset);
   // A few bad bytes in real UTF-8 (a cut-off page, one stray quote) must not change how the rest is read.
-  const bad = utf8.match(/\ufffd/g)?.length ?? 0;
-  if (!bad || bad <= (utf8.match(/[^\x00-\x7f\ufffd]/g)?.length ?? 0)) return utf8;
+  // Counted one by one: a list of 8 million matches took hundreds of MB.
+  let bad = 0, other = 0;
+  for (const text of pieces('utf-8')) {
+    for (let i = 0; i < text.length; i++) {
+      const c = text.charCodeAt(i);
+      if (c === 0xfffd) bad++; else if (c > 0x7f) other++;
+    }
+  }
+  if (!bad || bad <= other) return yield* pieces('utf-8');
   // Chinese comes in words, so its high bytes run four or more in a row (two characters). Accented Western
   // text reaches two or three: "é é", or a guillemet or degree sign beside a non-breaking space.
   let high = 0, inWords = 0, run = 0;
@@ -117,7 +129,7 @@ export function decodeText(buf: Buffer, charset = ''): string {
     if (run >= 4) inWords += run;
     run = 0;
   }
-  return decode(inWords * 2 > high ? 'gb18030' : 'windows-1252');
+  yield* pieces(inWords * 2 > high ? 'gb18030' : 'windows-1252');
 }
 
 // ── Fetching a link a user typed ─────────────────────────────────────────────

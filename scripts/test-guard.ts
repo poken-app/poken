@@ -1,4 +1,5 @@
 // Offline checks for server/guard.ts. Run: node --import tsx scripts/test-guard.ts
+import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import dns from 'node:dns';
 import fs from 'node:fs';
@@ -172,6 +173,12 @@ assert.equal(decodeText(Buffer.from('光合作用 café')), '光合作用 café'
 assert.equal(decodeText(Buffer.from('光合作用').subarray(0, 11)), '光合作\ufffd'); // cut mid-character: still UTF-8
 assert.equal(decodeText(Buffer.from('b9e2', 'hex'), 'gbk'), '光');
 assert.equal(decodeText(Buffer.from('plain'), 'no-such-charset'), 'plain');
+// An 8 MB text file keeps 120,000 characters, so it must not be built whole first: the server held on to
+// hundreds of MB after a few of them. A small heap runs out if it is.
+const smallHeap = spawnSync(process.execPath, ['--max-old-space-size=32', '--import', 'tsx', '--input-type=module', '-e',
+  "const { extractFromBuffer } = await import('./server/materials-extract.ts'); await extractFromBuffer(Buffer.alloc(8 * 1048576, 0x93), 'text/plain', 'a.txt');"],
+  { cwd: new URL('..', import.meta.url) });
+assert.equal(smallHeap.status, 0, 'reading 8 MB of text took more than a 32 MB heap');
 
 const MB = 1024 * 1024;
 const a = reserveUpload(60 * MB)!, b = reserveUpload(30 * MB)!;

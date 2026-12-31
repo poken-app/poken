@@ -3,16 +3,29 @@ import { spawn } from 'node:child_process';
 import { posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import JSZip from 'jszip';
-import { decodeText } from './guard.js';
+import { decodePieces } from './guard.js';
 import { mathText } from './office-math.js';
 
 const MAX_FILE_BYTES = 12 * 1024 * 1024;
 const MAX_EXTRACT_CHARS = 120_000;
 
-function truncate(s: string): string {
-  const t = s.replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
-  if (t.length <= MAX_EXTRACT_CHARS) return t;
-  return t.slice(0, MAX_EXTRACT_CHARS) + '\n\n[… truncated …]';
+/** Tidies line breaks and keeps the first MAX_EXTRACT_CHARS, reading no further than it must to know if there is more. */
+function truncate(pieces: Iterable<string>): string {
+  let out = '', cr = '', breaks = 0;
+  for (const piece of pieces) {
+    let s = cr + piece;
+    cr = s.endsWith('\r') ? '\r' : ''; // its "\n" may open the next piece
+    s = '\n'.repeat(breaks) + s.slice(0, s.length - cr.length).replace(/\r\n/g, '\n');
+    let end = s.length;
+    while (end && s[end - 1] === '\n') end--; // and a run of blank lines may go on in it
+    breaks = Math.min(s.length - end, 2);
+    s = s.slice(0, end).replace(/\n{3,}/g, '\n\n');
+    if (!out) s = s.trimStart();
+    const room = MAX_EXTRACT_CHARS - out.length;
+    out += s.slice(0, room);
+    if (/\S/.test(s.slice(room))) return out + '\n\n[… truncated …]';
+  }
+  return out.trimEnd();
 }
 
 const PDF_WORKER = fileURLToPath(new URL('./pdf-text-worker.mjs', import.meta.url));
@@ -247,12 +260,12 @@ export async function extractFromBuffer(
   }
 
   if (mime.startsWith('text/') || /\.(txt|md|csv)$/.test(lower)) {
-    return { text: truncate(decodeText(buf)) };
+    return { text: truncate(decodePieces(buf)) };
   }
 
   if (mime === 'application/pdf' || lower.endsWith('.pdf')) {
     try {
-      return { text: truncate((await pdfTextLayer(buf, alive)).text) };
+      return { text: truncate([(await pdfTextLayer(buf, alive)).text]) };
     } catch (e) {
       return { text: '', error: e instanceof Error ? e.message : 'PDF parse failed.' };
     }
@@ -267,7 +280,7 @@ export async function extractFromBuffer(
         ? await zipXmlText(buf, /^ppt\/slides\/slide\d+\.xml$/i, officeText)
         : await zipXmlText(buf, /^word\/document\.xml$/i, officeText);
       if (!text) return { text: '', error: `No text found in ${isSlides ? 'slides' : 'the document'} (may be image-only).` };
-      return { text: truncate(text) };
+      return { text: truncate([text]) };
     } catch (e) {
       // The zip library's own words mean nothing to a person. Learn shows the whole sentence.
       const tooBig = e instanceof Error && /too much data/.test(e.message);
