@@ -1,6 +1,6 @@
 // Offline checks for server/guard.ts. Run: node --import tsx scripts/test-guard.ts
 import { spawnSync } from 'node:child_process';
-import { pdfTextLayer } from '../server/materials-extract.js';
+import { extractFromBuffer, pdfTextLayer } from '../server/materials-extract.js';
 import assert from 'node:assert/strict';
 import dns from 'node:dns';
 import fs from 'node:fs';
@@ -174,6 +174,10 @@ assert.equal(decodeText(Buffer.from('光合作用 café')), '光合作用 café'
 assert.equal(decodeText(Buffer.from('光合作用').subarray(0, 11)), '光合作\ufffd'); // cut mid-character: still UTF-8
 assert.equal(decodeText(Buffer.from('b9e2', 'hex'), 'gbk'), '光');
 assert.equal(decodeText(Buffer.from('plain'), 'no-such-charset'), 'plain');
+// Text is read 64 KB at a time: a character, or a Windows line ending, cut by that edge stays whole.
+const edge = 'a'.repeat(65535);
+assert.equal(decodeText(Buffer.from(edge + '光b')), edge + '光b');
+assert.equal((await extractFromBuffer(Buffer.from(edge + '\r\nb'), 'text/plain', 'a.txt')).text, edge + '\nb');
 // An 8 MB text file keeps 120,000 characters, so it must not be built whole first: the server held on to
 // hundreds of MB after a few of them. A small heap runs out if it is.
 const smallHeap = spawnSync(process.execPath, ['--max-old-space-size=32', '--import', 'tsx', '--input-type=module', '-e',
@@ -186,9 +190,11 @@ await assert.rejects(pdfTextLayer(Buffer.alloc(1024, 'x')), /not a PDF/);
 // In its own process, which is left holding the memory.
 const full = spawnSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e',
   "const { pdfTextLayer } = await import('./server/materials-extract.ts'); globalThis.held = Buffer.alloc(430 * 1024 * 1024, 1); " +
+  "const asked = Date.now(); process.on('exit', () => console.error('waited ' + (Date.now() - asked > 2500))); " +
   "await pdfTextLayer(Buffer.from('%PDF-1.4\\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\\n2 0 obj<</Type/Pages/Kids[]/Count 0>>endobj\\ntrailer<</Root 1 0 R>>\\n%%EOF'));"],
   { cwd: new URL('..', import.meta.url) });
 assert.match(String(full.stderr), /no memory to spare/);
+assert.match(String(full.stderr), /waited true/); // for the server's peak to pass, before starting on top of it
 
 const MB = 1024 * 1024;
 const a = reserveUpload(60 * MB)!, b = reserveUpload(30 * MB)!;
