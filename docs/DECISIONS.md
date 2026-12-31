@@ -42,3 +42,18 @@ Append decisions here as they are made (date, decision, why).
 - 2026-12-28: **A Learn topic keeps its ids through a sign-out.** The same person coming back saves over the same rows.
   Nobody else can: the topic has an owner, and it is cleared from the screen when a different account signs in. Giving it
   new ids at sign-out, as before, saved the whole topic twice.
+- 2026-12-29: **A tidied transcript line is dropped, and the line as heard stays, when it says something else.** That is:
+  a number changes; a negation moves, comes or goes; a question mark or percent sign is lost; a word appears that sounds
+  like nothing heard (over 30% of its letters differ; in Chinese, two new characters in a row) or is an opposite made by
+  its beginning (irreversible, decrease, असंभव); a word of four letters or more disappears that is no filler; or two
+  words change places. What the speaker took back ("three, no, four", "I mean", "sorry", "rather") may be left out.
+  Numbers are compared by value: api/numbers.ts reads number words, ordinals, Roman numerals and clock times in the
+  lesson languages, so "half past three" may become 3:30 (a lone "one" or "first" may come or go). Rejected: a full
+  word-by-word diff (merged words, compounds and Chinese make honest tidy-ups look different, and it is slow on long
+  lines); counting lost words of three letters (refused more honest tidy-ups than it caught). It knowingly misses: a
+  term swapped for a similar-looking one (mitosis to meiosis) or for one already in the line, one swapped Chinese
+  character (氧气 to 氮气), short words ("may", "is" to "was"), a negation that changes place only by punctuation
+  (四不是五 to 四，不，是五), "not" swapped for "never", 100 200 to 100200, units. It knowingly refuses, at the cost of
+  showing the line as heard: fractions and formulas written as symbols (1/2, x², H2O), "nineteen oh five", two Chinese
+  homophones fixed side by side. A chunk "10 people" arriving unspaced after a closed "in 2020." is still shown as
+  2020.10: by the text it cannot be told from "3." + "5", and the server sends nothing else to go by.

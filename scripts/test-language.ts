@@ -3,7 +3,8 @@
 // (server.ts throws at import unless GEMINI_API_KEY is non-empty; no network calls are made,
 //  so any placeholder value in .env is enough to run these.)
 import assert from 'node:assert/strict';
-import { detectLanguageSwitchRequest, dominantScript, spokenScript, cleanupLooksBroken, joinChunk, speaksLatin, enforceTranscriptLanguage, transcriptChunk, silencePcmBase64 } from '../api/server.js';
+import { readFileSync } from 'node:fs';
+import { detectLanguageSwitchRequest, dominantScript, spokenScript, cleanupLooksBroken, joinChunk, speaksLatin, enforceTranscriptLanguage, transcriptChunk, silencePcmBase64, cleanupChangesMeaning } from '../api/server.js';
 // api/server.ts logs uncaught errors and carries on; here a failed assertion has to fail the run.
 process.removeAllListeners('uncaughtException').removeAllListeners('unhandledRejection');
 
@@ -106,6 +107,105 @@ assert.equal(Buffer.from(silencePcmBase64(0), 'base64').length, 0);
 assert.equal(transcriptChunk('光 合 作 用 需 要 阳 光 , 水 。', 'Simplified Chinese'), '光合作用需要阳光,水。');
 assert.equal(transcriptChunk('叶 绿 素 absorbs 光', 'Simplified Chinese'), '叶绿素光'); // Latin stripped, Han joined
 assert.equal(transcriptChunk(' water and carbon dioxide', 'English'), ' water and carbon dioxide');
+// A tidied line never changes a number, moves, gains or loses a negation, or turns a word into its opposite.
+const tidyings: [string, string, string, boolean][] = [ // language, heard, tidied, refused
+  ['English', '3 . 5 metres', '3.5 metres.', false], ['English', '1000 people', '1,000 people', false], ['English', 'i cant', "I can't.", false],
+  ['English', 'do not move', "Don't move.", false], ['English', "its not not true", "It's not true.", false], ['English', 'um no no it is', 'No, it is.', false],
+  ['English', 'it isnot hard', 'It is not hard.', false], ['French', 'je sais pas', 'Je ne sais pas.', false], ['Hindi', '३.५ है', '3.5 है।', false],
+  ['Simplified Chinese', '看下这个', '看一下这个。', false],
+  ['English', 'it is 3.5', 'it is 35', true], ['English', 'it is -5', 'it is 5', true], ['English', 'water is not a metal', 'water is a metal', true],
+  ['English', 'water is a metal', 'water is not a metal', true], ['English', 'it isnot hard', 'It is hard.', true], ['English', "i can't", 'I can', true],
+  ['English', 'three point five', '3.5', false], ['English', 'nineteen forty five', '1945.', false], ['English', 'two cats', 'Three cats.', true],
+  ['Spanish', 'mil novecientos cuarenta y cinco', '1945', false], ['German', 'fünfundzwanzig prozent', '25%.', false],
+  ['French', 'quatre vingt dix neuf', '99', false], ['Hindi', 'पच्चीस प्रतिशत', '25%', false], ['Arabic', 'خمسة وعشرون', '25', false],
+  ['Simplified Chinese', '一九四九年', '1949年。', false], ['Simplified Chinese', '一百二十五', '125', false],
+  ['English', 'three no four', 'Four.', false], ['English', 'twenty twenty four', '2024.', false], ['German', 'zweitausendvierundzwanzig', '2024.', false],
+  ['English', 'half past three', '3:30.', false], ['German', 'um halb drei', 'Um 2:30.', false], ['Simplified Chinese', '三点半', '3:30。', false],
+  ['French', 'au dix neuvième siècle', 'Au XIXe siècle.', false], ['English', 'nought point five', '0.5.', false], ['English', 'the fifteenth one', 'The fifth one.', true],
+  ['English', 'plants take in oxygen rather plants take in carbon dioxide', 'Plants take in carbon dioxide.', false],
+  ['English', 'it goes to the arteries sorry veins', 'It goes to the veins.', false], ['English', 'it might rain', 'It will rain.', true],
+  ['English', 'does the sun move?', 'The sun moves.', true], ['English', 'we need water light and air', 'We need water and air.', true],
+  ['English', 'the moon orbits the planet', 'The planet orbits the moon.', true], ['English', 'pressure increases', 'Pressure decreases.', true],
+  ['Spanish', 'no es un metal sino un gas', 'Es un metal, no un gas.', true], ['English', 'the leaves no i mean the roots', 'The roots.', false], ['English', 'three no four', 'Three.', true],
+  ['English', 'the arteries carry it', 'The veins carry it.', true], ['English', 'fotosynthesis needs light', 'Photosynthesis needs light.', false],
+  ['Simplified Chinese', '温度增加', '温度减少。', true],
+  ['English', 'it is minus 3 degrees', 'It is -3 degrees.', false], ['English', 'negative 3', '- 3', false], ['English', '5 minus 3', '5 - 3', false],
+  ['English', 'pages 3 to 5', 'Pages 3 to 5.', false], ['English', 'it is minus 3 degrees', 'It is 3 degrees.', true], ['Spanish', 'menos 3', '3', true],
+  ['Simplified Chinese', '负3度', '3度', true],
+  ['German', '3,141', '3141', true], ['German', '3,141', '3.141', true], ['German', '3.141', '3141', false], ['French', '3 141', '3141', false],
+  ['German', '1,5', '1.5', false], ['English', '3,141', '3141', false], ['English', '1,000,000', '1000000', false],
+  ['Simplified Chinese', '这个非常重要', '这个很重要。', false], ['Simplified Chinese', '特别重要', '很重要', false],
+  ['Spanish', 'no es 5', 'Es 5.', true], ['French', "ce n'est pas vrai", "C'est vrai.", true], ['German', 'das ist kein Metall', 'Das ist ein Metall.', true],
+  ['Portuguese', 'não é', 'É.', true], ['Hindi', 'यह नहीं है', 'यह है', true], ['Arabic', 'لا يمكن', 'يمكن', true],
+  ['Simplified Chinese', '这不是金属', '这是金属。', true], ['Arabic', 'هو ٢٥', 'هو 52', true],
+  ['English', 'the plant is not dead it is dormant', 'The plant is dead, it is not dormant.', true],
+  ['English', 'acids do not taste sweet they taste sour', 'Acids do taste sweet, they do not taste sour.', true],
+  ['German', 'er ist nicht tot er ruht', 'Er ist tot, er ruht nicht.', true], ['English', 'this is irreversible', 'This is reversible.', true],
+  ['Hindi', 'यह संभव है', 'यह असंभव है।', true], ['Arabic', 'ما رأيت شيئا', 'رأيت شيئا.', true], ['German', 'er kommt nimmer', 'Er kommt.', true],
+  ['English', 'it is 25% salt', 'It is 25 salt.', true], ['English', 'the area is 5²', 'The area is 52.', true],
+  ['English', 'add 1,50,000 to 1\'500', 'Add 150000 to 1500.', false], ['Spanish', 'al menos, eh, 5 cosas', 'Al menos 5 cosas.', false],
+  ['English', 'I dont I dont know', "I don't know.", false], ['Spanish', 'sin sinoxígeno se apaga', 'Sin oxígeno se apaga.', false],
+  ['English', 'we put it in to the beaker', 'We put it into the beaker.', false],
+];
+for (const [language, heard, tidy, refused] of tidyings) assert.equal(cleanupChangesMeaning(heard, tidy, language), refused, `${language}: ${heard} -> ${tidy}`);
+
+// Number words against figures, in every language: the same value passes; the next one, a lost or a doubled digit do not.
+const spelled: Record<string, string> = {
+  English: '0:zero 7:seven 11:eleven 21:twenty one 105:one hundred and five 1000:one thousand 1919:nineteen nineteen 2024:two thousand and twenty four 9999:nine thousand nine hundred and ninety nine 100000:one lakh 3.11:three point one one',
+  Spanish: '7:siete 21:veintiuno 105:ciento cinco 1919:mil novecientos diecinueve 2024:dos mil veinticuatro 9999:nueve mil novecientos noventa y nueve 3.11:tres coma uno uno',
+  French: '7:sept 21:vingt et un 71:soixante et onze 99:quatre vingt dix neuf 1919:mille neuf cent dix neuf 9999:neuf mille neuf cent quatre vingt dix neuf 3.11:trois virgule un un',
+  German: '7:sieben 21:einundzwanzig 105:einhundertfünf 1919:neunzehnhundertneunzehn 2024:zweitausendvierundzwanzig 9999:neuntausendneunhundertneunundneunzig 3.11:drei komma eins eins',
+  Portuguese: '7:sete 21:vinte e um 31:trinta e um 101:cento e um 1919:mil novecentos e dezenove 10001:dez mil e um 1000000:um milhão 3.11:três vírgula um um',
+  Hindi: '7:सात 21:इक्कीस 105:एक सौ पाँच 1919:उन्नीस सौ उन्नीस 2024:दो हज़ार चौबीस 150000:एक लाख पचास हज़ार 3.11:तीन दशमलव एक एक',
+  Arabic: '7:سبعة 11:أحد عشر 21:واحد وعشرون 105:مئة وخمسة 1919:ألف وتسعمئة وتسعة عشر 2024:ألفين وأربعة وعشرين 3.8:ثلاثة فاصلة ثمانية',
+  'Simplified Chinese': '7:七 11:十一 101:一百零一 1111:一千一百一十一 2011:二零一一 9999:九千九百九十九 10001:一万零一 3.11:三点一一',
+};
+for (const [language, numbers] of Object.entries(spelled)) {
+  for (const [, figures, words] of numbers.matchAll(/([\d.]+):(\D+?)(?= [\d.]+:|$)/g)) {
+    assert.equal(cleanupChangesMeaning(words, figures, language), false, `${language}: ${words} -> ${figures}`);
+    const wrong = [String(Number(figures) + 1), figures.slice(0, -1), figures + figures.slice(-1)].filter(n => /\d$/.test(n) && Number(n) !== Number(figures));
+    for (const other of wrong) assert.equal(cleanupChangesMeaning(words, other, language), true, `${language}: ${words} -> ${other}`);
+  }
+}
+// Large numbers put together from units, against the value worked out here.
+const [PARTS, THOUSAND, MILLION] = [[2, 3, 20, 45, 100, 300, 345, 999], 1000, 1e6];
+const large: [string, string, [number, string][]][] = [ // language, the parts above as said, units
+  ['English', 'two|three|twenty|forty five|one hundred|three hundred|three hundred and forty five|nine hundred and ninety nine', [[THOUSAND, 'thousand'], [1e5, 'lakh'], [MILLION, 'million'], [1e7, 'crore'], [1e9, 'billion']]],
+  ['Spanish', 'dos|tres|veinte|cuarenta y cinco|cien|trescientos|trescientos cuarenta y cinco|novecientos noventa y nueve', [[THOUSAND, 'mil'], [MILLION, 'millones']]],
+  ['French', 'deux|trois|vingt|quarante cinq|cent|trois cent|trois cent quarante cinq|neuf cent quatre vingt dix neuf', [[THOUSAND, 'mille'], [MILLION, 'millions'], [1e9, 'milliards']]],
+  ['German', 'zwei|drei|zwanzig|fünfundvierzig|einhundert|dreihundert|dreihundertfünfundvierzig|neunhundertneunundneunzig', [[THOUSAND, 'tausend'], [MILLION, 'millionen'], [1e9, 'milliarden']]],
+  ['Portuguese', 'dois|três|vinte|quarenta e cinco|cem|trezentos|trezentos e quarenta e cinco|novecentos e noventa e nove', [[THOUSAND, 'mil'], [MILLION, 'milhões'], [1e9, 'bilhões']]],
+  ['Hindi', 'दो|तीन|बीस|पैंतालीस|एक सौ|तीन सौ|तीन सौ पैंतालीस|नौ सौ निन्यानवे', [[THOUSAND, 'हज़ार'], [1e5, 'लाख'], [1e7, 'करोड़']]],
+  ['Arabic', 'اثنان|ثلاثة|عشرون|خمسة وأربعين|مئة|ثلاثمئة|ثلاثمئة وخمسة وأربعين|تسعمئة وتسعة وتسعين', [[THOUSAND, 'ألف'], [MILLION, 'مليون'], [1e9, 'مليار']]],
+  ['Simplified Chinese', '二|三|二十|四十五|一百|三百|三百四十五|九百九十九', [[THOUSAND, '千'], [1e4, '万'], [1e8, '亿']]],
+];
+let generated = 0;
+for (const [language, said, units] of large) {
+  const parts = said.split('|').map((words, i) => [PARTS[i], words] as const);
+  const join = (...words: string[]) => words.join(language === 'Simplified Chinese' ? '' : ' ');
+  const check = (words: string, value: number) => {
+    if (value < 1e4 || value > 1e10) return;
+    generated++;
+    assert.equal(cleanupChangesMeaning(words, String(value), language), false, `${language}: ${words} is ${value}`);
+    assert.equal(cleanupChangesMeaning(words, String(value + 1), language), true, `${language}: ${words} is not ${value + 1}`);
+  };
+  for (const [a, first] of parts) for (const [u, unit] of units) {
+    check(join(first, unit), a * u);
+    for (const [v, over] of units) if (v > u) check(join(first, unit, over), a * u * v); // 三千万, "two thousand crore"
+    for (const [b, second] of parts) for (const [v, under] of units) {
+      if (v >= u) continue;
+      check(join(first, unit, second, under), a * u + b * v);
+      for (const [w, over] of units) if (w > u) check(join(first, unit, second, under, over), (a * u + b * v) * w); // 三千二百万
+    }
+  }
+}
+assert.ok(generated > 1300, `${generated} large numbers checked`);
+assert.equal(cleanupChangesMeaning('it is .5', 'It is 0.5.', 'English'), false);
+
+// The page does not put a space inside a number when the line was tidied between "3." and "5".
+const spaced = new Function(`return ${readFileSync(new URL('../public/app.js', import.meta.url), 'utf8').match(/const spaced = (.*);/)![1]}`)();
+assert.equal(spaced({ rawText: 'It is 3.' }, '5'), '5');
+assert.equal(spaced({ rawText: 'It is done.' }, 'Next'), ' Next');
 console.log('language + cleanup checks OK');
 
 // Greek letters used as symbols stay; Greek words still go.
