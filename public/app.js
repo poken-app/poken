@@ -202,13 +202,22 @@ let resumeToken        = null;
 let materialsContext   = "";   // server-analyzed materials, handed back on resume so vision never re-runs
 let handoverInProgress = false;
 let handoverQueue      = [];
-let resumeFailures     = 0;
-let shortSessions      = 0;    // sessions in a row that the server gave up on soon after they were ready
+let resumeFailures     = 0;    // failed attempts since the lesson was last ready: how long to wait before the next
+let refusals           = 0;    // those the server answered with a refusal, which more waiting will not change
+let outageSince        = 0;    // when the connection was lost; 0 while there is one
+let outageDue          = 0;    // when the latest timer of a lesson or a retry was due
+let abandonAttempt     = null; // ends the reconnect now being made, as if it had closed
+let shortSessions      = 0;    // sessions in a row that the server gave up on soon after they were ready, or asks for one reflection lost
 let stableTimer        = null; // running while a new connection is too young to count as recovered
 let resumeRetryTimer   = null;
 let oldWs              = null; // socket being replaced; kept open until the new one is ready
 const HANDOVER_AUDIO_BYTES = 1_600_000; // 50 s of 16 kHz speech
-const RESUME_MAX_FAILURES = 3;
+const RESUME_MAX_FAILURES = 3;      // refusals before giving up
+const RESUME_WINDOW_MS    = 90_000; // a network that is down is tried for this long
+const RESUME_MAX_DELAY_MS = 10_000;
+const RESUME_OPEN_MS      = 15_000; // one attempt's own end: a socket can sit unopened for minutes,
+const RESUME_READY_MS     = 45_000; // or open and then never hear that the lesson is ready
+const SILENCE_MS          = 25_000; // the server sends something every 10 s at least
 const STABLE_SESSION_MS   = 60_000; // Gemini can accept a session and then close it, so session_ready alone proves nothing
 const STORED_SESSION_KEY  = "poken_session";
 const STORED_SESSION_TTL_MS = 15 * 60 * 1000;
@@ -266,6 +275,13 @@ window.addEventListener("beforeunload", e => {
 
 let accountId, lessonAccount; // who is signed in, and who started the lesson
 let resumedLearnTopic = null; // the Learn tree does not survive a reload; which topic it was must
+const ownerGone = () => !!lessonAccount && lessonAccount !== accountId;
+/** A lesson does not reconnect for whoever is at the computer after its owner has signed out. */
+function endForSignOut() {
+  lastError = "Signed out, so the lesson has ended.";
+  disconnect();
+}
+
 function storeSessionForResume() {
   // A lesson still running after its owner left must not come back as the next person's "Resume last session".
   if (!resumeToken || (lessonAccount && lessonAccount !== accountId)) return;
@@ -2358,7 +2374,7 @@ function startIdleCheck() {
   lastActivityTimestamp = Date.now();
   if (idleCheckInterval) return;
   idleCheckInterval = setInterval(() => {
-    if (!wsOpen() || awaitingReflection) return; // it can take two minutes, and nothing is asked of the teacher
+    if (!wsOpen() || handoverInProgress || awaitingReflection) return; // it can take two minutes, and nothing is asked of the teacher
     if (timeoutModal?.classList.contains("visible")) return;
     if (Date.now() - lastActivityTimestamp >= IDLE_WARN_MS) showTimeoutModal();
   }, IDLE_CHECK_MS);
@@ -2430,6 +2446,9 @@ function endSessionForReflection() {
   dropQuestion();
   if (screenEnabled) turnOffScreenShare();
   awaitingReflection = true;
+  clearTimeout(stableTimer); // from here shortSessions counts the asks for this reflection, however far apart
+  stableTimer = null;
+  shortSessions = 0;
   stopTimer(); // the lesson is over; writing the reflection is not part of it
   stopPlayback();
   wsSend(REQUEST_REFLECTION);
@@ -2740,6 +2759,14 @@ window.addEventListener("DOMContentLoaded", () => {
     lessonAccount ||= user?.id; // a lesson begun signed out becomes that of whoever signs in during it
     accountId = user?.id;
     storeSessionForResume();   // a guest's lesson has an owner from here on
+    if (handoverInProgress && ownerGone()) endForSignOut();
+    // Another account does not see why the last one's lesson ended, or what it was about.
+    if (accountId && ownerGone()) {
+      lastError = null;
+      setupError.hidden = true;
+      debugEvents.length = 0;
+      clearDebugPanel();
+    }
     updateResumeButton();
     if (!before || before === accountId) return;
     customTopic.value = materialsEl.value = "";
@@ -2931,6 +2958,8 @@ function disconnect(keepScreen = false) {
   clearTimeout(stableTimer);
   stableTimer = null;
   resumeFailures = 0;
+  refusals = 0;
+  outageSince = 0;
   shortSessions = 0;
   resumeToken = null;
   materialsContext = "";
@@ -2982,18 +3011,46 @@ function disconnect(keepScreen = false) {
 
 const typedLines = () => [...unheard, ...handoverQueue].filter(f => typeof f === "string" && f.includes('"type":"text_input"'));
 
+/** Far past a timer's due time means the computer slept: that time was not spent trying, and Wi-Fi may still be
+ *  coming up, so the outage counts from now. Asked when a timer fires and when a socket closes, as either can come
+ *  first on waking. Forgiven once: the same due time never excuses a later wait. */
+function forgiveSleep() {
+  if (!outageSince || Date.now() - outageDue <= 30_000) return;
+  outageSince = Date.now();
+  outageDue = Infinity;
+}
+
+/** setTimeout for a wait that is part of an outage. */
+function outageTimer(fire, ms) {
+  outageDue = Date.now() + ms;
+  return setTimeout(() => { forgiveSleep(); fire(); }, ms);
+}
+
 /** Reconnect with the resume token after a backoff. Idempotent while a retry is pending. */
 function scheduleResume(reason) {
   if (resumeRetryTimer) return;
   handoverInProgress = true;
-  const delay = Math.min(1000 * Math.pow(2, Math.max(resumeFailures, shortSessions)), 30000);
+  // Spread out: a class that loses its network together must not come back in step.
+  const delay = Math.round(Math.min(1000 * Math.pow(2, Math.max(resumeFailures, shortSessions)), RESUME_MAX_DELAY_MS) * (0.5 + Math.random()));
   debugLog('warn', `Resuming in ${delay}ms: ${reason}`);
   setStatus("Reconnecting…", "");
-  resumeRetryTimer = setTimeout(() => {
+  resumeRetryTimer = outageTimer(() => {
     resumeRetryTimer = null;
     connect({ resume: true });
   }, delay);
 }
+
+// The network is back: try at once, and count the outage from here.
+window.addEventListener("online", () => {
+  if (!outageSince) return;
+  outageSince = Date.now();
+  if (ws?.readyState === 0) abandonAttempt?.(); // begun without a network, it may never open
+  if (!resumeRetryTimer) return;
+  clearTimeout(resumeRetryTimer);
+  resumeRetryTimer = null;
+  resumeFailures = 0;
+  connect({ resume: true });
+});
 
 /** Server asked us to move to a fresh function invocation. The old socket stays open until the new one is ready. */
 function beginClientHandover(token, reason) {
@@ -3024,6 +3081,9 @@ async function connect(opts = {}) {
   keptForResume = false;
   // In-session handover: the session screen is already up, so nothing on it is reset.
   const freshScreen = !resuming || (sessionScreen.style.display !== "flex" && !awaitingReflection);
+
+  // Every reconnect of a lesson on screen comes through here: a retry, and a planned handover.
+  if (!freshScreen && ownerGone()) return endForSignOut();
 
   if (freshScreen) {
     lessonAccount = accountId;
@@ -3079,9 +3139,23 @@ async function connect(opts = {}) {
   const sock = new WebSocket(url);
   sock.binaryType = "arraybuffer";
   ws = sock;
+  let attemptTimer = null;
+  let ready = false, beats = false;   // beats: this server sends pings, so silence means something
+  // A reconnect or a lesson that hears nothing is ended here. close() alone can take as long as the network does to
+  // report it, so onclose is run at once.
+  const abandon = () => {
+    if (ws !== sock) return;
+    const closed = sock.onclose;
+    sock.onopen = sock.onmessage = sock.onclose = null;
+    try { sock.close(); } catch (_) {}
+    closed?.({ code: 4000, reason: "no answer" });   // none: a handover has begun, and its own connection follows
+  };
+  const endAttemptIn = ms => { clearTimeout(attemptTimer); attemptTimer = outageTimer(abandon, ms); };
+  if (resuming) { abandonAttempt = abandon; endAttemptIn(RESUME_OPEN_MS); }
 
   sock.onopen = async () => {
     if (ws !== sock) return;
+    if (resuming) endAttemptIn(RESUME_READY_MS);
     debugLog('info', resuming ? 'WebSocket reconnected — resuming session' : 'WebSocket connected to server');
     setStatus(resuming ? "Resuming session…" : "Preparing session…", "connected");
     try {
@@ -3112,6 +3186,7 @@ async function connect(opts = {}) {
   };
 
   sock.onclose = (ev) => {
+    clearTimeout(attemptTimer);
     if (ws !== sock) return; // replaced by a handover — ignore
     debugLog('error', `WebSocket closed (code ${ev.code}${ev.reason ? ': ' + ev.reason : ''})`);
     resetMaterialAnalyses(sessionReady && !!resumeToken);
@@ -3134,12 +3209,19 @@ async function connect(opts = {}) {
       return;
     }
     // The server gave up on a session soon after it was ready. A bare network drop does not count.
-    const brief = !!stableTimer && sock.refused;
+    // Each ask for a reflection is a paid model call, and writing it may be what ends the connection. An ask is
+    // lost only with a connection that was ready, so a network that stays down uses up none.
+    const brief = awaitingReflection ? sessionReady && !handoverInProgress : !!stableTimer && sock.refused;
     clearTimeout(stableTimer);
     stableTimer = null;
     if (brief) shortSessions++;
-    if (handoverInProgress || awaitingReflection || brief) resumeFailures++;
-    if (Math.max(resumeFailures, shortSessions) >= RESUME_MAX_FAILURES) {
+    if (handoverInProgress || awaitingReflection || brief) {
+      resumeFailures++;
+      if (sock.refused) refusals++;
+    }
+    forgiveSleep();
+    outageSince ||= Date.now();
+    if (Math.max(refusals, shortSessions) >= RESUME_MAX_FAILURES || Date.now() - outageSince >= RESUME_WINDOW_MS) {
       lastError = lastError || (awaitingReflection ? "The connection was lost before your reflection was written." : "Could not reconnect to the session.");
       const held = [resumeToken, materialsContext, window.pokenSeedQuestion];
       const typed = typedLines();
@@ -3168,6 +3250,8 @@ async function connect(opts = {}) {
   sock.onmessage = async event => {
     const stale = ws !== sock;
     if (stale && oldWs !== sock) return; // a socket we've fully abandoned
+    // Silent before the first token, there is nothing to reconnect with: the lesson ends and says so.
+    if (!stale && beats && ready) endAttemptIn(SILENCE_MS);
 
     // Binary audio
     if (event.data instanceof ArrayBuffer) { await playPcm24k(event.data); return; }
@@ -3176,22 +3260,28 @@ async function connect(opts = {}) {
     try {
       const msg = JSON.parse(event.data);
       if (stale && !STALE_SOCKET_OK.has(msg.type)) return;
+      if (msg.type === "ping") {
+        beats = true;
+        if (ready) endAttemptIn(SILENCE_MS);
+        return;
+      }
 
       // Session is ready: server has created the Live session with pre-session materials in context; start mic/camera/timer now
       if (msg.type === "session_ready") {
         debugLog('info', resuming ? 'Session resumed' : 'Gemini Live session ready');
         const setupLoading = document.getElementById("setup-loading");
         if (setupLoading) { setupLoading.classList.remove("visible"); setupLoading.style.display = "none"; }
-        sessionReady = true;
+        sessionReady = ready = true;
+        clearTimeout(attemptTimer);
         lastError = null; // a lesson that is back must not blame its next ending on this one
         lastWordsHeardAt = Date.now();
         updateActivity();
         startIdleCheck();
         clearTimeout(stableTimer);
-        if (!awaitingReflection) {
-          resumeFailures = 0; // failed attempts from an outage that is over
-          stableTimer = setTimeout(() => { stableTimer = null; shortSessions = 0; }, STABLE_SESSION_MS);
-        }
+        const dropped = !!outageSince;   // not a planned handover, which waits for a pause
+        // Ready is the end of an outage, reflection or not: the next drop is a new one.
+        resumeFailures = refusals = outageSince = 0;
+        if (!awaitingReflection) stableTimer = setTimeout(() => { stableTimer = null; shortSessions = 0; }, STABLE_SESSION_MS);
         if (!resuming && sessionLearnNotes) {
           showSessionToast("Your student has read your Learn notes on this topic", "success");
           hideSessionToastIn(4000);
@@ -3199,6 +3289,11 @@ async function connect(opts = {}) {
         if (resuming) {
           if (oldWs) { oldWs.onclose = null; try { oldWs.close(); } catch (_) {} oldWs = null; }
           handoverInProgress = false;
+          // The rest of a reply that was cut off is not coming: the next one gets its own line, below what was typed.
+          if (dropped) {
+            if (currentStudentEntry) cleanupEntry(currentStudentEntry, false).catch(() => {});
+            currentStudentEntry = lastEntryOf.student = null;
+          }
           const queued = [...unheard.splice(0), ...handoverQueue];
           handoverQueue = [];
           for (const frame of queued) { noteTyped(frame); try { sock.send(frame); } catch (_) {} }
@@ -3431,12 +3526,14 @@ async function connect(opts = {}) {
 // Giving up on the wait is not giving up on the lesson: what could be resumed still can.
 for (const id of ["setupGiveUpBtn", "reflectionGiveUpBtn"]) {
   document.getElementById(id)?.addEventListener("click", () => {
-    const kept = loadStoredSession(), typed = typedLines();
+    // A lesson still preparing has no token: what is stored is an earlier one, and nothing typed here is for it.
+    const kept = loadStoredSession(), typed = typedLines(), mine = !!resumeToken;
     disconnect();
     if (!kept) return;
     try { sessionStorage.setItem(STORED_SESSION_KEY, JSON.stringify(kept)); } catch (_) {}
     keptForResume = true;
-    handoverQueue = typed; // sent if they resume, as after "Could not reconnect"
+    if (mine) handoverQueue = typed; // sent if they resume, as after "Could not reconnect"
+    else { transcriptBody.innerHTML = ""; transcriptContextHistory.length = 0; }
   });
 }
 

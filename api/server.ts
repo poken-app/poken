@@ -1283,6 +1283,10 @@ function buildServer(): http.Server {
       try { if (socket.readyState === WebSocket.OPEN) socket.ping(String(sent)); } catch (_) {}
     }), 25_000);
 
+    // A browser cannot see the pings above, so a page on a connection that died without closing has nothing
+    // else to notice it by. This one it can time.
+    const beatTimer = setInterval(() => sendJson({ type: 'ping' }), 10_000);
+
     // ── Handover ───────────────────────────────────────────────────────────
     function buildDigest(): string {
       const tail = sessionLog
@@ -1838,6 +1842,7 @@ function buildServer(): http.Server {
               sendJson({ type: 'info', message: `Reconnected — keep going: ${topic}` });
             } else {
               sendJson({ type: 'session_ready' });
+              sendJson({ type: 'ping' }); // the page times silence from its first ping: not ten seconds from now
               sendJson({ type: 'info', message: resumed ? `Reconnected. Keep going: ${topic}` : `Your student is ready. Start explaining: ${topic}` });
               if (notices.length) sendJson({ type: 'notice', message: notices.splice(0).join(' ') });
             }
@@ -2096,6 +2101,7 @@ function buildServer(): http.Server {
       clearTimeout(startDeadline);
       clearTimeout(handoverTimer);
       clearInterval(pingTimer);
+      clearInterval(beatTimer);
       for (const f of pendingMaterialFiles.splice(0)) f.release();
       dropArriving();
       if (blackoutFlushTimer) { clearTimeout(blackoutFlushTimer); blackoutFlushTimer = null; }
