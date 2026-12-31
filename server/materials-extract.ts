@@ -62,13 +62,19 @@ export async function pdfTextLayer(buf: Buffer, alive: () => boolean = () => tru
   }
 }
 
+/**
+ * What the child may use: what the server leaves of about 470 MB (the watchdog overshoots by up to 30), at most 250.
+ * Never under 220: a handout in many fonts took 212.
+ */
+export const pdfChildMB = (serverBytes: number) => Math.max(220, Math.min(250, 470 - Math.round(serverBytes / 2 ** 20)));
+
 function runPdfWorker(buf: Buffer): Promise<{ text: string; pages: number; blank: number[] }> {
   return new Promise((resolve, reject) => {
     // spawn, not fork: nothing of the parent's tsx loader flags is inherited.
     const child = spawn(process.execPath, ['--max-old-space-size=256', PDF_WORKER], {
       stdio: ['pipe', 'pipe', 'pipe'],
       // It parses untrusted files, so it gets none of the server's secrets.
-      env: { ...process.env, NODE_OPTIONS: '', GEMINI_API_KEY: '', GOOGLE_API_KEY: '', LOGS_KEY: '' },
+      env: { ...process.env, NODE_OPTIONS: '', GEMINI_API_KEY: '', GOOGLE_API_KEY: '', LOGS_KEY: '', PDF_MAX_RSS_MB: String(pdfChildMB(process.memoryUsage.rss())) },
     });
     const out: Buffer[] = [];
     const err: Buffer[] = [];
