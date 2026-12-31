@@ -57,6 +57,7 @@ await new Promise<void>(r => gemini.listen(0, '127.0.0.1', r));
 process.env.GOOGLE_GEMINI_BASE_URL = `http://127.0.0.1:${(gemini.address() as any).port}`;
 process.env.GEMINI_API_KEY = 'dummy';
 process.env.LOGS_KEY = 'test-logs-key';
+process.env.FILE_IDLE_MS = '2000'; // how long an unfinished lesson file may go quiet
 delete process.env.GOOGLE_API_KEY;
 delete process.env.NODE_ENV;
 console.log = console.warn = console.error = () => {}; // quiet; the server's wrappers still fill the ring
@@ -246,15 +247,148 @@ const checks: [string, () => Promise<void>][] = [
   ['uploads of unstated length count against the memory limit too', async () => {
     const reqs = Array.from({ length: 13 }, () => {
       const r = http.request(H + '/api/learn/material', { method: 'POST', headers: { origin: OK, 'x-forwarded-for': freshIp(), 'content-type': 'text/plain' } });
-      r.on('error', () => {}); r.write('x'.repeat(1000)); // chunked, never ended
+      r.on('error', () => {}); r.write('x'.repeat(7.9 * MB)); // chunked, never ended: 13 of these pass 100 MB
       return { r, status: new Promise<number>(done => r.on('response', a => done(a.statusCode!))) };
     });
-    assert.equal(await Promise.race(reqs.map(q => q.status)), 503);
-    reqs.forEach(q => q.r.destroy());
+    await wait(1000);
+    reqs.forEach(q => q.r.end()); // a refusal is answered once the whole upload is in
+    assert.ok((await Promise.all(reqs.map(q => q.status))).includes(503));
     await wait(100);
     assert.equal(await post('/api/learn/material', 'hello', { headers: { 'content-type': 'text/plain', 'x-file-name': '%E0%A4%A' } }), 200);
     // A name too long to keep whole keeps its ending: without a type from the browser, that names the kind.
     assert.equal(await post('/api/learn/material', 'a,b', { headers: { 'content-type': 'application/octet-stream', 'x-file-name': 'x'.repeat(250) + '.csv' } }), 200);
+  }],
+  ['announcing a big upload holds nothing until it arrives', async () => {
+    const reqs = Array.from({ length: 13 }, () => {
+      const r = http.request(H + '/api/learn/material', { method: 'POST', headers: { origin: OK, 'x-forwarded-for': freshIp(), 'content-type': 'text/plain', 'content-length': 8 * MB } });
+      r.on('error', () => {}); r.write('x');
+      return r;
+    });
+    await wait(300);
+    assert.equal(await post('/api/learn/material', 'x'.repeat(5 * MB), { headers: { 'content-type': 'text/plain' } }), 200);
+    reqs.forEach(r => r.destroy());
+  }],
+  ['a lesson file that stops arriving gives its memory back, and the teacher is told', async () => {
+    const piece = (c: Client, last: boolean, bytes = 525_000) => c.send({ type: 'material_file', name: 'half.txt', mimeType: 'text/plain', base64: Buffer.alloc(bytes, 'a').toString('base64'), last });
+    const { c } = await lesson();
+    const holders = await Promise.all(Array.from({ length: 10 }, () => connect()));
+    for (const h of holders) for (let i = 0; i < 21; i++) piece(h, false);
+    await received(holders);
+    piece(c, false); // the last to go quiet, so all of them have once its teacher hears
+    const small = () => post('/api/learn/material', 'x'.repeat(7 * MB), { headers: { 'content-type': 'text/plain' } });
+    assert.ok([503, 'reset'].includes(await small())); // what has arrived is held, for a while
+    await until('the teacher to hear of it', () => c.of('material_processed').length);
+    assert.match(c.of('material_processed')[0].reason, /half\.txt.*stopped arriving/);
+    await wait(500);
+    assert.equal(await small(), 200);
+    piece(c, true, 10); // its end turning up late says nothing more
+    await wait(200);
+    assert.equal(c.of('material_processed').length, 1);
+    c.ws.close(); holders.forEach(h => h.ws.terminate());
+  }],
+  ['one address dripping all it can hold leaves room for the next', async () => {
+    const ip = freshIp();
+    const piece = (c: Client, bytes: number, last = false) => c.send({ type: 'material_file', name: 'drip.txt', mimeType: 'text/plain', base64: Buffer.alloc(bytes, 'a').toString('base64'), last });
+    const holders = await Promise.all(Array.from({ length: 10 }, () => connect({ ip })));
+    for (const h of holders) for (let i = 0; i < 21; i++) piece(h, 525_000);
+    await received(holders);
+    const drip = setInterval(() => holders.forEach(h => piece(h, 1)), 500); // each file stays alive
+    try {
+      await wait(500);
+      const headers = { 'content-type': 'text/plain' };
+      assert.ok([503, 'reset'].includes(await post('/api/learn/material', 'x'.repeat(7.9 * MB), { headers }))); // all of it held
+      const clock = Date.now;
+      Date.now = () => clock() + 61_000; // the address has now been past its share for over a minute
+      await wait(1500); // the next pieces are refused and their files dropped
+      Date.now = clock;
+      await wait(1000);
+      assert.equal(await post('/api/learn/material', 'x'.repeat(7 * MB), { headers }), 200);
+      const { c, gem } = await lesson({}, c => share(c, 'mine.txt', 7 * MB));
+      assert.match(JSON.stringify(gem.got[0]), /mine\.txt/);
+      assert.ok(!c.of('notice').some(m => /busy/.test(m.message)));
+      c.ws.terminate();
+    } finally { clearInterval(drip); holders.forEach(h => h.ws.terminate()); }
+  }],
+  ['whole files waiting for a lesson lose a hold past the share too', async () => {
+    const ip = freshIp(), headers = { 'content-type': 'text/plain' };
+    const holders = await Promise.all(Array.from({ length: 10 }, () => connect({ ip })));
+    for (const h of holders) share(h, 'whole.txt', 525_000 * 21);
+    await received(holders);
+    assert.ok([503, 'reset'].includes(await post('/api/learn/material', 'x'.repeat(7.9 * MB), { headers })));
+    const clock = Date.now;
+    await wait(2500); // looked at once while still allowed, so it has to be looked at again
+    Date.now = () => clock() + 61_000;
+    try {
+      await wait(2500);
+      assert.equal(await post('/api/learn/material', 'x'.repeat(7.9 * MB), { headers }), 200);
+    } finally { Date.now = clock; holders.forEach(h => h.ws.terminate()); }
+  }],
+  ['a refused upload is answered after its last byte, so the browser can read why', async () => {
+    const holders = await Promise.all([1, 2, 3, 4].map(() => connect()));
+    for (const h of holders) { share(h, 'h0.txt', 11.9 * MB); share(h, 'h1.txt', 11.9 * MB); }
+    await received(holders);
+    const slow = (origin: string, ip = freshIp()) => {
+      const r = http.request(H + '/api/learn/material', { method: 'POST', headers: { origin, 'x-forwarded-for': ip, 'content-type': 'text/plain', 'content-length': 7 * MB } });
+      const got: { status?: number; text: string } = { text: '' };
+      r.on('response', a => { got.status = a.statusCode; a.on('data', d => got.text += d); });
+      r.on('error', () => {});
+      return { r, got };
+    };
+    try {
+      for (const [origin, status, why] of [[OK, 503, /Busy/], ['https://elsewhere.example', 403, /Forbidden/]] as const) {
+        const { r, got } = slow(origin);
+        r.write(Buffer.alloc(6 * MB, 'a')); // past what is free: refused here
+        await wait(500);
+        assert.equal(got.status, undefined, 'answered while the upload was still coming');
+        // What the refused upload had held is free again at once.
+        assert.equal(await post('/api/learn/material', 'x'.repeat(3 * MB), { headers: { 'content-type': 'text/plain' } }), 200);
+        r.end(Buffer.alloc(MB, 'a'));
+        await until(`the ${status}`, () => why.test(got.text));
+        assert.equal(got.status, status);
+      }
+    } finally { holders.forEach(h => h.ws.terminate()); }
+  }],
+  ['a slow file whose pieces keep coming is not given up', async () => {
+    const { c } = await lesson();
+    const piece = (last: boolean) => c.send({ type: 'material_file', name: 'slow.txt', mimeType: 'text/plain', base64: 'aGVsbG8g', last });
+    for (let i = 0; i < 3; i++) { piece(false); await wait(1000); } // longer in all than a file may go quiet
+    piece(true);
+    await until('the file to be answered', () => c.of('material_processed').length);
+    assert.ok(!c.of('material_processed')[0].failed, c.of('material_processed')[0].reason);
+    c.ws.close();
+  }],
+  ['only so many refused uploads are waited for, from one address and in all', async () => {
+    const open: http.ClientRequest[] = [];
+    // Another site is refused without using up any rate, and these never finish.
+    const refused = (ip: string) => new Promise<void>(answered => {
+      const r = http.request(H + '/api/learn/material', { method: 'POST', headers: { origin: 'https://elsewhere.example', 'x-forwarded-for': ip, 'content-length': 1000 } });
+      r.on('response', () => answered()); r.on('error', () => answered()); r.write('x');
+      open.push(r);
+    });
+    const atOnce = (ip: string) => Promise.race([refused(ip).then(() => true), wait(1000).then(() => false)]);
+    try {
+      const a = freshIp();
+      for (let i = 0; i < 45; i++) void refused(a);
+      await wait(500);
+      assert.ok(await atOnce(a), 'a 46th from one address was kept waiting');
+      const b = freshIp();
+      for (let i = 0; i < 45; i++) void refused(b);
+      await wait(500);
+      assert.ok(await atOnce(freshIp()), 'a 91st was kept waiting');
+    } finally { open.forEach(r => r.destroy()); await wait(200); }
+  }],
+  ['a refused upload is not read past the size limit', async () => {
+    const r = http.request(H + '/api/learn/material', { method: 'POST', headers: { origin: 'https://elsewhere.example', 'x-forwarded-for': freshIp() } });
+    let answered = false;
+    r.on('response', a => { a.resume(); answered = true; }); r.on('error', () => { answered = true; });
+    r.write('x'.repeat(5 * MB)); r.write('x'.repeat(5 * MB)); // chunked, never ended
+    try { await until('the answer, or the connection cut', () => answered); } finally { r.destroy(); }
+  }],
+  ['an upload of unstated length over the limit is refused', async () => {
+    const r = http.request(H + '/api/learn/material', { method: 'POST', headers: { origin: OK, 'x-forwarded-for': freshIp(), 'content-type': 'text/plain' } });
+    const status = new Promise(done => { r.on('response', a => { a.resume(); done(a.statusCode); }); r.on('error', () => done('reset')); });
+    r.write('x'.repeat(5 * MB)); r.end('x'.repeat(4 * MB)); // chunked: 9 MB in all
+    assert.equal(await status, 413);
   }],
   ['PDFs from someone who left cost nothing', async () => {
     const before = prompts.length, bad = Buffer.from('%PDF-1.4 broken');
