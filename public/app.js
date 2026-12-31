@@ -3148,7 +3148,7 @@ async function connect(opts = {}) {
     const closed = sock.onclose;
     sock.onopen = sock.onmessage = sock.onclose = null;
     try { sock.close(); } catch (_) {}
-    closed({ code: 4000, reason: "no answer" });
+    closed?.({ code: 4000, reason: "no answer" });   // none: a handover has begun, and its own connection follows
   };
   const endAttemptIn = ms => { clearTimeout(attemptTimer); attemptTimer = outageTimer(abandon, ms); };
   if (resuming) { abandonAttempt = abandon; endAttemptIn(RESUME_OPEN_MS); }
