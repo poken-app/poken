@@ -1268,7 +1268,7 @@ const checks = {
     assert.deepEqual([p.run('stopped'), p.run('got.length')], [0, 0], 'words win over the picture Office puts beside them');
     // Learn holds one file: two dropped together say which one it was. It is still reading here, so free it first.
     p.run(`document.getElementById('learnFile').disabled = false; show('none','none','block'); send('drop', ['Files'], [{ name: 'one.png' }, { name: 'two.png' }])`);
-    assert.equal(p.run('document.body.children.at(-1).textContent'), 'Learn takes one file at a time. Only "one.png" was taken.');
+    assert.equal(p.run('document.body.children.at(-1).textContent'), 'Learn takes one file at a time. Only "one.png" was tried.');
     p.run(`show('none','none','none'); got = []; stopped = 0; send('dragover', ['Files'], []); send('drop', ['Files'], file)`);
     assert.equal(p.run('stopped'), 2, 'the browser may still open the file');
     assert.match(p.run('document.body.children.at(-1).textContent'), /^Files can't be added here/);

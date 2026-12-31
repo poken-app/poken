@@ -1942,7 +1942,7 @@ function takerOfFiles() {
   if (sessionScreen.style.display === "flex") return files => files.forEach(sendSessionMaterialFile);
   if (setupScreen.style.display === "block") return processFiles;
   if (document.getElementById("learn-screen")?.style.display === "block") return files => {
-    if (window.pokenLearnTake?.(files[0]) && files.length > 1) strayNote(`Learn takes one file at a time. Only "${files[0].name}" was taken.`);
+    if (window.pokenLearnTake?.(files[0]) && files.length > 1) strayNote(`Learn takes one file at a time. Only "${files[0].name}" was tried.`);
   };
   return null;
 }
