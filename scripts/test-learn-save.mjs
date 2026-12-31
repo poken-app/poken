@@ -649,6 +649,20 @@ const checks = {
     p.ctx.pokenStashForSignIn();
     assert.deepEqual(JSON.parse(kept).rows.slice(1).map(r => [r.image_data, r.lost_picture, !!r.image_path]), Array(3).fill([null, undefined, true]));
   },
+  'what was still being made at sign-in comes back as a note, not as nothing': async () => {
+    const d = db(), p = page(d, { explain: 'manual' }); d.auth(null); await wait();
+    await p.learn('Cells'); p.ctx.pokenStashForSignIn();   // the answer has not come yet
+    const rows = JSON.parse(p.ctx.sessionStorage.getItem('poken_learn_stash')).rows;
+    assert.deepEqual(rows.map(r => [r.body, r.unfinished]), [['', true]]);
+    const d2 = db(), back = page(d2, { stash: JSON.stringify({ owner: null, topic: 'Cells', language: 'English',
+      rows: [...rows, { ...rows[0], id: 'pic', parent_id: rows[0].id, kind: 'visual', after_block: 0 }] }) });
+    const made = [], make = back.ctx.document.createElement;
+    back.ctx.document.createElement = t => { const e = make(t); made.push(e); return e; };
+    d2.auth('A'); await wait(50);
+    for (const said of [/explanation was still being written/, /picture was still being drawn/]) assert.ok(made.some(e => said.test(e.textContent)), `${said}`);
+    assert.equal(back.el('learnTeachBtn').disabled, true);
+    assert.equal(d2.t.learn_nodes.length, 0);   // nothing empty is saved
+  },
   'a topic whose first explanation failed is still typed in after sign-in': async () => {
     const d = db(), p = page(d); d.auth(null); await wait();
     p.ctx.fetch = async () => ({ ok: false, status: 429, json: async () => ({ error: 'Too many requests.' }) });

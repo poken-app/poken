@@ -1567,6 +1567,10 @@
       if (row.image_data) {
         node.imageData = row.image_data;
         showFigure(node, `data:${row.image_data.mimeType};base64,${row.image_data.base64}`, `Diagram: ${node.label}`);
+      } else if (row.unfinished) {
+        showError(node, new Error(row.kind === "visual"
+          ? "This picture was still being drawn at sign-in, so it could not be kept. To draw it again, select the same words and choose Show me."
+          : "This explanation was still being written at sign-in, so it could not be kept. Ask for it again."));
       } else if (row.lost_picture) {
         showError(node, new Error("This picture was too big to keep through sign-in. To draw it again, select the same words and choose Show me."));
       } else if (row.image_path) {
@@ -1578,7 +1582,7 @@
         });
       }
     }
-    teachBtn.disabled = nodes.length === 0;
+    teachBtn.disabled = !nodes.some(n => n.text.trim());
     window.scrollTo(0, 0);
   }
 
@@ -1630,10 +1634,10 @@
   function stashTree() {
     if (waiting) return;   // the last one is not on screen yet: there is nothing here to put in its place
     // Only the tree's contents; app.js decides which screen the return from Google opens.
-    // Not one still being written: it would come back looking finished, and be saved that way.
-    const rows = nodes.filter(n => !n.streaming && worthSaving(n)).sort((a, b) => a.seq - b.seq).map(n => ({
+    // One still being made goes empty and marked: its words so far would come back looking finished, and be saved that way.
+    const rows = nodes.filter(n => n.streaming || worthSaving(n)).sort((a, b) => a.seq - b.seq).map(n => ({
       id: n.id, parent_id: n.parentId, kind: n.kind, label: n.label, question: n.question,
-      after_block: n.afterBlock, body: n.text, created_at: n.createdAt,
+      after_block: n.afterBlock, body: n.streaming ? "" : n.text, unfinished: n.streaming || undefined, created_at: n.createdAt,
       extras: extrasOf(n), mastery: n.mastery,
       image_data: n.imageData || null, image_path: n.imagePath || null,
     }));
