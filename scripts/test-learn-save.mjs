@@ -607,6 +607,9 @@ const checks = {
     assert.equal(back.ctx.pokenLearnIndex('Cells').length, 1);
     assert.equal(there(back), null);
     // They start something else while it hangs: the kept one is over, also when sign-in answers late.
+    // Asked first: saying no keeps it and starts nothing.
+    const no = page(db(), { stash: kept }); let asked = 0; no.ctx.pokenConfirm = async () => (asked++, false); await no.learn('Atoms');
+    assert.deepEqual([asked, there(no), no.bodies.length], [1, kept, 0]);
     const d3 = db(), other = page(d3, { stash: kept }); await other.learn('Atoms');
     assert.equal(there(other), null);
     d3.auth(null); await wait();
