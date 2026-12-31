@@ -316,6 +316,7 @@ const checks: [string, () => Promise<void>][] = [
     await received(holders);
     assert.ok([503, 'reset'].includes(await post('/api/learn/material', 'x'.repeat(7.9 * MB), { headers })));
     const clock = Date.now;
+    await wait(2500); // looked at once while still allowed, so it has to be looked at again
     Date.now = () => clock() + 61_000;
     try {
       await wait(2500);
@@ -346,6 +347,48 @@ const checks: [string, () => Promise<void>][] = [
         assert.equal(got.status, status);
       }
     } finally { holders.forEach(h => h.ws.terminate()); }
+  }],
+  ['a slow file whose pieces keep coming is not given up', async () => {
+    const { c } = await lesson();
+    const piece = (last: boolean) => c.send({ type: 'material_file', name: 'slow.txt', mimeType: 'text/plain', base64: 'aGVsbG8g', last });
+    for (let i = 0; i < 3; i++) { piece(false); await wait(1000); } // longer in all than a file may go quiet
+    piece(true);
+    await until('the file to be answered', () => c.of('material_processed').length);
+    assert.ok(!c.of('material_processed')[0].failed, c.of('material_processed')[0].reason);
+    c.ws.close();
+  }],
+  ['only so many refused uploads are waited for, from one address and in all', async () => {
+    const open: http.ClientRequest[] = [];
+    // Another site is refused without using up any rate, and these never finish.
+    const refused = (ip: string) => new Promise<void>(answered => {
+      const r = http.request(H + '/api/learn/material', { method: 'POST', headers: { origin: 'https://elsewhere.example', 'x-forwarded-for': ip, 'content-length': 1000 } });
+      r.on('response', () => answered()); r.on('error', () => answered()); r.write('x');
+      open.push(r);
+    });
+    const atOnce = (ip: string) => Promise.race([refused(ip).then(() => true), wait(1000).then(() => false)]);
+    try {
+      const a = freshIp();
+      for (let i = 0; i < 45; i++) void refused(a);
+      await wait(500);
+      assert.ok(await atOnce(a), 'a 46th from one address was kept waiting');
+      const b = freshIp();
+      for (let i = 0; i < 45; i++) void refused(b);
+      await wait(500);
+      assert.ok(await atOnce(freshIp()), 'a 91st was kept waiting');
+    } finally { open.forEach(r => r.destroy()); await wait(200); }
+  }],
+  ['a refused upload is not read past the size limit', async () => {
+    const r = http.request(H + '/api/learn/material', { method: 'POST', headers: { origin: 'https://elsewhere.example', 'x-forwarded-for': freshIp() } });
+    let answered = false;
+    r.on('response', a => { a.resume(); answered = true; }); r.on('error', () => { answered = true; });
+    r.write('x'.repeat(5 * MB)); r.write('x'.repeat(5 * MB)); // chunked, never ended
+    try { await until('the answer, or the connection cut', () => answered); } finally { r.destroy(); }
+  }],
+  ['an upload of unstated length over the limit is refused', async () => {
+    const r = http.request(H + '/api/learn/material', { method: 'POST', headers: { origin: OK, 'x-forwarded-for': freshIp(), 'content-type': 'text/plain' } });
+    const status = new Promise(done => { r.on('response', a => { a.resume(); done(a.statusCode); }); r.on('error', () => done('reset')); });
+    r.write('x'.repeat(5 * MB)); r.end('x'.repeat(4 * MB)); // chunked: 9 MB in all
+    assert.equal(await status, 413);
   }],
   ['PDFs from someone who left cost nothing', async () => {
     const before = prompts.length, bad = Buffer.from('%PDF-1.4 broken');
