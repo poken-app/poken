@@ -22,9 +22,6 @@ Append decisions here as they are made (date, decision, why).
   purpose; the question only stops a stray tap from throwing the lesson away.
 - 2026-12-28: **A YouTube, Drive, Slides or Sheets link is reported as not opened; a Google document is read as text.**
   Those sites answer with their own menus, and the teacher was told the student had read the page.
-- 2026-12-30: **One Office part at a time.** Word and slides are unpacked and parsed on the only thread, so across all
-  files one part runs at a time, with a pause after a slow one. A hostile file then holds others up for one part
-  (about 0.3 s), not for all the queued ones. No helper process: it would take memory from the 512 MB.
 - 2026-12-28: **A switch to English needs a sentence of its own.** Terms and phrases inside a Chinese, Arabic or Hindi
   sentence never switch the lesson: a wrong switch hides what the teacher says, a late one costs a sentence.
   Going back to a language the lesson had before takes only ten letters of it.
@@ -36,6 +33,9 @@ Append decisions here as they are made (date, decision, why).
   cannot upload in Learn or send files over about 780 KB to the new server.
 - 2026-12-28: **A topic deleted in one tab comes back if it is added to in another.** The alternative loses what the
   learner went on writing there, and only their own next question or note brings it back.
+- 2026-12-30: **One Office part at a time.** Word and slides are unpacked and parsed on the only thread, so across all
+  files one part runs at a time, with a pause after a slow one. A hostile file then holds others up for one part
+  (about 0.3 s), not for all the queued ones. No helper process: it would take memory from the 512 MB.
 - 2026-12-28: **No wait without a way out.** A request to Supabase is given up after 30 s (pictures and files 120 s), and
   "Preparing your session" and the reflection show "Stop waiting" after 30 s. Stopping keeps the lesson for Resume.
 - 2026-12-28: **"You taught this" goes only to explanations the lesson was given** (in its notes and in the index of the
