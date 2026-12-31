@@ -372,7 +372,9 @@ future model swap goes quiet:
   `ws.send` there loses the message. `session_ready` marks the moment it can.
 - The server answers every `text_input` with `typed_ok`, except once a handover has begun, and the page sends
   unanswered lines again on the next connection. Any new early return in that message must still answer, or a line
-  is sent twice.
+  is sent twice. Lines are numbered (`id`) and the token keeps the last ids taken (`taken`), so one that was taken
+  but never answered is answered and ignored when it comes again, with the notice that the student may have missed it.
+  An id counts only once its line has gone to the student or is held in the token. A page without ids is read as before.
 - Reading files takes turns (`takeTurn()`): 30 people sharing a 3 MB photo at once peaked at 350 MB locally.
 - The timed handover waits until nobody is speaking and no answer is owed (at most 20 s), then puts words still being processed in the token. The
   token is all the next connection knows.
