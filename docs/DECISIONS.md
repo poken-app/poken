@@ -20,6 +20,8 @@ Append decisions here as they are made (date, decision, why).
   computers are safe and someone signed out by mistake types their notes again.
 - 2026-12-28: **Back and the logo ask before leaving a lesson that was taught.** They still skip the reflection on
   purpose; the question only stops a stray tap from throwing the lesson away.
+- 2026-12-30: **One list says what a file may be** (`EXT_MIME_TYPES` in `public/app.js`): the three pickers and both
+  pages' checks come from it. A lesson reads videos; Learn does not (the server has no video path for it).
 - 2026-12-28: **A YouTube, Drive, Slides or Sheets link is reported as not opened; a Google document is read as text.**
   Those sites answer with their own menus, and the teacher was told the student had read the page.
 - 2026-12-28: **A switch to English needs a sentence of its own.** Terms and phrases inside a Chinese, Arabic or Hindi

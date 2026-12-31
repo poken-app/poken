@@ -242,6 +242,9 @@ const checks: [string, () => Promise<void>][] = [
     holders.forEach(h => h.ws.terminate());
     await wait(100);
     assert.equal(await post('/api/learn/material', 'hello', { headers: { 'content-type': 'text/plain' } }), 200);
+    const refused = await fetch(`${H}/api/learn/material`, { method: 'POST', body: 'x', headers: { origin: OK, 'x-forwarded-for': freshIp(), 'content-type': 'video/mp4' } });
+    assert.equal(refused.status, 422);
+    assert.match(((await refused.json()) as { error: string }).error, /a PDF, slides \(\.pptx\), Word \(\.docx\), an image or text/);
   }],
   ['uploads of unstated length count against the memory limit too', async () => {
     const reqs = Array.from({ length: 13 }, () => {
