@@ -136,6 +136,7 @@ type ResumeToken = {
   lastExchangeAt: number;            // … vs the last logged turn: an older handle is missing turns
   digest: string;                    // fallback memory when a handle is missing or rejected
   logTail: SessionEntry[];
+  said?: number;
   elapsedMs: number;
   held?: string[];                   // typed or shared while no Gemini session could take it
   links?: string[];                  // linked pages still being fetched: the next connection fetches them
@@ -1111,6 +1112,7 @@ function buildServer(): http.Server {
       while (sessionLogChars > MAX_REFLECTION_CHARS) sessionLogChars -= sessionLog.shift()!.text.length;
     }
     let teacherTranscriptBuf = '';
+    let saidLines = 0; // spoken lines logged; the page's unfinished line carries its number
     let coachingCooldown     = 0;
     let reflectionRequested  = false;
     let teacherHasSpoken     = false;
@@ -1225,6 +1227,7 @@ function buildServer(): http.Server {
       try {
         if (socket.bufferedAmount > MAX_UNSENT_BYTES) return socket.terminate();
         if (socket.readyState !== WebSocket.OPEN) return;
+        if ((data as { type?: string }).type === 'teacher_transcript') data = { ...data, line: saidLines };
         const text = JSON.stringify(data);
         sent += text.length;
         socket.send(text);
@@ -1321,6 +1324,7 @@ function buildServer(): http.Server {
         held,
         links: [...pendingLinks],
         v: 1,
+        said: saidLines,
         key,
         topic, persona, language, video,
         handles,
@@ -1352,6 +1356,7 @@ function buildServer(): http.Server {
       if (speechEndSettleTimer) { clearTimeout(speechEndSettleTimer); speechEndSettleTimer = null; }
       const teacher = teacherTranscriptBuf.trim(), student = studentTranscriptBuf.trim();
       teacherTranscriptBuf = studentTranscriptBuf = '';
+      if (teacher) saidLines++;
       if (teacher) logTurn('teacher', 'Teacher', teacher);
       if (student) logTurn('student', 'Student', student);
     }
@@ -1628,6 +1633,7 @@ function buildServer(): http.Server {
       const asked = droppedRaw && detectLanguageSwitchRequest(droppedRaw);
       if (asked) switchLanguage(asked, 'request'); // puts the held words back
       const text = teacherTranscriptBuf.trim();
+      if (teacherTranscriptBuf) saidLines++;
       teacherTranscriptBuf = '';
       droppedRaw = '';
       if (!text) return;
@@ -1965,6 +1971,10 @@ function buildServer(): http.Server {
           for (const e of (Array.isArray(t.logTail) ? t.logTail : []).slice(-RESUME_TAIL_ENTRIES)) {
             if (e && typeof e.text === 'string') logTurn(e.role === 'teacher' ? 'teacher' : 'student', clip(e.name, 100), clip(e.text, MAX_TEXT_INPUT_CHARS), Number(e.time) || Date.now());
           }
+          // A line the page saw and this token lacks: its speaker's words were still being said at the drop.
+          saidLines = Number(t.said) || 0;
+          const cut = parsed.unfinished, said = clip(cut?.text, MAX_TEXT_INPUT_CHARS).trim();
+          if (said && cut.line >= saidLines) { logTurn('teacher', 'Teacher', said); saidLines = Number(cut.line) + 1; }
           // The token is whatever the page sends, so the limits apply again on the way in. A file note cut here
           // loses nothing: the file's text is in materialsContext.
           for (let i = 0, chars = 0, list = (Array.isArray(t.held) ? t.held : []).slice(-50); i < list.length; i++) {

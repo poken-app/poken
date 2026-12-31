@@ -670,6 +670,49 @@ const checks = {
     p.run('disconnect(true); done()'); await shared;
     assert.equal(p.run('sessionDocs.length'), 0);
   },
+  'words on screen survive a drop in the middle of the sentence, once': async () => {
+   for (const logged of [false, true]) {
+    const p = await droppable();
+    p.run('beginTeacherTurn(); wsSend(new Int16Array(2048).buffer)'); await wait(200);
+    p.gem.say({ inputTranscription: { text: 'MIDWORDS' } });
+    await until('on screen', () => got(p, 'teacher_transcript').length);
+    if (logged) {
+      const n = got(p, 'session_state').length;
+      p.run('endTeacherTurn()'); await wait(2_000);
+      p.gem.say({ outputTranscription: { text: 'ok' } }); p.gem.say({ turnComplete: true });
+      await until('the token', () => got(p, 'session_state').length > n && p.run('JSON.stringify(resumeToken.logTail)').includes('MIDWORDS'));
+    }
+    p.sockets[0].terminate();
+    await until('ready again', () => p.sockets[1]?.got.some(m => m.type === 'session_ready'));
+    const told = () => JSON.stringify(live.at(-1).got);
+    await until('the student told', () => told().includes('MIDWORDS'));
+    assert.equal(told().split('MIDWORDS').length - 1, 1, `logged ${logged}`);
+    p.run('disconnect(true)');
+   }
+  },
+  'words on screen are there after Resume, whether the outage gave up or the page was reloaded': async () => {
+   for (const how of ['gave up', 'reload']) {
+    let p = await droppable();
+    p.run('beginTeacherTurn(); wsSend(new Int16Array(2048).buffer)'); await wait(200);
+    p.gem.say({ inputTranscription: { text: 'MIDWORDS' } });
+    await until('on screen', () => got(p, 'teacher_transcript').length);
+    if (how === 'gave up') {
+      p.net.state = 'down'; p.sockets[0].terminate();
+      await until('retrying', () => p.sockets.length > 2);
+      p.run('outageSince = 1');   // the 90 s are over
+      await until('gave up', () => p.run('keptForResume'));
+      p.net.state = 'up';
+    } else {
+      const old = p; old.fire('pagehide'); old.run('ws.onclose = null; ws.close()');
+      p = page(port); p.ctx.sessionStorage = old.ctx.sessionStorage;
+    }
+    const n = live.length;
+    await p.el('resumeSessionBtn').click();
+    await until('the student told', () => live.length > n && JSON.stringify(live.at(-1).got).includes('MIDWORDS'));
+    assert.equal(JSON.stringify(live.at(-1).got).split('MIDWORDS').length - 1, 1, how);
+    p.run('disconnect(true)');
+   }
+  },
   'a handover waits for the sentence to end, and for its answer': async () => {
     const p = await lesson();
     p.type('pausetest');
