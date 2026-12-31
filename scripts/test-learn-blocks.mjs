@@ -63,7 +63,7 @@ assert.equal(open.at(-1).open, true);
 // 8. & alignment stays one aligned environment so its columns line up.
 assert.deepEqual(blocksOf('$$\na &= b + c \\\\\n  &= d\n$$')[0].lines, ['\\begin{aligned}a &= b + c\\\\&= d\\end{aligned}']);
 
-console.log('learn block parser checks OK');
+console.log('learn block parser checks done');
 
 // Dollars and backslashes inside inline code are not maths, and a one-line triple backtick opens nothing.
 for (const t of ['Use `$HOME` and `$PATH` here.', 'In a shell, `$$` is the process.\n\nNext.', 'Write `\\[` to match.\n\nNext.', '```ls -l```\n\nThen read.'])
@@ -139,3 +139,5 @@ assert.equal(blocksOf('| a | b |\n|---|---|\n| 1 | 2 |')[0].kind, 'table');
 // The lesson page's bold (coaching tips, reflection gaps) must not eat the stars of f(**kw).
 const LESSON_BOLD = eval(fs.readFileSync(new URL("../public/app.js", import.meta.url), "utf8").match(/const BOLD = (\/.*\/g);/)[1]);
 assert.equal("f(**kw), g(**kw) is **not** bold".replace(LESSON_BOLD, "$1<$2>"), "f(**kw), g(**kw) is <not> bold");
+
+console.log('learn blocks: ok');   // stays last: verify fails a file that ends without it

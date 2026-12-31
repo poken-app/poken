@@ -14,6 +14,9 @@ Append decisions here as they are made (date, decision, why).
 - 2026-12-27: **No WebSocket message over 1 MB.** Files are sent in pieces, and Learn uploads are the file's own
   bytes. One 17 MB message could use up the server's memory before any other check ran.
 - 2026-12-27: **No lesson passes yet.** A guest could get one, so a bot could too. Add them with sign-in or a bot check.
+- 2026-12-30: **`npm run verify` runs in parallel through `scripts/verify.mjs`**, because one after the other it took
+  minutes and the page file came close to its time limit. The three slow files run in parts, each part with its own
+  server; it fails unless every check of theirs finishes exactly once. New `scripts/test-*` files are found by name.
 - 2026-12-28: **A Learn topic and its uploaded file never move to another account.** When someone else signs in on the
   same tab, unsaved work of the person before is dropped: losing it is better than showing it to a classmate.
   For the same reason a sign-out clears the setup screen (topic, notes, files, "Resume last session"), so shared

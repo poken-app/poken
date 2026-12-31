@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { part } from './verify.mjs';
 
 const wait = (ms = 20) => new Promise(r => setTimeout(r, ms));
 
@@ -366,7 +367,7 @@ const checks = {
     assert.deepEqual([asked, d.t.learn_topics.map(t => t.title)], [0, ['Vaccines', 'Other']]);
   },
   'a save that hangs does not swallow the click, and nothing happens once the learner has gone': async () => {
-    const { d, p } = await signedIn(); d.net.delay = (t, o) => (o === 'insert' ? 60_000 : 0);
+    const { d, p } = await signedIn(); d.net.delay = (t, o) => (o === 'insert' ? 15_000 : 0);
     let asked = 0; p.ctx.pokenConfirm = async () => (asked++, false);
     await p.learn('Vaccines'); await p.learn('Other'); await p.learn('Third'); await wait(3300);
     assert.equal(asked, 1);
@@ -623,4 +624,4 @@ const checks = {
   },
 };
 
-for (const [name, check] of Object.entries(checks)) { await check(); console.log('ok -', name); }
+for (const [name, check] of part(checks)) { await check(); console.log('ok -', name); }

@@ -150,3 +150,5 @@ for (const [heard, tidy] of [["i'm sorry i cant remember", "I'm sorry, I can't r
 // The prompt's words in the teacher's own line are not an echo of the prompt.
 assert.equal(cleanupLooksBroken('um this loop does not output anything, do not output', 'This loop does not output anything, do not output.'), false);
 assert.equal(cleanupLooksBroken('hello', 'Do not output the prior conversation.'), true);
+
+console.log('language: ok');   // stays last: verify fails a file that ends without it

@@ -6,11 +6,12 @@ import http from 'node:http';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { WebSocket, WebSocketServer } from 'ws';
+import { part } from './verify.mjs';
 
 const say = console.log.bind(console);
 const wait = (ms) => new Promise(r => setTimeout(r, ms));
 async function until(what, ok, ms = 8000) { for (const end = Date.now() + ms; !ok(); await wait(10)) if (Date.now() > end) throw new Error('timeout: ' + what); }
-setTimeout(() => { say('TIMEOUT'); process.exit(2); }, 120000).unref();   // the whole file takes about a minute on Node 20
+setTimeout(() => { say('TIMEOUT'); process.exit(2); }, 300_000).unref();   // the whole file takes about two minutes
 
 const live = [], prompts = [];
 const cfg = { openDelay: 150 };
@@ -2002,7 +2003,7 @@ const checks = {
 };
 
 let failed = 0;
-for (const [name, run] of Object.entries(checks)) {
+for (const [name, run] of part(checks)) {
   try { await run(); say(`  ok   ${name}`); }
   catch (e) { failed++; say(`  FAIL ${name}\n       ${String(e?.message ?? e).split('\n').slice(0, 5).join('\n       ')}`); }
 }

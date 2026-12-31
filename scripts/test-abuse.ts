@@ -9,6 +9,7 @@ import { EventEmitter } from 'node:events';
 import { Readable } from 'node:stream';
 import JSZip from 'jszip';
 import { WebSocket, WebSocketServer } from 'ws';
+import { part } from './verify.mjs';
 
 const MB = 1024 * 1024;
 const say = console.log.bind(console); // the server wraps console.log into its log ring
@@ -62,6 +63,7 @@ delete process.env.NODE_ENV;
 console.log = console.warn = console.error = () => {}; // quiet; the server's wrappers still fill the ring
 
 const server = (await import('../api/server.js')).default;
+server.keepAliveTimeout = 120_000; // a slow check holds up this process: the next fetch must not reuse a connection just being closed
 const { pdfTextLayer } = await import('../server/materials-extract.js');
 const { readPdf, isBusy } = await import('../server/materials-vision.js');
 await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
@@ -894,7 +896,7 @@ const checks: [string, () => Promise<void>][] = [
     try {
       const { c } = await lesson();
       c.send({ type: 'text_input', text: 'read http://slow.example/a please' });
-      await until('the fetch', () => asked.length === 1 && c.of('session_state').length);
+      await until('the fetch', () => asked.length === 1 && c.of('session_state').at(-1)?.resumeToken.links.length); // the first state can come before the link
       const token = c.of('session_state').at(-1).resumeToken;
       assert.deepEqual(token.links, ['http://slow.example/a']);
       c.ws.terminate();
@@ -1266,7 +1268,7 @@ const checks: [string, () => Promise<void>][] = [
 ];
 
 let failed = 0;
-for (const [name, run] of checks) {
+for (const [name, run] of part(checks)) {
   try { await run(); say(`  ok   ${name}`); }
   catch (e: any) { failed++; say(`  FAIL ${name}\n       ${String(e?.message ?? e).split('\n').slice(0, 6).join('\n       ')}`); }
 }
