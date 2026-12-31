@@ -1,5 +1,6 @@
 // Offline checks for server/guard.ts. Run: node --import tsx scripts/test-guard.ts
 import assert from 'node:assert/strict';
+import { jsonStructure } from '../server/guard.js';
 import dns from 'node:dns';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -9,6 +10,8 @@ import { decodeText, sharedUrls, allow, clientIp, fetchPublicText, htmlToReadabl
 for (const ip of ['127.0.0.1', '10.1.2.3', '169.254.169.254', '172.31.0.1', '192.168.1.1', '100.64.0.1', '0.0.0.0', '::1', '::', 'fe80::1', 'fd00::1', '::ffff:127.0.0.1', '64:ff9b::a00:1', '2002:7f00:1::', 'nope'])
   assert.equal(isPublicIp(ip), false, ip);
 for (const ip of ['8.8.8.8', '172.32.0.1', '2606:4700:4700::1111']) assert.equal(isPublicIp(ip), true, ip);
+// Quotes inside a string are not structure, whatever escapes stand before them.
+assert.equal(jsonStructure(Buffer.from(JSON.stringify({ a: '"\\"{[,'.repeat(1000) })), 100), 5);
 
 // The URL parser turns every one of these into a private host.
 for (const u of ['http://127.0.0.1/', 'http://localhost/', 'http://2130706433/', 'http://0x7f.1/', 'http://[::1]/', 'http://[::ffff:127.0.0.1]/', 'http://169.254.169.254/', 'file:///etc/passwd', 'http://example.com:8080/', 'http://u:p@example.com/'])

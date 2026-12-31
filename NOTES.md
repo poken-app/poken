@@ -354,6 +354,8 @@ future model swap goes quiet:
 
 ## Limits and private data (2026-12-27)
 
+- A socket message is weighed before `JSON.parse` (`jsonStructure`): the cost is in the number of values, not the
+  bytes, so strings (files, pasted text) pass and thousands of small keys close the socket.
 - `server/guard.ts` holds the shared checks, `API_LIMITS` and the constants beside it hold the numbers, and
   `public/app.js` mirrors the upload limits so people see a reason. Change both together.
 - A page on a new domain can load but not teach until its origin is in `guard.ts` or `ALLOWED_ORIGINS`.

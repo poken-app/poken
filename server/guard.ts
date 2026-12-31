@@ -44,6 +44,27 @@ export function allow(key: string, max: number, windowMs = 60_000, cost = 1): bo
   return cost <= max;
 }
 
+// ── Costly JSON ──────────────────────────────────────────────────────────────
+// What JSON.parse pays for is the number of values, not the bytes: a megabyte of small keys holds the one thread
+// for 40 ms, a file's base64 for under 1 ms. This counts the bytes outside strings, plus one per string.
+/** Stops counting once past `max`. */
+export function jsonStructure(buf: Buffer, max: number): number {
+  let count = 0, i = 0;
+  while (i < buf.length && count <= max) {
+    const open = buf.indexOf(34, i); // '"'
+    if (open < 0) return count + buf.length - i;
+    count += open - i + 1;
+    let end = open, back: number;
+    do {
+      end = buf.indexOf(34, end + 1);
+      if (end < 0) return count;
+      for (back = end - 1; buf[back] === 92; back--); // an odd run of backslashes escapes the quote
+    } while ((end - back) % 2 === 0);
+    i = end + 1;
+  }
+  return count;
+}
+
 /** The first `max` characters, as a string of its own: a plain slice keeps the whole original in memory. */
 /** The first `max` of a string, never ending in half a character: Postgres refuses to save one. */
 export const cut = (s: string, max: number) => s.slice(0, max).replace(/[\uD800-\uDBFF]$/, '');
